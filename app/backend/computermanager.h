@@ -228,7 +228,8 @@ public:
 
     Q_INVOKABLE void addNewHostManually(QString address);
 
-    void addNewHost(NvAddress address, bool mdns, QString name = QString(), NvAddress mdnsIpv6Address = NvAddress());
+    void addNewHost(NvAddress address, bool mdns, QString name = QString(), NvAddress mdnsIpv6Address = NvAddress(),
+                    QVector<NvAddress> fallbackAddresses = {});
 
     // Beam login with a user name and password (replaces PIN pairing)
     void pairHost(NvComputer* computer, QString user, QString password);

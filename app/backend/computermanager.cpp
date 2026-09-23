@@ -10,6 +10,73 @@
 #include <QThreadPool>
 #include <QCoreApplication>
 #include <QRandomGenerator>
+#include <QNetworkInterface>
+
+namespace {
+
+// Beam: VPN-like interface, using the same hints as NvComputer's reachability check.
+bool isVpnLikeInterface(const QNetworkInterface& nic)
+{
+    if (nic.type() == QNetworkInterface::Virtual || nic.type() == QNetworkInterface::Ppp) {
+        return true;
+    }
+    if (nic.flags() & QNetworkInterface::IsPointToPoint) {
+        return true;
+    }
+    if (nic.maximumTransmissionUnit() != 0 && nic.maximumTransmissionUnit() < 1500) {
+        return true;
+    }
+    if (nic.name().startsWith("iftype53_") || nic.name().startsWith("iftype131_")) {
+        return true;
+    }
+    if (nic.hardwareAddress().startsWith("00:FF", Qt::CaseInsensitive)) {
+        return true;
+    }
+    const QString name = nic.humanReadableName();
+    return name.contains("VPN", Qt::CaseInsensitive) ||
+           name.contains("Radmin", Qt::CaseInsensitive) ||
+           name.contains("ZeroTier", Qt::CaseInsensitive) ||
+           name.contains("Tailscale", Qt::CaseInsensitive) ||
+           name.contains("WireGuard", Qt::CaseInsensitive) ||
+           name.contains("Hamachi", Qt::CaseInsensitive);
+}
+
+// Beam: how good an IPv4 address of the host is for reaching it from here.
+// 0 - on one of our LAN subnets, 1 - on a subnet we only share over a VPN,
+// 2 - anything else (routed). A host usually announces all of its addresses
+// (LAN, Radmin, VirtualBox, Hyper-V...) and the first one is often not the
+// one to use: over a relayed VPN the stream collapses.
+int rankHostAddress(const QHostAddress& address)
+{
+    bool onLinkVpn = false;
+    const auto interfaces = QNetworkInterface::allInterfaces();
+    for (const QNetworkInterface& nic : interfaces) {
+        if ((nic.flags() & QNetworkInterface::IsUp) == 0 ||
+                (nic.flags() & QNetworkInterface::IsLoopBack) != 0) {
+            continue;
+        }
+
+        const auto entries = nic.addressEntries();
+        for (const QNetworkAddressEntry& entry : entries) {
+            if (entry.ip().protocol() != QAbstractSocket::IPv4Protocol || entry.prefixLength() <= 0) {
+                continue;
+            }
+            // Our own address: e.g. VirtualBox gives every machine 192.168.56.1
+            if (entry.ip() == address || !address.isInSubnet(entry.ip(), entry.prefixLength())) {
+                continue;
+            }
+            if (isVpnLikeInterface(nic)) {
+                onLinkVpn = true;
+            }
+            else {
+                return 0;
+            }
+        }
+    }
+    return onLinkVpn ? 1 : 2;
+}
+
+}
 
 #define SER_HOSTS "hosts"
 #define SER_HOSTS_BACKUP "hostsbackup"
@@ -423,19 +490,34 @@ void ComputerManager::handleMdnsServiceResolved(MdnsPendingComputer* computer,
     QHostAddress v6Global = getBestGlobalAddressV6(addresses);
     bool added = false;
 
-    // Add the host using the IPv4 address
+    // Beam: try the host's IPv4 addresses best first (same LAN, then shared VPN,
+    // then the rest) instead of whichever one mDNS listed first.
+    QVector<QHostAddress> v4Addresses;
     for (const QHostAddress& address : std::as_const(addresses)) {
         if (address.protocol() == QAbstractSocket::IPv4Protocol) {
-            // NB: We don't just call addNewHost() here with v6Global because the IPv6
-            // address may not be reachable (if the user hasn't installed the IPv6 helper yet
-            // or if this host lacks outbound IPv6 capability). We want to add IPv6 even if
-            // it's not currently reachable.
-            addNewHost(NvAddress(address, computer->port()),
-                       true, computer->hostname(),
-                       NvAddress(v6Global, computer->port()));
-            added = true;
-            break;
+            v4Addresses.append(address);
         }
+    }
+    std::stable_sort(v4Addresses.begin(), v4Addresses.end(), [](const QHostAddress& a, const QHostAddress& b) {
+        return rankHostAddress(a) < rankHostAddress(b);
+    });
+
+    // Add the host using the IPv4 address
+    if (!v4Addresses.isEmpty()) {
+        QVector<NvAddress> fallbacks;
+        for (int i = 1; i < v4Addresses.size(); i++) {
+            fallbacks.append(NvAddress(v4Addresses[i], computer->port()));
+        }
+
+        // NB: We don't just call addNewHost() here with v6Global because the IPv6
+        // address may not be reachable (if the user hasn't installed the IPv6 helper yet
+        // or if this host lacks outbound IPv6 capability). We want to add IPv6 even if
+        // it's not currently reachable.
+        addNewHost(NvAddress(v4Addresses.first(), computer->port()),
+                   true, computer->hostname(),
+                   NvAddress(v6Global, computer->port()),
+                   fallbacks);
+        added = true;
     }
 
     if (!added) {
@@ -800,11 +882,13 @@ class PendingAddTask : public QObject, public QRunnable
     Q_OBJECT
 
 public:
-    PendingAddTask(ComputerManager* computerManager, QString name, NvAddress address, NvAddress mdnsIpv6Address, bool mdns)
+    PendingAddTask(ComputerManager* computerManager, QString name, NvAddress address, NvAddress mdnsIpv6Address, bool mdns,
+                   QVector<NvAddress> fallbackAddresses = {})
         : m_ComputerManager(computerManager),
           m_Name(name),
           m_Address(address),
           m_MdnsIpv6Address(mdnsIpv6Address),
+          m_FallbackAddresses(fallbackAddresses),
           m_Mdns(mdns),
           m_AboutToQuit(false)
     {
@@ -896,6 +980,15 @@ private:
 
         // Perform initial serverinfo fetch over HTTP since we don't know which cert to use
         QString serverInfo = fetchServerInfo(http);
+        for (int i = 0; serverInfo.isEmpty() && i < m_FallbackAddresses.size(); i++) {
+            // Beam: the best-ranked address did not answer, try the next one
+            qInfo() << "Trying next address of" << m_Name << ":" << m_FallbackAddresses[i].toString();
+            http.setAddress(m_FallbackAddresses[i]);
+            serverInfo = fetchServerInfo(http);
+            if (!serverInfo.isEmpty()) {
+                m_Address = m_FallbackAddresses[i];
+            }
+        }
         if (serverInfo.isEmpty() && !m_MdnsIpv6Address.isNull()) {
             // Retry using the global IPv6 address if the IPv4 or link-local IPv6 address fails
             http.setAddress(m_MdnsIpv6Address);
@@ -1044,15 +1137,17 @@ private:
     QString m_Name;
     NvAddress m_Address;
     NvAddress m_MdnsIpv6Address;
+    QVector<NvAddress> m_FallbackAddresses;
     bool m_Mdns;
     bool m_AboutToQuit;
 };
 
-void ComputerManager::addNewHost(NvAddress address, bool mdns, QString name, NvAddress mdnsIpv6Address)
+void ComputerManager::addNewHost(NvAddress address, bool mdns, QString name, NvAddress mdnsIpv6Address,
+                                 QVector<NvAddress> fallbackAddresses)
 {
     // Punt to a worker thread to avoid stalling the
     // UI while waiting for serverinfo query to complete
-    PendingAddTask* addTask = new PendingAddTask(this, name, address, mdnsIpv6Address, mdns);
+    PendingAddTask* addTask = new PendingAddTask(this, name, address, mdnsIpv6Address, mdns, fallbackAddresses);
     QThreadPool::globalInstance()->start(addTask);
 }
 
