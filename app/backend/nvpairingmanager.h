@@ -21,8 +21,13 @@ public:
 
     ~NvPairingManager();
 
+    // Beam login: the user's password replaces the PIN of GameStream pairing.
+    // PIN_WRONG means a wrong user name or password.
     PairState
-    pair(QString appVersion, QString pin, QSslCertificate& serverCert);
+    pair(QString appVersion, QString user, QString password, QSslCertificate& serverCert);
+
+    static QString
+    deviceName();
 
 private:
     QByteArray

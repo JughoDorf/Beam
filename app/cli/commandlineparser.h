@@ -46,11 +46,13 @@ public:
     void parse(const QStringList &args);
 
     QString getHost() const;
-    QString getPredefinedPin() const;
+    QString getUser() const;
+    QString getPassword() const;
 
 private:
     QString m_Host;
-    QString m_PredefinedPin;
+    QString m_User;
+    QString m_Password;
 };
 
 class StreamCommandLineParser
@@ -63,10 +65,12 @@ public:
 
     QString getHost() const;
     QString getAppName() const;
+    bool getViewOnly() const;
 
 private:
     QString m_Host;
     QString m_AppName;
+    bool m_ViewOnly = false;
     QMap<QString, StreamingPreferences::WindowMode> m_WindowModeMap;
     QMap<QString, StreamingPreferences::AudioConfig> m_AudioConfigMap;
     QMap<QString, StreamingPreferences::VideoCodecConfig> m_VideoCodecMap;

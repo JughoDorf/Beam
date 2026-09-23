@@ -168,6 +168,13 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         updateKeyboardGrabState();
         break;
 
+    case KeyComboBeamToggleViewOnly:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected Beam view-only toggle combo");
+        raiseAllKeys();
+        Session::get()->beamToggleViewOnly();
+        break;
+
     default:
         Q_UNREACHABLE();
     }
@@ -200,6 +207,13 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         // any scancode tests to avoid issues in cases
         // where the SDLK for one shortcut collides with
         // the scancode of another.
+
+        // Beam: Ctrl+Alt+Shift+1..9 switches to the host's display with that number
+        if (event->keysym.scancode >= SDL_SCANCODE_1 && event->keysym.scancode <= SDL_SCANCODE_9) {
+            raiseAllKeys();
+            Session::get()->beamSwitchDisplay(event->keysym.scancode - SDL_SCANCODE_1 + 1);
+            return;
+        }
 
         for (int i = 0; i < KeyComboMax; i++) {
             if (m_SpecialKeyCombos[i].enabled && event->keysym.sym == m_SpecialKeyCombos[i].keyCode) {

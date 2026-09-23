@@ -135,6 +135,11 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboToggleKeyboardGrab].scanCode = SDL_SCANCODE_K;
     m_SpecialKeyCombos[KeyComboToggleKeyboardGrab].enabled = WMUtils::isRunningDesktopEnvironment();
 
+    m_SpecialKeyCombos[KeyComboBeamToggleViewOnly].keyCombo = KeyComboBeamToggleViewOnly;
+    m_SpecialKeyCombos[KeyComboBeamToggleViewOnly].keyCode = SDLK_o;
+    m_SpecialKeyCombos[KeyComboBeamToggleViewOnly].scanCode = SDL_SCANCODE_O;
+    m_SpecialKeyCombos[KeyComboBeamToggleViewOnly].enabled = true;
+
     m_OldIgnoreDevices = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES);
     m_OldIgnoreDevicesExcept = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
 

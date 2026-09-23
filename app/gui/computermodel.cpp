@@ -42,6 +42,12 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
         return computer->state == NvComputer::CS_UNKNOWN;
     case ServerSupportedRole:
         return computer->isSupportedServerVersion;
+    case BeamServerRole:
+        return computer->isBeamServer;
+    case BeamUserRole:
+        return computer->beamUser;
+    case BeamControlRole:
+        return computer->beamControl;
     case DetailsRole: {
         QString state, pairState;
 
@@ -59,10 +65,10 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
 
         switch (computer->pairState) {
         case NvComputer::PS_PAIRED:
-            pairState = tr("Paired");
+            pairState = computer->beamUser.isEmpty() ? tr("Вход выполнен") : tr("Вход выполнен: %1").arg(computer->beamUser);
             break;
         case NvComputer::PS_NOT_PAIRED:
-            pairState = tr("Unpaired");
+            pairState = tr("Вход не выполнен");
             break;
         default:
             pairState = tr("Unknown");
@@ -110,6 +116,9 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
     names[StatusUnknownRole] = "statusUnknown";
     names[ServerSupportedRole] = "serverSupported";
     names[DetailsRole] = "details";
+    names[BeamServerRole] = "beamServer";
+    names[BeamUserRole] = "beamUser";
+    names[BeamControlRole] = "beamControl";
 
     return names;
 }
@@ -179,11 +188,6 @@ void ComputerModel::renameComputer(int computerIndex, QString name)
     m_ComputerManager->renameHost(m_Computers[computerIndex], name);
 }
 
-QString ComputerModel::generatePinString()
-{
-    return m_ComputerManager->generatePinString();
-}
-
 class DeferredTestConnectionTask : public QObject, public QRunnable
 {
     Q_OBJECT
@@ -213,11 +217,18 @@ void ComputerModel::testConnectionForComputer(int)
     QThreadPool::globalInstance()->start(testConnectionTask);
 }
 
-void ComputerModel::pairComputer(int computerIndex, QString pin)
+void ComputerModel::loginComputer(int computerIndex, QString user, QString password)
 {
     Q_ASSERT(computerIndex < m_Computers.count());
 
-    m_ComputerManager->pairHost(m_Computers[computerIndex], pin);
+    m_ComputerManager->pairHost(m_Computers[computerIndex], user, password);
+}
+
+void ComputerModel::logoutComputer(int computerIndex)
+{
+    Q_ASSERT(computerIndex < m_Computers.count());
+
+    m_ComputerManager->logoutHost(m_Computers[computerIndex]);
 }
 
 void ComputerModel::handlePairingCompleted(NvComputer*, QString error)

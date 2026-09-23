@@ -103,6 +103,9 @@ public:
                     if (isNotStreaming() || isStreamingApp(app)) {
                         m_State = StateStartSession;
                         session = new Session(m_Computer, app, m_Preferences);
+                        if (m_ViewOnly) {
+                            session->setBeamViewOnly(true);
+                        }
                         emit q->sessionCreated(app.name, session);
                     } else {
                         emit q->appQuitRequired(getCurrentAppName());
@@ -173,6 +176,7 @@ public:
     Launcher *q_ptr;
     QString m_ComputerName;
     QString m_AppName;
+    bool m_ViewOnly = false;
     StreamingPreferences *m_Preferences;
     ComputerManager *m_ComputerManager;
     ComputerSeeker *m_ComputerSeeker;
@@ -180,6 +184,12 @@ public:
     State m_State;
     QTimer *m_TimeoutTimer;
 };
+
+void Launcher::setViewOnly(bool viewOnly)
+{
+    Q_D(Launcher);
+    d->m_ViewOnly = viewOnly;
+}
 
 Launcher::Launcher(QString computer, QString app,
                    StreamingPreferences* preferences, QObject *parent)

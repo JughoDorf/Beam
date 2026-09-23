@@ -20,7 +20,7 @@ class Launcher : public QObject
     Q_DECLARE_PRIVATE_D(m_DPtr, Launcher)
 
 public:
-    explicit Launcher(QString computer, QString predefinedPin,
+    explicit Launcher(QString computer, QString user, QString password,
                       QObject *parent = nullptr);
     ~Launcher();
     Q_INVOKABLE void execute(ComputerManager *manager);
@@ -28,7 +28,7 @@ public:
 
 signals:
     void searchingComputer();
-    void pairing(QString pcName, QString pin);
+    void pairing(QString pcName, QString user);
     void failed(QString text);
     void success();
 

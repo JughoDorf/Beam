@@ -142,6 +142,11 @@ public:
                            NvLogLevel logLevel = NvLogLevel::NVLL_VERBOSE);
 
     void setServerCert(QSslCertificate serverCert);
+
+    // Beam login: accept whatever certificate the server presents and remember it.
+    // The login handshake then proves that this certificate belongs to the server.
+    void setTrustOnFirstUse(bool enable);
+    QSslCertificate lastPeerCert();
     void setAddress(NvAddress address);
     void setHttpsPort(uint16_t port);
     void setTrueUid(bool useTrueUid);
@@ -170,7 +175,20 @@ public:
              bool localAudio,
              int gamepadMask,
              bool persistGameControllersOnDisconnect,
-             QString& rtspSessionUrl);
+             QString& rtspSessionUrl,
+             bool viewOnly = false);
+
+    // Beam: switch the captured display during a stream (appId from the app list)
+    void
+    beamSwitchDisplay(int appId);
+
+    // Beam: turn control on or off for this client's streams
+    void
+    beamSetViewOnly(bool viewOnly);
+
+    // Beam: ask the server to forget this device (log out)
+    void
+    beamLogout();
 
     QVector<NvApp>
     getAppList();
@@ -199,4 +217,6 @@ private:
     QNetworkAccessManager* m_Nam;
     QSslCertificate m_ServerCert;
     bool m_UseTrueUid;
+    bool m_TrustOnFirstUse = false;
+    QSslCertificate m_LastPeerCert;
 };

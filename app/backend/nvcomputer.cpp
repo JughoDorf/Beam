@@ -22,6 +22,8 @@
 #define SER_SRVCERT "srvcert"
 #define SER_CUSTOMNAME "customname"
 #define SER_NVIDIASOFTWARE "nvidiasw"
+#define SER_BEAMSERVER "beamserver"
+#define SER_BEAMUSER "beamuser"
 
 NvComputer::NvComputer(QSettings& settings)
 {
@@ -39,6 +41,9 @@ NvComputer::NvComputer(QSettings& settings)
                                     settings.value(SER_MANUALPORT, QVariant(DEFAULT_HTTP_PORT)).toUInt());
     this->serverCert = QSslCertificate(settings.value(SER_SRVCERT).toByteArray());
     this->isNvidiaServerSoftware = settings.value(SER_NVIDIASOFTWARE).toBool();
+    this->isBeamServer = settings.value(SER_BEAMSERVER).toBool();
+    this->beamUser = settings.value(SER_BEAMUSER).toString();
+    this->beamControl = true;
 
     int appCount = settings.beginReadArray(SER_APPLIST);
     this->appList.reserve(appCount);
@@ -92,6 +97,8 @@ void NvComputer::serialize(QSettings& settings, bool serializeApps) const
     settings.setValue(SER_MANUALPORT, manualAddress.port());
     settings.setValue(SER_SRVCERT, serverCert.toPem());
     settings.setValue(SER_NVIDIASOFTWARE, isNvidiaServerSoftware);
+    settings.setValue(SER_BEAMSERVER, isBeamServer);
+    settings.setValue(SER_BEAMUSER, beamUser);
 
     // Avoid deleting an existing applist if we couldn't get one
     if (!appList.isEmpty() && serializeApps) {
@@ -117,6 +124,8 @@ bool NvComputer::isEqualSerialized(const NvComputer &that) const
            this->manualAddress == that.manualAddress &&
            this->serverCert == that.serverCert &&
            this->isNvidiaServerSoftware == that.isNvidiaServerSoftware &&
+           this->isBeamServer == that.isBeamServer &&
+           this->beamUser == that.beamUser &&
            this->appList == that.appList;
 }
 
@@ -211,6 +220,11 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->state = NvComputer::CS_ONLINE;
     this->pendingQuit = false;
     this->isSupportedServerVersion = CompatFetcher::isGfeVersionSupported(this->gfeVersion);
+
+    // Beam extensions: the server marks itself and, over HTTPS, names the logged-in user
+    this->isBeamServer = !NvHTTP::getXmlString(serverInfo, "BeamServer").isEmpty();
+    this->beamUser = NvHTTP::getXmlString(serverInfo, "BeamUser");
+    this->beamControl = NvHTTP::getXmlString(serverInfo, "BeamControl") != "0";
 }
 
 bool NvComputer::wake() const
@@ -567,6 +581,9 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(appVersion);
     ASSIGN_IF_CHANGED(isSupportedServerVersion);
     ASSIGN_IF_CHANGED(isNvidiaServerSoftware);
+    ASSIGN_IF_CHANGED(isBeamServer);
+    ASSIGN_IF_CHANGED(beamUser);
+    ASSIGN_IF_CHANGED(beamControl);
     ASSIGN_IF_CHANGED(maxLumaPixelsHEVC);
     ASSIGN_IF_CHANGED(gpuModel);
     ASSIGN_IF_CHANGED_AND_NONNULL(serverCert);

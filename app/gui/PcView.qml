@@ -46,8 +46,8 @@ CenteredGridView {
 
     function pairingComplete(error)
     {
-        // Close the PIN dialog
-        pairDialog.close()
+        // Close the login progress dialog
+        loggingInDialog.close()
 
         // Display a failed dialog if we got an error
         if (error !== undefined) {
@@ -55,6 +55,17 @@ CenteredGridView {
             errorDialog.helpText = ""
             errorDialog.open()
         }
+        else if (loginDialog.pcIndex >= 0) {
+            // Logged in: go straight to the host's displays
+            openDisplays(loginDialog.pcIndex, loginDialog.pcName)
+        }
+    }
+
+    function openDisplays(pcIndex, pcName)
+    {
+        var component = Qt.createComponent("AppView.qml")
+        var appView = component.createObject(stackView, {"computerIndex": pcIndex, "objectName": pcName})
+        stackView.push(appView)
     }
 
     function addComplete(success, detectedPortBlocking)
@@ -171,6 +182,16 @@ CenteredGridView {
                     font.bold: true
                     enabled: false
                 }
+                MenuItem {
+                    text: qsTr("Пользователь: %1").arg(model.beamUser)
+                    enabled: false
+                    visible: model.paired && model.beamUser !== ""
+                }
+                NavigableMenuItem {
+                    text: qsTr("Выйти")
+                    onTriggered: computerModel.logoutComputer(index)
+                    visible: model.online && model.paired
+                }
                 NavigableMenuItem {
                     text: qsTr("View All Apps")
                     onTriggered: {
@@ -227,20 +248,18 @@ CenteredGridView {
                     errorDialog.open()
                 }
                 else if (model.paired) {
-                    // go to game view
-                    var component = Qt.createComponent("AppView.qml")
-                    var appView = component.createObject(stackView, {"computerIndex": index, "objectName": model.name})
-                    stackView.push(appView)
+                    // go to the host's displays
+                    openDisplays(index, model.name)
+                }
+                else if (!model.beamServer) {
+                    errorDialog.text = qsTr("%1 не является сервером Beam. Клиент Beam подключается только к серверу Beam.").arg(model.name)
+                    errorDialog.helpText = ""
+                    errorDialog.open()
                 }
                 else {
-                    var pin = computerModel.generatePinString()
-
-                    // Kick off pairing in the background
-                    computerModel.pairComputer(index, pin)
-
-                    // Display the pairing dialog
-                    pairDialog.pin = pin
-                    pairDialog.open()
+                    loginDialog.pcIndex = index
+                    loginDialog.pcName = model.name
+                    loginDialog.open()
                 }
             } else if (!model.online) {
                 // Using open() here because it may be activated by keyboard
@@ -288,18 +307,73 @@ CenteredGridView {
         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide"
     }
 
-    NavigableMessageDialog {
-        id: pairDialog
-        closePolicy: Popup.CloseOnEscape
+    NavigableDialog {
+        id: loginDialog
+        property int pcIndex : -1
+        property string pcName : ""
 
-        // don't allow edits to the rest of the window while open
-        property string pin : "0000"
-        text:qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin)+"\n\n"+
-             qsTr("If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.")
-        standardButtons: Dialog.Cancel
-        onRejected: {
-            // FIXME: We should interrupt pairing here
+        title: qsTr("Вход на %1").arg(pcName)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: {
+            // Start typing right away; the user name is remembered between logins
+            if (loginUser.text) {
+                loginPassword.forceActiveFocus()
+            }
+            else {
+                loginUser.forceActiveFocus()
+            }
         }
+
+        onClosed: {
+            loginPassword.clear()
+        }
+
+        onAccepted: {
+            if (loginUser.text && loginPassword.text) {
+                computerModel.loginComputer(pcIndex, loginUser.text, loginPassword.text)
+                loggingInDialog.open()
+            }
+        }
+
+        ColumnLayout {
+            Label {
+                text: qsTr("Имя пользователя")
+                font.bold: true
+            }
+
+            TextField {
+                id: loginUser
+                Layout.fillWidth: true
+                Layout.minimumWidth: 300
+
+                Keys.onReturnPressed: loginPassword.forceActiveFocus()
+                Keys.onEnterPressed: loginPassword.forceActiveFocus()
+            }
+
+            Label {
+                text: qsTr("Пароль")
+                font.bold: true
+            }
+
+            TextField {
+                id: loginPassword
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+
+                Keys.onReturnPressed: loginDialog.accept()
+                Keys.onEnterPressed: loginDialog.accept()
+            }
+        }
+    }
+
+    NavigableMessageDialog {
+        id: loggingInDialog
+        closePolicy: Popup.NoAutoClose
+        showSpinner: true
+        text: qsTr("Вход на %1…").arg(loginDialog.pcName)
+        standardButtons: Dialog.NoButton
     }
 
     NavigableMessageDialog {

@@ -203,7 +203,7 @@ CenteredGridView {
             }
         }
 
-        function launchOrResumeSelectedApp(quitExistingApp)
+        function launchOrResumeSelectedApp(quitExistingApp, viewOnly)
         {
             var runningId = appModel.getRunningAppId()
             if (runningId !== 0 && runningId !== model.appid) {
@@ -218,10 +218,16 @@ CenteredGridView {
                 return
             }
 
+            var session = appModel.createSessionForApp(index)
+            if (viewOnly) {
+                // Beam: watch this display without sending any input
+                session.setBeamViewOnly(true)
+            }
+
             var component = Qt.createComponent("StreamSegue.qml")
             var segue = component.createObject(stackView, {
                                                    "appName": model.name,
-                                                   "session": appModel.createSessionForApp(index),
+                                                   "session": session,
                                                    "isResume": runningId === model.appid
                                                })
             stackView.push(segue)
@@ -296,8 +302,12 @@ CenteredGridView {
                 id: appContextMenu
                 initiator: appContextMenuLoader.parent
                 NavigableMenuItem {
-                    text: model.running ? qsTr("Resume Game") : qsTr("Launch Game")
+                    text: qsTr("Подключиться")
                     onTriggered: launchOrResumeSelectedApp(true)
+                }
+                NavigableMenuItem {
+                    text: qsTr("Только просмотр")
+                    onTriggered: launchOrResumeSelectedApp(true, true)
                 }
                 NavigableMenuItem {
                     text: qsTr("Quit Game")
@@ -307,11 +317,11 @@ CenteredGridView {
                 NavigableMenuItem {
                     checkable: true
                     checked: model.directLaunch
-                    text: qsTr("Direct Launch")
+                    text: qsTr("Подключаться сразу")
                     onTriggered: appModel.setAppDirectLaunch(model.index, !model.directLaunch)
                     enabled: !model.hidden
 
-                    ToolTip.text: qsTr("Launch this app immediately when the host is selected, bypassing the app selection grid.")
+                    ToolTip.text: qsTr("Сразу показывать этот экран при выборе компьютера, без списка экранов.")
                     ToolTip.delay: 1000
                     ToolTip.timeout: 3000
                     ToolTip.visible: hovered
@@ -319,11 +329,11 @@ CenteredGridView {
                 NavigableMenuItem {
                     checkable: true
                     checked: model.hidden
-                    text: qsTr("Hide Game")
+                    text: qsTr("Скрыть экран")
                     onTriggered: appModel.setAppHidden(model.index, !model.hidden)
                     enabled: model.hidden || (!model.running && !model.directLaunch)
 
-                    ToolTip.text: qsTr("Hide this game from the app grid. To access hidden games, right-click on the host and choose %1.").arg(qsTr("View All Apps"))
+                    ToolTip.text: qsTr("Убрать экран из списка. Скрытые экраны видны через меню компьютера: %1.").arg(qsTr("View All Apps"))
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
@@ -338,7 +348,7 @@ CenteredGridView {
         visible: appGrid.count === 0
 
         Label {
-            text: qsTr("This computer doesn't seem to have any applications or some applications are hidden")
+            text: qsTr("Нет доступных экранов: администратор не выдал доступ или экраны скрыты")
             font.pointSize: 20
             verticalAlignment: Text.AlignVCenter
             wrapMode: Text.Wrap

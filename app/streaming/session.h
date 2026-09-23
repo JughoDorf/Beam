@@ -125,6 +125,14 @@ public:
 
     void setShouldExit(bool quitHostApp = false);
 
+    // Beam: watch without sending input (call before start())
+    Q_INVOKABLE void setBeamViewOnly(bool viewOnly);
+
+    // Beam: in-stream controls, bound to Ctrl+Alt+Shift hotkeys
+    void beamSwitchDisplay(int number);
+    void beamToggleViewOnly();
+    void beamShowMessage(const QString& text);
+
 signals:
     void stageStarting(QString stage);
 
@@ -281,6 +289,9 @@ private:
     Uint32 m_DropAudioEndTime;
 
     Overlay::OverlayManager m_OverlayManager;
+
+    bool m_BeamViewOnly;
+    SDL_TimerID m_BeamMessageTimer;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

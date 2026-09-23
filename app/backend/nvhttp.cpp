@@ -50,6 +50,17 @@ void NvHTTP::setServerCert(QSslCertificate serverCert)
     m_ServerCert = serverCert;
 }
 
+void NvHTTP::setTrustOnFirstUse(bool enable)
+{
+    m_TrustOnFirstUse = enable;
+    m_LastPeerCert.clear();
+}
+
+QSslCertificate NvHTTP::lastPeerCert()
+{
+    return m_LastPeerCert;
+}
+
 void NvHTTP::setAddress(NvAddress address)
 {
     Q_ASSERT(!address.isNull());
@@ -205,7 +216,8 @@ NvHTTP::startApp(QString verb,
                  bool localAudio,
                  int gamepadMask,
                  bool persistGameControllersOnDisconnect,
-                 QString& rtspSessionUrl)
+                 QString& rtspSessionUrl,
+                 bool viewOnly)
 {
     int riKeyId;
 
@@ -234,6 +246,7 @@ NvHTTP::startApp(QString verb,
                                    "&remoteControllersBitmap="+QString::number(gamepadMask)+
                                    "&gcmap="+QString::number(gamepadMask)+
                                    "&gcpersist="+QString::number(persistGameControllersOnDisconnect ? 1 : 0)+
+                                   (viewOnly ? "&beamview=1" : "")+
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
 
@@ -243,6 +256,45 @@ NvHTTP::startApp(QString verb,
     verifyResponseStatus(response);
 
     rtspSessionUrl = getXmlString(response, "sessionUrl0");
+}
+
+void
+NvHTTP::beamSwitchDisplay(int appId)
+{
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "beam/switch",
+                                   "appid="+QString::number(appId),
+                                   REQUEST_TIMEOUT_MS);
+
+    // Throws if the request failed
+    verifyResponseStatus(response);
+}
+
+void
+NvHTTP::beamSetViewOnly(bool viewOnly)
+{
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "beam/mode",
+                                   QString("view=") + (viewOnly ? "1" : "0"),
+                                   REQUEST_TIMEOUT_MS);
+
+    // Throws if the request failed
+    verifyResponseStatus(response);
+}
+
+void
+NvHTTP::beamLogout()
+{
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "beam/logout",
+                                   nullptr,
+                                   REQUEST_TIMEOUT_MS);
+
+    // Throws if the request failed
+    verifyResponseStatus(response);
 }
 
 void
@@ -436,6 +488,15 @@ void NvHTTP::handleSslErrors(QNetworkReply* reply, const QList<QSslError>& error
 {
     bool ignoreErrors = true;
 
+    if (m_TrustOnFirstUse) {
+        m_LastPeerCert = reply->sslConfiguration().peerCertificate();
+        if (m_LastPeerCert.isNull() && !errors.isEmpty()) {
+            m_LastPeerCert = errors.first().certificate();
+        }
+        reply->ignoreSslErrors(errors);
+        return;
+    }
+
     if (m_ServerCert.isNull()) {
         // We should never make an HTTPS request without a cert
         Q_ASSERT(!m_ServerCert.isNull());
@@ -543,6 +604,10 @@ NvHTTP::openConnection(QUrl baseUrl,
     m_Nam->clearAccessCache();
 #endif
     disconnect(sslErrorsConnection);
+
+    if (m_TrustOnFirstUse && m_LastPeerCert.isNull()) {
+        m_LastPeerCert = reply->sslConfiguration().peerCertificate();
+    }
 
     // Handle error
     if (reply->error() != QNetworkReply::NoError)

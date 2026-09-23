@@ -26,6 +26,7 @@ public:
     ~Launcher();
     Q_INVOKABLE void execute(ComputerManager *manager);
     Q_INVOKABLE void quitRunningApp();
+    void setViewOnly(bool viewOnly);
     Q_INVOKABLE bool isExecuted() const;
 
 signals:

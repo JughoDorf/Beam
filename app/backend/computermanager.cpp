@@ -369,7 +369,7 @@ void ComputerManager::startPolling()
     if (m_Prefs->enableMdns) {
         // Start an MDNS query for GameStream hosts
         m_MdnsServer.reset(new QMdnsEngine::Server());
-        m_MdnsBrowser = new QMdnsEngine::Browser(m_MdnsServer.data(), "_nvstream._tcp.local.");
+        m_MdnsBrowser = new QMdnsEngine::Browser(m_MdnsServer.data(), "_beam._tcp.local.");
         connect(m_MdnsBrowser, &QMdnsEngine::Browser::serviceAdded,
                 this, [this](const QMdnsEngine::Service& service) {
             qInfo() << "Discovered mDNS host:" << service.hostname();
@@ -579,10 +579,11 @@ class PendingPairingTask : public QObject, public QRunnable
     Q_OBJECT
 
 public:
-    PendingPairingTask(ComputerManager* computerManager, NvComputer* computer, QString pin)
+    PendingPairingTask(ComputerManager* computerManager, NvComputer* computer, QString user, QString password)
         : m_ComputerManager(computerManager),
           m_Computer(computer),
-          m_Pin(pin)
+          m_User(user),
+          m_Password(password)
     {
         connect(this, &PendingPairingTask::pairingCompleted,
                 computerManager, &ComputerManager::pairingCompleted);
@@ -597,22 +598,23 @@ private:
         NvPairingManager pairingManager(m_Computer);
 
         try {
-           NvPairingManager::PairState result = pairingManager.pair(m_Computer->appVersion, m_Pin, m_Computer->serverCert);
+           NvPairingManager::PairState result = pairingManager.pair(m_Computer->appVersion, m_User, m_Password, m_Computer->serverCert);
+           m_Password.fill(QChar(0));
            switch (result)
            {
            case NvPairingManager::PairState::PIN_WRONG:
-               emit pairingCompleted(m_Computer, tr("The PIN from the PC didn't match. Please try again."));
+               emit pairingCompleted(m_Computer, tr("Неверное имя пользователя или пароль."));
                break;
            case NvPairingManager::PairState::FAILED:
-               if (m_Computer->currentGameId != 0) {
-                   emit pairingCompleted(m_Computer, tr("You cannot pair while a previous session is still running on the host PC. Quit any running games or reboot the host PC, then try pairing again."));
+               if (!m_Computer->isBeamServer) {
+                   emit pairingCompleted(m_Computer, tr("Этот компьютер не является сервером Beam."));
                }
                else {
-                   emit pairingCompleted(m_Computer, tr("Pairing failed. Please try again."));
+                   emit pairingCompleted(m_Computer, tr("Не удалось войти. Попробуйте ещё раз."));
                }
                break;
            case NvPairingManager::PairState::ALREADY_IN_PROGRESS:
-               emit pairingCompleted(m_Computer, tr("Another pairing attempt is already in progress."));
+               emit pairingCompleted(m_Computer, tr("Вход уже выполняется."));
                break;
            case NvPairingManager::PairState::PAIRED:
                // Persist the newly pinned server certificate for this host
@@ -622,7 +624,10 @@ private:
                break;
            }
         } catch (const GfeHttpResponseException& e) {
-            emit pairingCompleted(m_Computer, tr("GeForce Experience returned error: %1").arg(e.toQString()));
+            QString message = QString::fromUtf8(e.getStatusMessage());
+            emit pairingCompleted(m_Computer, message.isEmpty() ?
+                                      tr("Сервер отказал во входе (код %1).").arg(e.getStatusCode()) :
+                                      message);
         } catch (const QtNetworkReplyException& e) {
             emit pairingCompleted(m_Computer, e.toQString());
         }
@@ -630,15 +635,63 @@ private:
 
     ComputerManager* m_ComputerManager;
     NvComputer* m_Computer;
-    QString m_Pin;
+    QString m_User;
+    QString m_Password;
 };
 
-void ComputerManager::pairHost(NvComputer* computer, QString pin)
+void ComputerManager::pairHost(NvComputer* computer, QString user, QString password)
 {
     // Punt to a worker thread to avoid stalling the
-    // UI while waiting for pairing to complete
-    PendingPairingTask* pairing = new PendingPairingTask(this, computer, pin);
+    // UI while waiting for the login to complete
+    PendingPairingTask* pairing = new PendingPairingTask(this, computer, user, password);
     QThreadPool::globalInstance()->start(pairing);
+}
+
+class PendingLogoutTask : public QRunnable
+{
+public:
+    PendingLogoutTask(ComputerManager* computerManager, NvComputer* computer)
+        : m_ComputerManager(computerManager),
+          m_Computer(computer)
+    {
+    }
+
+private:
+    void run()
+    {
+        // Ask the server to forget this device while the certificate is still pinned
+        try {
+            NvHTTP http(m_Computer);
+            http.beamLogout();
+        } catch (const GfeHttpResponseException& e) {
+            qWarning() << "Logout request failed:" << e.toQString();
+        } catch (const QtNetworkReplyException& e) {
+            qWarning() << "Logout request failed:" << e.toQString();
+        }
+
+        {
+            QWriteLocker lock(&m_Computer->lock);
+            m_Computer->serverCert = QSslCertificate();
+            m_Computer->pairState = NvComputer::PS_NOT_PAIRED;
+            m_Computer->beamUser.clear();
+            m_Computer->appList.clear();
+        }
+
+        // Notify the UI of the state change and persist it
+        ComputerManager* computerManager = m_ComputerManager;
+        NvComputer* computer = m_Computer;
+        QMetaObject::invokeMethod(computerManager, [computerManager, computer]() {
+            computerManager->handleComputerStateChanged(computer);
+        }, Qt::QueuedConnection);
+    }
+
+    ComputerManager* m_ComputerManager;
+    NvComputer* m_Computer;
+};
+
+void ComputerManager::logoutHost(NvComputer* computer)
+{
+    QThreadPool::globalInstance()->start(new PendingLogoutTask(this, computer));
 }
 
 class PendingQuitTask : public QObject, public QRunnable
@@ -1001,11 +1054,6 @@ void ComputerManager::addNewHost(NvAddress address, bool mdns, QString name, NvA
     // UI while waiting for serverinfo query to complete
     PendingAddTask* addTask = new PendingAddTask(this, name, address, mdnsIpv6Address, mdns);
     QThreadPool::globalInstance()->start(addTask);
-}
-
-QString ComputerManager::generatePinString()
-{
-    return QString::asprintf("%04u", QRandomGenerator::system()->bounded(10000));
 }
 
 #include "computermanager.moc"

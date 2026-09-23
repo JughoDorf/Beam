@@ -100,6 +100,7 @@ public:
     int serverCodecModeSupport;
     QString gpuModel;
     bool isSupportedServerVersion;
+    bool beamControl; // Beam: the logged-in user may control, not just view
 
     // Persisted traits
     NvAddress localAddress;
@@ -113,6 +114,8 @@ public:
     QSslCertificate serverCert;
     QVector<NvApp> appList;
     bool isNvidiaServerSoftware;
+    bool isBeamServer; // Beam: the host reports BeamServer in serverinfo
+    QString beamUser; // Beam: user this client is logged in as
     // Remember to update isEqualSerialized() when adding fields here!
 
     // Synchronization

@@ -214,6 +214,7 @@ class ComputerManager : public QObject
     friend class DeferredHostDeletionTask;
     friend class PendingAddTask;
     friend class PendingPairingTask;
+    friend class PendingLogoutTask;
     friend class DelayedFlushThread;
 
 public:
@@ -229,9 +230,11 @@ public:
 
     void addNewHost(NvAddress address, bool mdns, QString name = QString(), NvAddress mdnsIpv6Address = NvAddress());
 
-    QString generatePinString();
+    // Beam login with a user name and password (replaces PIN pairing)
+    void pairHost(NvComputer* computer, QString user, QString password);
 
-    void pairHost(NvComputer* computer, QString pin);
+    // Beam logout: tell the server to forget this device and drop the pinned certificate
+    void logoutHost(NvComputer* computer);
 
     void quitRunningApp(NvComputer* computer);
 

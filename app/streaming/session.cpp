@@ -32,6 +32,7 @@
 #include <openssl/rand.h>
 
 #include <QtEndian>
+#include <functional>
 #include <QCoreApplication>
 #include <QThreadPool>
 #include <QSvgRenderer>
@@ -584,8 +585,106 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_OpusDecoder(nullptr),
       m_AudioRenderer(nullptr),
       m_AudioSampleCount(0),
-      m_DropAudioEndTime(0)
+      m_DropAudioEndTime(0),
+      m_BeamViewOnly(!computer->beamControl),
+      m_BeamMessageTimer(0)
 {
+}
+
+// Beam: one request to the server's /beam/* endpoints, off the streaming thread.
+// The result is shown briefly over the video.
+class BeamControlTask : public QRunnable
+{
+public:
+    BeamControlTask(NvComputer* computer, std::function<void(NvHTTP&)> action, QString successText)
+        : m_Computer(computer),
+          m_Action(std::move(action)),
+          m_SuccessText(std::move(successText))
+    {
+    }
+
+    void run() override
+    {
+        QString text = m_SuccessText;
+        try {
+            NvHTTP http(m_Computer);
+            m_Action(http);
+        } catch (const GfeHttpResponseException& e) {
+            text = QString::fromUtf8(e.getStatusMessage());
+            if (text.isEmpty()) {
+                text = QString("Сервер отказал (код %1)").arg(e.getStatusCode());
+            }
+        } catch (const QtNetworkReplyException& e) {
+            text = e.toQString();
+        }
+
+        if (Session* session = Session::get()) {
+            session->beamShowMessage(text);
+        }
+    }
+
+private:
+    NvComputer* m_Computer;
+    std::function<void(NvHTTP&)> m_Action;
+    QString m_SuccessText;
+};
+
+void Session::setBeamViewOnly(bool viewOnly)
+{
+    m_BeamViewOnly = viewOnly;
+}
+
+void Session::beamShowMessage(const QString& text)
+{
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: %s", text.toUtf8().constData());
+
+    m_OverlayManager.updateOverlayText(Overlay::OverlayStatusUpdate, text.toUtf8().constData());
+    m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, true);
+
+    // Hide the message after a few seconds
+    if (m_BeamMessageTimer != 0) {
+        SDL_RemoveTimer(m_BeamMessageTimer);
+    }
+    m_BeamMessageTimer = SDL_AddTimer(3000, [](Uint32, void* param) -> Uint32 {
+        auto session = static_cast<Session*>(param);
+        session->m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
+        session->m_BeamMessageTimer = 0;
+        return 0;
+    }, this);
+}
+
+void Session::beamSwitchDisplay(int number)
+{
+    QVector<NvApp> displays;
+    {
+        QReadLocker lock(&m_Computer->lock);
+        displays = m_Computer->appList;
+    }
+
+    if (number < 1 || number > displays.size()) {
+        beamShowMessage(QString("Экрана %1 нет").arg(number));
+        return;
+    }
+
+    const NvApp display = displays.at(number - 1);
+    const int appId = display.id;
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [appId](NvHTTP& http) {
+        http.beamSwitchDisplay(appId);
+    }, QString("Экран %1").arg(display.name)));
+}
+
+void Session::beamToggleViewOnly()
+{
+    const bool viewOnly = !m_BeamViewOnly;
+    if (!viewOnly && !m_Computer->beamControl) {
+        beamShowMessage("У вас только просмотр: управление не разрешено");
+        return;
+    }
+
+    m_BeamViewOnly = viewOnly;
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [viewOnly](NvHTTP& http) {
+        http.beamSetViewOnly(viewOnly);
+    }, viewOnly ? "Только просмотр: ввод не передаётся" : "Управление включено"));
 }
 
 Session::~Session()
@@ -1618,7 +1717,8 @@ bool Session::startConnectionAsync()
                       m_Preferences->playAudioOnHost,
                       m_InputHandler->getAttachedGamepadMask(),
                       !m_Preferences->multiController,
-                      rtspSessionUrl);
+                      rtspSessionUrl,
+                      m_BeamViewOnly);
     } catch (const GfeHttpResponseException& e) {
         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         return false;

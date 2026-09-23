@@ -57,11 +57,6 @@ public:
                 q->connect(m_ComputerManager, &ComputerManager::pairingCompleted,
                            q, &Launcher::onPairingCompleted);
 
-                // If we weren't provided a predefined PIN, generate one now
-                if (m_PredefinedPin.isEmpty()) {
-                    m_PredefinedPin = m_ComputerManager->generatePinString();
-                }
-
                 m_ComputerSeeker = new ComputerSeeker(m_ComputerManager, m_ComputerName, q);
                 q->connect(m_ComputerSeeker, &ComputerSeeker::computerFound,
                            q, &Launcher::onComputerFound);
@@ -77,15 +72,14 @@ public:
             if (m_State == StateSeekComputer) {
                 if (event.computer->pairState == NvComputer::PS_PAIRED) {
                     m_State = StateFailure;
-                    QString msg = QObject::tr("%1 is already paired").arg(event.computer->name);
+                    QString msg = QObject::tr("Вход на %1 уже выполнен").arg(event.computer->name);
                     emit q->failed(msg);
                 }
                 else {
-                    Q_ASSERT(!m_PredefinedPin.isEmpty());
-
                     m_State = StatePairing;
-                    m_ComputerManager->pairHost(event.computer, m_PredefinedPin);
-                    emit q->pairing(event.computer->name, m_PredefinedPin);
+                    m_ComputerManager->pairHost(event.computer, m_User, m_Password);
+                    m_Password.fill(QChar(0));
+                    emit q->pairing(event.computer->name, m_User);
                 }
             }
             break;
@@ -114,7 +108,8 @@ public:
 
     Launcher *q_ptr;
     QString m_ComputerName;
-    QString m_PredefinedPin;
+    QString m_User;
+    QString m_Password;
     ComputerManager *m_ComputerManager;
     ComputerSeeker *m_ComputerSeeker;
     NvComputer *m_Computer;
@@ -122,13 +117,14 @@ public:
     QTimer *m_TimeoutTimer;
 };
 
-Launcher::Launcher(QString computer, QString predefinedPin, QObject *parent)
+Launcher::Launcher(QString computer, QString user, QString password, QObject *parent)
     : QObject(parent),
       m_DPtr(new LauncherPrivate(this))
 {
     Q_D(Launcher);
     d->m_ComputerName = computer;
-    d->m_PredefinedPin = predefinedPin;
+    d->m_User = user;
+    d->m_Password = password;
     d->m_State = StateInit;
     d->m_TimeoutTimer = new QTimer(this);
     d->m_TimeoutTimer->setSingleShot(true);

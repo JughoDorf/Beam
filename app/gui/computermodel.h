@@ -16,7 +16,10 @@ class ComputerModel : public QAbstractListModel
         WakeableRole,
         StatusUnknownRole,
         ServerSupportedRole,
-        DetailsRole
+        DetailsRole,
+        BeamServerRole,
+        BeamUserRole,
+        BeamControlRole
     };
 
 public:
@@ -33,9 +36,9 @@ public:
 
     Q_INVOKABLE void deleteComputer(int computerIndex);
 
-    Q_INVOKABLE QString generatePinString();
+    Q_INVOKABLE void loginComputer(int computerIndex, QString user, QString password);
 
-    Q_INVOKABLE void pairComputer(int computerIndex, QString pin);
+    Q_INVOKABLE void logoutComputer(int computerIndex);
 
     Q_INVOKABLE void testConnectionForComputer(int computerIndex);
 

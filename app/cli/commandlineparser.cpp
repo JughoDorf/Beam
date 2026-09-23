@@ -255,11 +255,12 @@ void PairCommandLineParser::parse(const QStringList &args)
     parser.setupCommonOptions();
     parser.setApplicationDescription(
         "\n"
-        "Pair with the specified host."
+        "Log in to the specified Beam server."
     );
     parser.addPositionalArgument("pair", "pair host");
     parser.addPositionalArgument("host", "Host computer name, UUID, or IP address", "<host>");
-    parser.addValueOption("pin", "4 digit pairing PIN");
+    parser.addValueOption("user", "Beam user name");
+    parser.addValueOption("password", "Beam password (default: BEAM_PASSWORD environment variable)");
 
     if (!parser.parse(args)) {
         parser.showError(parser.errorText());
@@ -277,9 +278,10 @@ void PairCommandLineParser::parse(const QStringList &args)
         parser.showError("Host not provided");
     }
     m_Host = parser.positionalArguments().at(1);
-    m_PredefinedPin = parser.value("pin");
-    if (!m_PredefinedPin.isEmpty() && m_PredefinedPin.length() != 4) {
-        parser.showError("PIN must be 4 digits");
+    m_User = parser.value("user");
+    m_Password = parser.isSet("password") ? parser.value("password") : qEnvironmentVariable("BEAM_PASSWORD");
+    if (m_User.isEmpty() || m_Password.isEmpty()) {
+        parser.showError("User name and password are required (--user, --password or BEAM_PASSWORD)");
     }
 }
 
@@ -288,9 +290,14 @@ QString PairCommandLineParser::getHost() const
     return m_Host;
 }
 
-QString PairCommandLineParser::getPredefinedPin() const
+QString PairCommandLineParser::getUser() const
 {
-    return m_PredefinedPin;
+    return m_User;
+}
+
+QString PairCommandLineParser::getPassword() const
+{
+    return m_Password;
 }
 
 StreamCommandLineParser::StreamCommandLineParser()
@@ -366,6 +373,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("swap-gamepad-buttons", "swap A/B and X/Y gamepad buttons (Nintendo-style)");
     parser.addToggleOption("keep-awake", "prevent display sleep while streaming");
     parser.addToggleOption("performance-overlay", "show performance overlay");
+    parser.addToggleOption("view-only", "Beam: watch without sending input");
     parser.addToggleOption("hdr", "HDR streaming");
     parser.addToggleOption("yuv444", "YUV 4:4:4 sampling, if supported");
     parser.addChoiceOption("capture-system-keys", "capture system key combos", m_CaptureSysKeysModeMap.keys());
@@ -521,6 +529,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
         parser.showError("App not provided");
     }
     m_AppName = parser.positionalArguments().at(2);
+    m_ViewOnly = parser.getToggleOptionValue("view-only", false);
 }
 
 QString StreamCommandLineParser::getHost() const
@@ -531,6 +540,11 @@ QString StreamCommandLineParser::getHost() const
 QString StreamCommandLineParser::getAppName() const
 {
     return m_AppName;
+}
+
+bool StreamCommandLineParser::getViewOnly() const
+{
+    return m_ViewOnly;
 }
 
 ListCommandLineParser::ListCommandLineParser()

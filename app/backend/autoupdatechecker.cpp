@@ -29,6 +29,9 @@ AutoUpdateChecker::AutoUpdateChecker(QObject *parent) :
 
 void AutoUpdateChecker::start()
 {
+    // Beam: Moonlight's update feed describes Moonlight releases, not Beam ones
+    return;
+
     if (!m_Nam) {
         Q_ASSERT(m_Nam);
         return;

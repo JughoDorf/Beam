@@ -8,8 +8,8 @@ Item {
         stageLabel.text = qsTr("Establishing connection to PC...")
     }
 
-    function onPairing(pcName, pin) {
-        stageLabel.text = qsTr("Pairing... Please enter '%1' on %2.").arg(pin).arg(pcName)
+    function onPairing(pcName, user) {
+        stageLabel.text = qsTr("Вход на %1 как %2...").arg(pcName).arg(user)
     }
 
     function onFailed(message) {
