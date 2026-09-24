@@ -192,6 +192,13 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         Session::get()->beamToggleViewOnly();
         break;
 
+    case KeyComboBeamToggleBar:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected Beam screen switcher combo");
+        raiseAllKeys();
+        Session::get()->beamToggleBar();
+        break;
+
     default:
         Q_UNREACHABLE();
     }
@@ -225,10 +232,12 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         // where the SDLK for one shortcut collides with
         // the scancode of another.
 
-        // Beam: Ctrl+Alt+Shift+1..9 switches to the host's display with that number
-        if (event->keysym.scancode >= SDL_SCANCODE_1 && event->keysym.scancode <= SDL_SCANCODE_9) {
+        // Beam: Ctrl+Alt+Shift+1..9 switches to the host's display with that number,
+        // Ctrl+Alt+Shift+0 to all of them
+        if (event->keysym.scancode >= SDL_SCANCODE_1 && event->keysym.scancode <= SDL_SCANCODE_0) {
             raiseAllKeys();
-            Session::get()->beamSwitchDisplay(event->keysym.scancode - SDL_SCANCODE_1 + 1);
+            Session::get()->beamSwitchDisplay(event->keysym.scancode == SDL_SCANCODE_0 ?
+                                                  0 : event->keysym.scancode - SDL_SCANCODE_1 + 1);
             return;
         }
 

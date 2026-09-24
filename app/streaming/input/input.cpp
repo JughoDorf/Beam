@@ -140,6 +140,11 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboBeamToggleViewOnly].scanCode = SDL_SCANCODE_O;
     m_SpecialKeyCombos[KeyComboBeamToggleViewOnly].enabled = true;
 
+    m_SpecialKeyCombos[KeyComboBeamToggleBar].keyCombo = KeyComboBeamToggleBar;
+    m_SpecialKeyCombos[KeyComboBeamToggleBar].keyCode = SDLK_b;
+    m_SpecialKeyCombos[KeyComboBeamToggleBar].scanCode = SDL_SCANCODE_B;
+    m_SpecialKeyCombos[KeyComboBeamToggleBar].enabled = true;
+
     m_OldIgnoreDevices = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES);
     m_OldIgnoreDevicesExcept = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
 

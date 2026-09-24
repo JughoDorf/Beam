@@ -10,6 +10,7 @@
 #include "video/decoder.h"
 #include "audio/renderers/renderer.h"
 #include "video/overlaymanager.h"
+#include "beambar.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -129,9 +130,13 @@ public:
     Q_INVOKABLE void setBeamViewOnly(bool viewOnly);
 
     // Beam: in-stream controls, bound to Ctrl+Alt+Shift hotkeys
+    // (number 1..9 is a display, 0 is "all screens")
     void beamSwitchDisplay(int number);
     void beamToggleViewOnly();
-    void beamShowMessage(const QString& text);
+    void beamShowMessage(const QString& text, int durationMs = 3000);
+
+    // Beam: the screen switcher over the video (Ctrl+Alt+Shift+B, or the pointer at the top edge)
+    void beamToggleBar();
 
 signals:
     void stageStarting(QString stage);
@@ -292,6 +297,27 @@ private:
 
     bool m_BeamViewOnly;
     SDL_TimerID m_BeamMessageTimer;
+
+    // Beam: screen switcher
+    bool beamBarHandleEvent(const SDL_Event& event);
+    void beamShowBar(bool pinned);
+    void beamHideBar(bool restoreCapture = true);
+    void beamRenderBar();
+    void beamBarActivate(int index);
+    void beamSwitchToApp(int appId, const QString& label);
+    void beamRefreshCurrentDisplay();
+    float beamUiScale();
+    QVector<NvApp> beamDisplays();
+
+    BeamBar* m_BeamBar;
+    QVector<BeamBar::Button> m_BeamBarButtons;
+    SDL_Rect m_BeamBarRect;
+    bool m_BeamBarShown;
+    bool m_BeamBarPinned;          // opened by the hotkey: stays until a choice, Esc or a click elsewhere
+    bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
+    int m_BeamBarHover;
+    SDL_TimerID m_BeamBarDwellTimer;
+    int m_BeamDisplayAppId;        // display streamed now
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

@@ -10,6 +10,7 @@ namespace Overlay {
 enum OverlayType {
     OverlayDebug,
     OverlayStatusUpdate,
+    OverlayBeamBar, // Beam: screen switcher, top center, drawn by BeamBar
     OverlayMax
 };
 
@@ -37,6 +38,14 @@ public:
     int getOverlayFontSize(OverlayType type);
     SDL_Surface* getUpdatedOverlaySurface(OverlayType type);
 
+    // Beam: show a ready-made surface (takes ownership), or hide the overlay with nullptr
+    void setOverlaySurface(OverlayType type, SDL_Surface* surface);
+    void setOverlayColor(OverlayType type, SDL_Color color);
+
+    // Beam: a font with Cyrillic for messages and the screen switcher
+    // (Segoe UI on Windows; the built-in ModeSeven font has Latin only)
+    static QByteArray readUiFontData();
+
     void setOverlayRenderer(IOverlayRenderer* renderer);
 
 private:
@@ -54,6 +63,7 @@ private:
     } m_Overlays[OverlayMax];
     IOverlayRenderer* m_Renderer;
     QByteArray m_FontData;
+    QByteArray m_UiFontData;
 };
 
 }

@@ -1,11 +1,15 @@
 #include "overlaymanager.h"
 #include "path.h"
 
+#include <QFile>
+#include <QStandardPaths>
+
 using namespace Overlay;
 
 OverlayManager::OverlayManager() :
     m_Renderer(nullptr),
-    m_FontData(Path::readDataFile("ModeSeven.ttf"))
+    m_FontData(Path::readDataFile("ModeSeven.ttf")),
+    m_UiFontData(readUiFontData())
 {
     memset(m_Overlays, 0, sizeof(m_Overlays));
 
@@ -13,7 +17,7 @@ OverlayManager::OverlayManager() :
     m_Overlays[OverlayType::OverlayDebug].fontSize = 20;
 
     m_Overlays[OverlayType::OverlayStatusUpdate].color = {0xCC, 0x00, 0x00, 0xFF};
-    m_Overlays[OverlayType::OverlayStatusUpdate].fontSize = 36;
+    m_Overlays[OverlayType::OverlayStatusUpdate].fontSize = 26;
 
     // While TTF will usually not be initialized here, it is valid for that not to
     // be the case, since Session destruction is deferred and could overlap with
@@ -116,6 +120,40 @@ void OverlayManager::setOverlayRenderer(IOverlayRenderer* renderer)
     m_Renderer = renderer;
 }
 
+void OverlayManager::setOverlaySurface(OverlayType type, SDL_Surface* surface)
+{
+    m_Overlays[type].enabled = surface != nullptr;
+
+    SDL_Surface* oldSurface = (SDL_Surface*)SDL_AtomicSetPtr((void**)&m_Overlays[type].surface, surface);
+
+    if (m_Renderer != nullptr) {
+        m_Renderer->notifyOverlayUpdated(type);
+    }
+
+    if (oldSurface != nullptr) {
+        SDL_FreeSurface(oldSurface);
+    }
+}
+
+void OverlayManager::setOverlayColor(OverlayType type, SDL_Color color)
+{
+    m_Overlays[type].color = color;
+}
+
+QByteArray OverlayManager::readUiFontData()
+{
+    for (const QString& dir : QStandardPaths::standardLocations(QStandardPaths::FontsLocation)) {
+        for (const char* name : {"seguisb.ttf", "segoeui.ttf"}) {
+            QFile file(dir + "/" + name);
+            if (file.open(QIODevice::ReadOnly)) {
+                return file.readAll();
+            }
+        }
+    }
+
+    return Path::readDataFile("ModeSeven.ttf");
+}
+
 void OverlayManager::notifyOverlayUpdated(OverlayType type)
 {
     if (m_Renderer == nullptr) {
@@ -123,15 +161,17 @@ void OverlayManager::notifyOverlayUpdated(OverlayType type)
     }
 
     // Construct the required font to render the overlay
+    // (Beam: messages are Russian, so everything but the English stats uses the UI font)
+    const QByteArray& fontData = type == OverlayDebug ? m_FontData : m_UiFontData;
     if (m_Overlays[type].font == nullptr) {
-        if (m_FontData.isEmpty()) {
+        if (fontData.isEmpty()) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "SDL overlay font failed to load");
             return;
         }
 
-        // m_FontData must stay around until the font is closed
-        m_Overlays[type].font = TTF_OpenFontRW(SDL_RWFromConstMem(m_FontData.constData(), m_FontData.size()),
+        // The font data must stay around until the font is closed
+        m_Overlays[type].font = TTF_OpenFontRW(SDL_RWFromConstMem(fontData.constData(), fontData.size()),
                                                1,
                                                m_Overlays[type].fontSize);
         if (m_Overlays[type].font == nullptr) {

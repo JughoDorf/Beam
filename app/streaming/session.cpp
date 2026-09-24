@@ -28,6 +28,12 @@
 #define SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE 103
 #define SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED 104
 #define SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS 105
+#define SDL_CODE_BEAM_DISPLAY_CHANGED 200
+#define SDL_CODE_BEAM_BAR_DWELL 201
+#define SDL_CODE_BEAM_HINT 202
+
+// Beam: how long the pointer rests at the top edge before the screen switcher opens
+#define BEAM_BAR_DWELL_MS 300
 
 #include <openssl/rand.h>
 
@@ -587,7 +593,15 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_AudioSampleCount(0),
       m_DropAudioEndTime(0),
       m_BeamViewOnly(!computer->beamControl || m_Preferences->beamViewOnly),
-      m_BeamMessageTimer(0)
+      m_BeamMessageTimer(0),
+      m_BeamBar(nullptr),
+      m_BeamBarRect({}),
+      m_BeamBarShown(false),
+      m_BeamBarPinned(false),
+      m_BeamBarRestoreCapture(false),
+      m_BeamBarHover(-1),
+      m_BeamBarDwellTimer(0),
+      m_BeamDisplayAppId(app.id)
 {
 }
 
@@ -596,10 +610,12 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
 class BeamControlTask : public QRunnable
 {
 public:
-    BeamControlTask(NvComputer* computer, std::function<void(NvHTTP&)> action, QString successText)
+    // An empty successText shows nothing on success; quiet also hides errors
+    BeamControlTask(NvComputer* computer, std::function<void(NvHTTP&)> action, QString successText, bool quiet = false)
         : m_Computer(computer),
           m_Action(std::move(action)),
-          m_SuccessText(std::move(successText))
+          m_SuccessText(std::move(successText)),
+          m_Quiet(quiet)
     {
     }
 
@@ -618,7 +634,7 @@ public:
             text = e.toQString();
         }
 
-        if (Session* session = Session::get()) {
+        if (Session* session = Session::get(); session != nullptr && !m_Quiet && !text.isEmpty()) {
             session->beamShowMessage(text);
         }
     }
@@ -627,17 +643,30 @@ private:
     NvComputer* m_Computer;
     std::function<void(NvHTTP&)> m_Action;
     QString m_SuccessText;
+    bool m_Quiet;
 };
+
+// Beam: tell the event loop which display is streamed now
+static void pushBeamDisplayChanged(int appId)
+{
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_BEAM_DISPLAY_CHANGED;
+    event.user.data1 = (void*)(intptr_t)appId;
+    SDL_PushEvent(&event);
+}
 
 void Session::setBeamViewOnly(bool viewOnly)
 {
     m_BeamViewOnly = viewOnly;
 }
 
-void Session::beamShowMessage(const QString& text)
+void Session::beamShowMessage(const QString& text, int durationMs)
 {
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: %s", text.toUtf8().constData());
 
+    // Beam messages are information, not the red connection warnings
+    m_OverlayManager.setOverlayColor(Overlay::OverlayStatusUpdate, {0xF2, 0xF4, 0xF7, 0xFF});
     m_OverlayManager.updateOverlayText(Overlay::OverlayStatusUpdate, text.toUtf8().constData());
     m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, true);
 
@@ -645,32 +674,290 @@ void Session::beamShowMessage(const QString& text)
     if (m_BeamMessageTimer != 0) {
         SDL_RemoveTimer(m_BeamMessageTimer);
     }
-    m_BeamMessageTimer = SDL_AddTimer(3000, [](Uint32, void* param) -> Uint32 {
+    m_BeamMessageTimer = SDL_AddTimer(durationMs, [](Uint32, void* param) -> Uint32 {
         auto session = static_cast<Session*>(param);
         session->m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
+        session->m_OverlayManager.setOverlayColor(Overlay::OverlayStatusUpdate, {0xCC, 0x00, 0x00, 0xFF});
         session->m_BeamMessageTimer = 0;
         return 0;
     }, this);
 }
 
+QVector<NvApp> Session::beamDisplays()
+{
+    QReadLocker lock(&m_Computer->lock);
+    return m_Computer->appList;
+}
+
 void Session::beamSwitchDisplay(int number)
 {
-    QVector<NvApp> displays;
-    {
-        QReadLocker lock(&m_Computer->lock);
-        displays = m_Computer->appList;
+    const QVector<NvApp> displays = beamDisplays();
+
+    for (int i = 0; i < displays.size(); i++) {
+        const NvApp& display = displays.at(i);
+        // Servers before "all screens" sent no numbers: fall back to the list order
+        const int displayNumber = display.beamNumber > 0 ? display.beamNumber : i + 1;
+        if (number == 0 ? display.beamAll : (!display.beamAll && displayNumber == number)) {
+            beamSwitchToApp(display.id, display.beamAll ? QString("Все экраны") : QString("Экран %1").arg(number));
+            return;
+        }
     }
 
-    if (number < 1 || number > displays.size()) {
-        beamShowMessage(QString("Экрана %1 нет").arg(number));
+    beamShowMessage(number == 0 ? QString("Режим «Все экраны» доступен при двух и более экранах")
+                                : QString("Экрана %1 нет").arg(number));
+}
+
+void Session::beamSwitchToApp(int appId, const QString& label)
+{
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [appId](NvHTTP& http) {
+        http.beamSwitchDisplay(appId);
+        pushBeamDisplayChanged(appId);
+    }, label));
+}
+
+void Session::beamRefreshCurrentDisplay()
+{
+    // Capture is shared: another user may have switched the screen
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [](NvHTTP& http) {
+        const QString serverInfo = http.getServerInfo(NvHTTP::NVLL_NONE, true);
+        const int appId = NvHTTP::getXmlString(serverInfo, "BeamDisplay").toInt();
+        if (appId != 0) {
+            pushBeamDisplayChanged(appId);
+        }
+    }, QString(), true));
+}
+
+float Session::beamUiScale()
+{
+    float dpi = 0;
+    const int display = SDL_GetWindowDisplayIndex(m_Window);
+    if (display >= 0 && SDL_GetDisplayDPI(display, nullptr, &dpi, nullptr) == 0 && dpi > 0) {
+        return SDL_clamp(dpi / 96.0f, 1.0f, 3.0f);
+    }
+    return 1.0f;
+}
+
+void Session::beamToggleBar()
+{
+    if (m_BeamBarShown) {
+        beamHideBar();
+    }
+    else {
+        beamShowBar(true);
+    }
+}
+
+void Session::beamShowBar(bool pinned)
+{
+    if (m_BeamBar == nullptr) {
+        m_BeamBar = new BeamBar();
+    }
+
+    if (pinned && !m_BeamBarShown && m_InputHandler->isCaptureActive()) {
+        // Let the pointer go so the buttons can be clicked
+        m_BeamBarRestoreCapture = true;
+        m_InputHandler->setCaptureActive(false);
+    }
+
+    m_BeamBarShown = true;
+    m_BeamBarPinned = pinned || m_BeamBarPinned;
+    m_BeamBarHover = -1;
+    beamRenderBar();
+    beamRefreshCurrentDisplay();
+}
+
+void Session::beamHideBar(bool restoreCapture)
+{
+    if (m_BeamBarDwellTimer != 0) {
+        SDL_RemoveTimer(m_BeamBarDwellTimer);
+        m_BeamBarDwellTimer = 0;
+    }
+    if (!m_BeamBarShown) {
         return;
     }
 
-    const NvApp display = displays.at(number - 1);
-    const int appId = display.id;
-    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [appId](NvHTTP& http) {
-        http.beamSwitchDisplay(appId);
-    }, QString("Экран %1").arg(display.name)));
+    m_BeamBarShown = false;
+    m_BeamBarPinned = false;
+    m_BeamBarHover = -1;
+    m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, nullptr);
+
+    if (m_BeamBarRestoreCapture) {
+        m_BeamBarRestoreCapture = false;
+        if (restoreCapture && !m_BeamViewOnly) {
+            m_InputHandler->setCaptureActive(true);
+        }
+    }
+}
+
+void Session::beamRenderBar()
+{
+    if (!m_BeamBarShown || m_BeamBar == nullptr) {
+        return;
+    }
+
+    QVector<BeamBar::Button> buttons;
+    const QVector<NvApp> displays = beamDisplays();
+    for (int i = 0; i < displays.size(); i++) {
+        const NvApp& display = displays.at(i);
+        BeamBar::Button button;
+        button.action = display.id;
+        button.label = display.beamAll ? QString("Все экраны")
+                                       : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
+        button.active = display.id == m_BeamDisplayAppId;
+        buttons.append(button);
+    }
+
+    BeamBar::Button mode;
+    mode.action = BeamBar::ActionToggleMode;
+    if (!m_Computer->beamControl) {
+        mode.label = "Только просмотр";
+        mode.enabled = false;
+    }
+    else {
+        mode.label = m_BeamViewOnly ? "Управление: выкл" : "Управление: вкл";
+        mode.active = !m_BeamViewOnly;
+    }
+    buttons.append(mode);
+
+    SDL_Surface* surface = m_BeamBar->render(buttons, m_BeamBarHover, beamUiScale());
+    if (surface == nullptr) {
+        return;
+    }
+
+    int windowWidth, windowHeight;
+    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+    m_BeamBarRect = {(windowWidth - surface->w) / 2, 0, surface->w, surface->h};
+    m_BeamBarButtons = buttons;
+
+    // The overlay manager takes the surface
+    m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, surface);
+}
+
+void Session::beamBarActivate(int index)
+{
+    if (index < 0 || index >= m_BeamBarButtons.size() || !m_BeamBarButtons[index].enabled) {
+        return;
+    }
+
+    const BeamBar::Button button = m_BeamBarButtons[index];
+    if (button.action == BeamBar::ActionToggleMode) {
+        beamToggleViewOnly();
+        beamRenderBar();
+        return;
+    }
+
+    beamHideBar();
+    beamSwitchToApp(button.action, button.label);
+}
+
+bool Session::beamBarHandleEvent(const SDL_Event& event)
+{
+    auto inBar = [this](int x, int y) {
+        return x >= m_BeamBarRect.x && x < m_BeamBarRect.x + m_BeamBarRect.w &&
+               y >= m_BeamBarRect.y && y < m_BeamBarRect.y + m_BeamBarRect.h;
+    };
+
+    switch (event.type) {
+    case SDL_MOUSEMOTION:
+    {
+        // With the pointer captured for relative motion there is no position to
+        // look at: then only the hotkey opens the bar
+        if (event.motion.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode()) {
+            return false;
+        }
+
+        const int x = event.motion.x, y = event.motion.y;
+        if (!m_BeamBarShown) {
+            if (y <= 1) {
+                if (m_BeamBarDwellTimer == 0) {
+                    m_BeamBarDwellTimer = SDL_AddTimer(BEAM_BAR_DWELL_MS, [](Uint32, void*) -> Uint32 {
+                        SDL_Event dwell = {};
+                        dwell.type = SDL_USEREVENT;
+                        dwell.user.code = SDL_CODE_BEAM_BAR_DWELL;
+                        SDL_PushEvent(&dwell);
+                        return 0;
+                    }, nullptr);
+                }
+            }
+            else if (m_BeamBarDwellTimer != 0) {
+                SDL_RemoveTimer(m_BeamBarDwellTimer);
+                m_BeamBarDwellTimer = 0;
+            }
+            return false;
+        }
+
+        const bool inside = inBar(x, y);
+        const int hover = inside ? BeamBar::hitTest(m_BeamBarButtons, x - m_BeamBarRect.x, y - m_BeamBarRect.y) : -1;
+        if (hover != m_BeamBarHover) {
+            m_BeamBarHover = hover;
+            beamRenderBar();
+        }
+        if (inside) {
+            // The host does not see the pointer over the bar, so the local one is
+            // shown there (the input handler hides it again once it moves away)
+            SDL_ShowCursor(SDL_ENABLE);
+            return true;
+        }
+        if (!m_BeamBarPinned && y > m_BeamBarRect.y + m_BeamBarRect.h + m_BeamBarRect.h / 2) {
+            beamHideBar();
+        }
+        return false;
+    }
+
+    case SDL_MOUSEBUTTONDOWN:
+    case SDL_MOUSEBUTTONUP:
+        if (!m_BeamBarShown || event.button.which == SDL_TOUCH_MOUSEID) {
+            return false;
+        }
+        if (inBar(event.button.x, event.button.y)) {
+            if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
+                beamBarActivate(BeamBar::hitTest(m_BeamBarButtons,
+                                                 event.button.x - m_BeamBarRect.x,
+                                                 event.button.y - m_BeamBarRect.y));
+            }
+            return true;
+        }
+        if (m_BeamBarPinned && event.type == SDL_MOUSEBUTTONDOWN) {
+            // A click elsewhere closes the bar and is not passed on
+            beamHideBar();
+            return true;
+        }
+        return false;
+
+    case SDL_KEYDOWN:
+    case SDL_KEYUP:
+    {
+        if (!m_BeamBarShown || !m_BeamBarPinned) {
+            return false;
+        }
+
+        // While the bar is open from the hotkey: 1..9 pick a screen, 0 all screens, Esc closes
+        const SDL_Scancode scancode = event.key.keysym.scancode;
+        const bool digit = scancode >= SDL_SCANCODE_1 && scancode <= SDL_SCANCODE_0;
+        if (scancode != SDL_SCANCODE_ESCAPE && !digit) {
+            return false;
+        }
+        if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+            beamHideBar();
+            if (digit) {
+                beamSwitchDisplay(scancode == SDL_SCANCODE_0 ? 0 : scancode - SDL_SCANCODE_1 + 1);
+            }
+        }
+        return true;
+    }
+
+    case SDL_WINDOWEVENT:
+        if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            // Nobody to give the mouse back to
+            beamHideBar(false);
+        }
+        else if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+            beamRenderBar();
+        }
+        return false;
+    }
+
+    return false;
 }
 
 void Session::beamToggleViewOnly()
@@ -2064,6 +2351,15 @@ void Session::exec()
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
 
+    // Beam: once the picture is up, say how to reach the screen switcher
+    SDL_AddTimer(1500, [](Uint32, void*) -> Uint32 {
+        SDL_Event hint = {};
+        hint.type = SDL_USEREVENT;
+        hint.user.code = SDL_CODE_BEAM_HINT;
+        SDL_PushEvent(&hint);
+        return 0;
+    }, nullptr);
+
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
@@ -2099,6 +2395,11 @@ void Session::exec()
             continue;
         }
 #endif
+        // Beam: the screen switcher takes the mouse and a few keys while it is shown
+        if (beamBarHandleEvent(event)) {
+            continue;
+        }
+
         switch (event.type) {
         case SDL_QUIT:
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -2114,6 +2415,23 @@ void Session::exec()
                 break;
             case SDL_CODE_FLUSH_WINDOW_EVENT_BARRIER:
                 m_FlushingWindowEventsRef--;
+                break;
+            case SDL_CODE_BEAM_DISPLAY_CHANGED:
+                m_BeamDisplayAppId = (int)(intptr_t)event.user.data1;
+                beamRenderBar();
+                break;
+            case SDL_CODE_BEAM_BAR_DWELL:
+                m_BeamBarDwellTimer = 0;
+                if (!m_BeamBarShown && !SDL_GetRelativeMouseMode() && SDL_GetMouseFocus() == m_Window) {
+                    int x, y;
+                    SDL_GetMouseState(&x, &y);
+                    if (y <= 1) {
+                        beamShowBar(false);
+                    }
+                }
+                break;
+            case SDL_CODE_BEAM_HINT:
+                beamShowMessage("Экраны и управление: Ctrl+Alt+Shift+B", 5000);
                 break;
             case SDL_CODE_GAMECONTROLLER_RUMBLE:
                 m_InputHandler->rumble((uint16_t)(uintptr_t)event.user.data1,
@@ -2436,6 +2754,11 @@ void Session::exec()
 DispatchDeferredCleanup:
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
+
+    // Beam: close the screen switcher
+    beamHideBar(false);
+    delete m_BeamBar;
+    m_BeamBar = nullptr;
 
     // Uncapture the mouse and hide the window immediately,
     // so we can return to the Qt GUI ASAP.

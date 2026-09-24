@@ -212,6 +212,7 @@ private:
         KeyComboQuitAndExit,
         KeyComboToggleKeyboardGrab,
         KeyComboBeamToggleViewOnly,
+        KeyComboBeamToggleBar,
         KeyComboMax
     };
 

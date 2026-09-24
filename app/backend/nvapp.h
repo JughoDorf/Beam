@@ -15,7 +15,9 @@ public:
                 hdrSupported == other.hdrSupported &&
                 isAppCollectorGame == other.isAppCollectorGame &&
                 hidden == other.hidden &&
-                directLaunch == other.directLaunch;
+                directLaunch == other.directLaunch &&
+                beamNumber == other.beamNumber &&
+                beamAll == other.beamAll;
     }
 
     bool operator!=(const NvApp& other) const
@@ -39,6 +41,10 @@ public:
     bool isAppCollectorGame = false;
     bool hidden = false;
     bool directLaunch = false;
+
+    // Beam: the "app" is a host display
+    int beamNumber = 0;     // 1-based, left to right; 0 for "all screens"
+    bool beamAll = false;   // every display composed into one picture
 };
 
 Q_DECLARE_METATYPE(NvApp)

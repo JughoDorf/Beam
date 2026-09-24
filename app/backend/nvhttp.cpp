@@ -394,6 +394,12 @@ NvHTTP::getAppList()
                 else if (XML_NAME_EQUALS(name, "IsAppCollectorGame")) {
                     apps.last().isAppCollectorGame = xmlReader.readElementText() == "1";
                 }
+                else if (XML_NAME_EQUALS(name, "BeamNumber")) {
+                    apps.last().beamNumber = xmlReader.readElementText().toInt();
+                }
+                else if (XML_NAME_EQUALS(name, "BeamAll")) {
+                    apps.last().beamAll = xmlReader.readElementText() == "1";
+                }
             }
         }
     }
