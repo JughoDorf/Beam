@@ -188,6 +188,9 @@ public:
     // only the client's own hotkeys work.
     void setViewOnly(bool viewOnly);
 
+    // Beam: map the pointer onto the picture directly (used while "all screens" is panned)
+    void setAbsoluteMouseMode(bool enabled);
+
     bool isViewOnly() const
     {
         return m_ViewOnly;

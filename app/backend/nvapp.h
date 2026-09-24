@@ -24,7 +24,8 @@ public:
                 beamRefresh == other.beamRefresh &&
                 beamPrimary == other.beamPrimary &&
                 beamX == other.beamX &&
-                beamY == other.beamY;
+                beamY == other.beamY &&
+                beamVirtual == other.beamVirtual;
     }
 
     bool operator!=(const NvApp& other) const
@@ -59,6 +60,7 @@ public:
     bool beamPrimary = false;
     int beamX = 0;          // position on the host's desktop
     int beamY = 0;
+    bool beamVirtual = false;  // 1280x720 virtual screen, created for the stream
 };
 
 Q_DECLARE_METATYPE(NvApp)

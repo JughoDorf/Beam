@@ -421,6 +421,9 @@ NvHTTP::getAppList()
                 else if (XML_NAME_EQUALS(name, "BeamY")) {
                     apps.last().beamY = xmlReader.readElementText().toInt();
                 }
+                else if (XML_NAME_EQUALS(name, "BeamVirtual")) {
+                    apps.last().beamVirtual = xmlReader.readElementText() == "1";
+                }
             }
         }
     }

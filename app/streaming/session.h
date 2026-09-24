@@ -3,6 +3,8 @@
 #include <QSemaphore>
 #include <QQuickWindow>
 
+#include <atomic>
+
 #include <Limelight.h>
 #include <opus_multistream.h>
 #include "settings/streamingpreferences.h"
@@ -137,6 +139,29 @@ public:
 
     // Beam: the screen switcher over the video (Ctrl+Alt+Shift+B, or the pointer at the top edge)
     void beamToggleBar();
+
+    // Beam: "all screens" comes at the height of the window and scrolls sideways
+    // (call before start()): the host's desktop size
+    Q_INVOKABLE void setBeamPanorama(int desktopWidth, int desktopHeight);
+    // Beam: fixed stream size, e.g. 1280x720 for the virtual screen (call before start())
+    Q_INVOKABLE void setBeamStreamSize(int width, int height);
+    // Beam: frame rate instead of the preference one, e.g. the virtual screen's refresh rate
+    Q_INVOKABLE void setBeamFrameRate(int fps);
+    // Beam: screen to reconnect to after this stream ends (0 = none), and the mode to keep
+    Q_INVOKABLE int beamRelaunchAppId();
+    Q_INVOKABLE bool beamViewOnly();
+
+    // Beam: panning of "all screens", shared with the renderer and the mouse code
+    bool beamPanorama() const { return m_BeamPanorama; }
+    float beamPanPosition() const { return m_BeamPan.load(); }
+    int beamPanVersion() const { return m_BeamPanVersion.load(); }
+    void beamSetPanSupported(bool supported);
+    // Visible part of the stream (fraction of its width) and where it starts; false when not panned
+    bool beamPanGeometry(int windowWidth, int windowHeight, double& visible, double& start);
+    // Window point to stream pixels while panned; false when not panned
+    bool beamWindowToStream(int x, int y, int windowWidth, int windowHeight, int& streamX, int& streamY);
+    // Scroll one window width left (-1) or right (+1)
+    void beamPanBy(int direction);
 
 signals:
     void stageStarting(QString stage);
@@ -318,6 +343,31 @@ private:
     int m_BeamBarHover;
     SDL_TimerID m_BeamBarDwellTimer;
     int m_BeamDisplayAppId;        // display streamed now
+
+    // Beam: "all screens" panning, stream size, reconnecting to another screen
+    void beamSetPan(double position);
+    void beamPanByPixels(int windowPixels);
+    void beamRenderScroll();
+    bool beamScrollHandleEvent(const SDL_Event& event);
+    void beamRelaunch(int appId);
+    bool beamScrollRect(SDL_Rect& track, SDL_Rect& thumb);
+
+    bool m_BeamPanorama;
+    int m_BeamPanoramaWidth;
+    int m_BeamPanoramaHeight;
+    int m_BeamStreamWidth;         // 0 = from the preferences
+    int m_BeamStreamHeight;
+    int m_BeamStreamFps;           // 0 = from the preferences
+    std::atomic<float> m_BeamPan;  // 0 = left edge, 1 = right edge
+    std::atomic<int> m_BeamPanVersion;
+    std::atomic<bool> m_BeamPanSupported;  // the renderer draws the panned view
+    bool m_BeamScrollShown;
+    bool m_BeamScrollHover;
+    bool m_BeamScrollDragging;
+    int m_BeamScrollGrab;          // pointer offset inside the thumb while dragging
+    SDL_TimerID m_BeamEdgeTimer;
+    int m_BeamEdgeDirection;       // -1 / +1 while the pointer rests at a side edge
+    int m_BeamRelaunchAppId;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

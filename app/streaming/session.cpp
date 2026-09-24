@@ -31,6 +31,7 @@
 #define SDL_CODE_BEAM_DISPLAY_CHANGED 200
 #define SDL_CODE_BEAM_BAR_DWELL 201
 #define SDL_CODE_BEAM_HINT 202
+#define SDL_CODE_BEAM_EDGE_PAN 203
 
 // Beam: how long the pointer rests at the top edge before the screen switcher opens
 #define BEAM_BAR_DWELL_MS 300
@@ -601,8 +602,284 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamBarRestoreCapture(false),
       m_BeamBarHover(-1),
       m_BeamBarDwellTimer(0),
-      m_BeamDisplayAppId(app.id)
+      m_BeamDisplayAppId(app.id),
+      m_BeamPanorama(false),
+      m_BeamPanoramaWidth(0),
+      m_BeamPanoramaHeight(0),
+      m_BeamStreamWidth(0),
+      m_BeamStreamHeight(0),
+      m_BeamStreamFps(0),
+      m_BeamPan(0.0f),
+      m_BeamPanVersion(0),
+      m_BeamPanSupported(false),
+      m_BeamScrollShown(false),
+      m_BeamScrollHover(false),
+      m_BeamScrollDragging(false),
+      m_BeamScrollGrab(0),
+      m_BeamEdgeTimer(0),
+      m_BeamEdgeDirection(0),
+      m_BeamRelaunchAppId(0)
 {
+}
+
+void Session::setBeamPanorama(int desktopWidth, int desktopHeight)
+{
+    m_BeamPanorama = desktopWidth > 0 && desktopHeight > 0;
+    m_BeamPanoramaWidth = desktopWidth;
+    m_BeamPanoramaHeight = desktopHeight;
+}
+
+void Session::setBeamStreamSize(int width, int height)
+{
+    m_BeamStreamWidth = width;
+    m_BeamStreamHeight = height;
+}
+
+void Session::setBeamFrameRate(int fps)
+{
+    m_BeamStreamFps = fps;
+}
+
+int Session::beamRelaunchAppId()
+{
+    return m_BeamRelaunchAppId;
+}
+
+bool Session::beamViewOnly()
+{
+    return m_BeamViewOnly;
+}
+
+void Session::beamSetPanSupported(bool supported)
+{
+    m_BeamPanSupported = supported;
+}
+
+bool Session::beamPanGeometry(int windowWidth, int windowHeight, double& visible, double& start)
+{
+    if (!m_BeamPanorama || !m_BeamPanSupported || windowWidth <= 0 || windowHeight <= 0 ||
+            m_StreamConfig.width <= 0 || m_StreamConfig.height <= 0) {
+        return false;
+    }
+
+    // The picture fills the window's height; wider than the window, it scrolls
+    const double scaledWidth = (double)m_StreamConfig.width * windowHeight / m_StreamConfig.height;
+    if (scaledWidth <= windowWidth + 0.5) {
+        return false;
+    }
+
+    visible = windowWidth / scaledWidth;
+    start = m_BeamPan.load() * (1.0 - visible);
+    return true;
+}
+
+bool Session::beamWindowToStream(int x, int y, int windowWidth, int windowHeight, int& streamX, int& streamY)
+{
+    double visible, start;
+    if (!beamPanGeometry(windowWidth, windowHeight, visible, start)) {
+        return false;
+    }
+
+    streamX = (int)((start + visible * qBound(0, x, windowWidth) / windowWidth) * m_StreamConfig.width);
+    streamY = (int)((double)qBound(0, y, windowHeight) * m_StreamConfig.height / windowHeight);
+    return true;
+}
+
+void Session::beamSetPan(double position)
+{
+    const float clamped = (float)qBound(0.0, position, 1.0);
+    if (clamped == m_BeamPan.load()) {
+        return;
+    }
+    m_BeamPan = clamped;
+    m_BeamPanVersion++;
+    beamRenderScroll();
+}
+
+void Session::beamPanByPixels(int windowPixels)
+{
+    int windowWidth, windowHeight;
+    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+
+    double visible, start;
+    if (!beamPanGeometry(windowWidth, windowHeight, visible, start)) {
+        return;
+    }
+
+    // Scrollable distance in window pixels
+    const double scaledWidth = windowWidth / visible;
+    const double range = scaledWidth - windowWidth;
+    beamSetPan(m_BeamPan.load() + windowPixels / range);
+}
+
+void Session::beamPanBy(int direction)
+{
+    int windowWidth, windowHeight;
+    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+    beamPanByPixels(direction * windowWidth);
+}
+
+bool Session::beamScrollRect(SDL_Rect& track, SDL_Rect& thumb)
+{
+    int windowWidth, windowHeight;
+    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+
+    double visible, start;
+    if (!beamPanGeometry(windowWidth, windowHeight, visible, start)) {
+        return false;
+    }
+
+    const int height = (int)(16 * beamUiScale());
+    track = {0, windowHeight - height, windowWidth, height};
+    const int thumbWidth = qMax((int)(visible * windowWidth), height * 3);
+    thumb = {(int)(m_BeamPan.load() * (windowWidth - thumbWidth)), track.y, thumbWidth, height};
+    return true;
+}
+
+void Session::beamRenderScroll()
+{
+    SDL_Rect track, thumb;
+    if (!beamScrollRect(track, thumb)) {
+        if (m_BeamScrollShown) {
+            m_BeamScrollShown = false;
+            m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, nullptr);
+        }
+        return;
+    }
+
+    if (m_BeamBar == nullptr) {
+        m_BeamBar = new BeamBar();
+    }
+    SDL_Surface* surface = m_BeamBar->renderScrollbar(track.w, track.h, thumb.x, thumb.w,
+                                                      m_BeamScrollHover || m_BeamScrollDragging);
+    if (surface != nullptr) {
+        m_BeamScrollShown = true;
+        m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, surface);
+    }
+}
+
+bool Session::beamScrollHandleEvent(const SDL_Event& event)
+{
+    if (!m_BeamPanorama) {
+        return false;
+    }
+
+    SDL_Rect track, thumb;
+    const bool pannable = beamScrollRect(track, thumb);
+    auto inRect = [](const SDL_Rect& r, int x, int y) {
+        return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    };
+
+    switch (event.type) {
+    case SDL_MOUSEBUTTONDOWN:
+        if (!pannable || event.button.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode() ||
+                event.button.button != SDL_BUTTON_LEFT || !inRect(track, event.button.x, event.button.y)) {
+            return false;
+        }
+        if (inRect(thumb, event.button.x, event.button.y)) {
+            m_BeamScrollDragging = true;
+            m_BeamScrollGrab = event.button.x - thumb.x;
+        }
+        else {
+            // A click on the track brings that part into view
+            beamSetPan((double)(event.button.x - thumb.w / 2) / qMax(1, track.w - thumb.w));
+        }
+        beamRenderScroll();
+        return true;
+
+    case SDL_MOUSEBUTTONUP:
+        if (m_BeamScrollDragging && event.button.button == SDL_BUTTON_LEFT) {
+            m_BeamScrollDragging = false;
+            beamRenderScroll();
+            return true;
+        }
+        return pannable && event.button.which != SDL_TOUCH_MOUSEID && !SDL_GetRelativeMouseMode() &&
+               inRect(track, event.button.x, event.button.y);
+
+    case SDL_MOUSEMOTION:
+    {
+        if (!pannable || event.motion.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode()) {
+            return false;
+        }
+        if (m_BeamScrollDragging) {
+            beamSetPan((double)(event.motion.x - m_BeamScrollGrab) / qMax(1, track.w - thumb.w));
+            return true;
+        }
+
+        const bool hover = inRect(track, event.motion.x, event.motion.y);
+        if (hover != m_BeamScrollHover) {
+            m_BeamScrollHover = hover;
+            beamRenderScroll();
+        }
+
+        // Resting at a side edge scrolls that way, so the pointer can reach everything
+        const int direction = event.motion.x <= 1 ? -1 : (event.motion.x >= track.w - 2 ? 1 : 0);
+        if (direction != m_BeamEdgeDirection) {
+            m_BeamEdgeDirection = direction;
+            if (m_BeamEdgeTimer != 0) {
+                SDL_RemoveTimer(m_BeamEdgeTimer);
+                m_BeamEdgeTimer = 0;
+            }
+            if (direction != 0) {
+                m_BeamEdgeTimer = SDL_AddTimer(16, [](Uint32 interval, void*) -> Uint32 {
+                    SDL_Event pan = {};
+                    pan.type = SDL_USEREVENT;
+                    pan.user.code = SDL_CODE_BEAM_EDGE_PAN;
+                    SDL_PushEvent(&pan);
+                    return interval;
+                }, nullptr);
+            }
+        }
+
+        if (hover) {
+            // The pointer is on the scroll bar, not on the host's screen
+            SDL_ShowCursor(SDL_ENABLE);
+            return true;
+        }
+        return false;
+    }
+
+    case SDL_MOUSEWHEEL:
+    {
+        if (!pannable || SDL_GetRelativeMouseMode()) {
+            return false;
+        }
+        int x, y;
+        SDL_GetMouseState(&x, &y);
+        if (!inRect(track, x, y)) {
+            return false;
+        }
+        const int steps = event.wheel.y != 0 ? -event.wheel.y : event.wheel.x;
+        beamPanByPixels(steps * track.w / 8);
+        return true;
+    }
+
+    case SDL_WINDOWEVENT:
+        if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+            beamRenderScroll();
+        }
+        else if (event.window.event == SDL_WINDOWEVENT_LEAVE || event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            m_BeamEdgeDirection = 0;
+            if (m_BeamEdgeTimer != 0) {
+                SDL_RemoveTimer(m_BeamEdgeTimer);
+                m_BeamEdgeTimer = 0;
+            }
+        }
+        return false;
+    }
+
+    return false;
+}
+
+void Session::beamRelaunch(int appId)
+{
+    // The other screen needs another stream size: end this stream and start that one
+    m_BeamRelaunchAppId = appId;
+
+    SDL_Event quit = {};
+    quit.type = SDL_QUIT;
+    quit.quit.timestamp = SDL_GetTicks();
+    SDL_PushEvent(&quit);
 }
 
 // Beam: one request to the server's /beam/* endpoints, off the streaming thread.
@@ -709,6 +986,23 @@ void Session::beamSwitchDisplay(int number)
 
 void Session::beamSwitchToApp(int appId, const QString& label)
 {
+    // "All screens" and the virtual screen have their own stream size, so going to
+    // or from them reconnects; between ordinary screens the capture just switches
+    const QVector<NvApp> displays = beamDisplays();
+    auto special = [&displays](int id) {
+        for (const NvApp& app : displays) {
+            if (app.id == id) {
+                return app.beamAll || app.beamVirtual;
+            }
+        }
+        return false;
+    };
+    if (appId != m_BeamDisplayAppId && (special(appId) || special(m_BeamDisplayAppId) || m_BeamPanorama)) {
+        beamShowMessage(QString("Переключение: %1…").arg(label));
+        beamRelaunch(appId);
+        return;
+    }
+
     QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [appId](NvHTTP& http) {
         http.beamSwitchDisplay(appId);
         pushBeamDisplayChanged(appId);
@@ -802,7 +1096,8 @@ void Session::beamRenderBar()
         BeamBar::Button button;
         button.action = display.id;
         button.label = display.beamAll ? QString("Все экраны")
-                                       : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
+                     : display.beamVirtual ? QString("Виртуальный %1").arg(m_Preferences->beamVirtualHeight >= 2160 ? QString("4K") : QString("%1p").arg(m_Preferences->beamVirtualHeight))
+                     : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
         button.active = display.id == m_BeamDisplayAppId;
         buttons.append(button);
     }
@@ -1048,6 +1343,25 @@ bool Session::initialize(QQuickWindow* qtWindow)
     m_StreamConfig.width = m_Preferences->width;
     m_StreamConfig.height = m_Preferences->height;
 
+    // Beam: "all screens" comes at the window's height and as wide as the host's
+    // desktop (it scrolls sideways); the virtual screen is streamed at its own size
+    if (m_BeamPanorama) {
+        int height = qMin(m_Preferences->height, m_BeamPanoramaHeight);
+        int width = (int)qRound((double)m_BeamPanoramaWidth * height / m_BeamPanoramaHeight);
+        if (width > 4096) {
+            // The widest picture every H.264 decoder takes
+            height = (int)qRound((double)m_BeamPanoramaHeight * 4096 / m_BeamPanoramaWidth);
+            width = 4096;
+        }
+        m_BeamStreamWidth = width & ~1;
+        m_BeamStreamHeight = height & ~1;
+    }
+    if (m_BeamStreamWidth > 0 && m_BeamStreamHeight > 0) {
+        m_StreamConfig.width = m_BeamStreamWidth;
+        m_StreamConfig.height = m_BeamStreamHeight;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: stream size %dx%d", m_StreamConfig.width, m_StreamConfig.height);
+    }
+
     int x, y, width, height;
     getWindowDimensions(x, y, width, height);
 
@@ -1067,8 +1381,22 @@ bool Session::initialize(QQuickWindow* qtWindow)
     LiInitializeVideoCallbacks(&m_VideoCallbacks);
     m_VideoCallbacks.setup = drSetup;
 
-    m_StreamConfig.fps = m_Preferences->fps;
+    m_StreamConfig.fps = m_BeamStreamFps > 0 ? m_BeamStreamFps : m_Preferences->fps;
     m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
+    if ((m_BeamStreamWidth > 0 && m_BeamStreamHeight > 0) || m_StreamConfig.fps != m_Preferences->fps) {
+        // Beam: same quality per pixel and per frame as the chosen resolution and frame rate
+        double ratio = ((double)m_StreamConfig.width * m_StreamConfig.height) /
+                       ((double)m_Preferences->width * m_Preferences->height);
+        const int prefsRateBitrate = StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
+                                                                             m_Preferences->fps, m_Preferences->enableYUV444);
+        if (prefsRateBitrate > 0) {
+            ratio *= (double)StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
+                                                                     m_StreamConfig.fps, m_Preferences->enableYUV444) /
+                     prefsRateBitrate;
+        }
+        m_StreamConfig.bitrate = qBound(500, (int)(m_Preferences->bitrateKbps * ratio), 150000);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: %d fps, bitrate %d kbps", m_StreamConfig.fps, m_StreamConfig.bitrate);
+    }
 
 #ifndef STEAM_LINK
     // Opt-in to all encryption features if we detect that the platform
@@ -1752,19 +2080,23 @@ void Session::getWindowDimensions(int& x, int& y,
         }
     }
 
+    // Beam: a wide "all screens" picture scrolls inside a window of the usual size
+    const int baseWidth = m_BeamPanorama ? m_Preferences->width : m_StreamConfig.width;
+    const int baseHeight = m_BeamPanorama ? m_Preferences->height : m_StreamConfig.height;
+
     SDL_Rect usableBounds;
     if (SDL_GetDisplayUsableBounds(displayIndex, &usableBounds) == 0) {
         // If the stream resolution fits within the usable display area, use it directly
-        if (m_StreamConfig.width <= usableBounds.w &&
-            m_StreamConfig.height <= usableBounds.h) {
-            width = m_StreamConfig.width;
-            height = m_StreamConfig.height;
+        if (baseWidth <= usableBounds.w &&
+            baseHeight <= usableBounds.h) {
+            width = baseWidth;
+            height = baseHeight;
         } else {
             // Otherwise, use 80% of usable bounds and preserve aspect ratio
             SDL_Rect src, dst;
             src.x = src.y = dst.x = dst.y = 0;
-            src.w = m_StreamConfig.width;
-            src.h = m_StreamConfig.height;
+            src.w = baseWidth;
+            src.h = baseHeight;
 
             dst.w = ((int)(usableBounds.w * 0.80f)) & ~0x1;  // even width
             dst.h = ((int)(usableBounds.h * 0.80f)) & ~0x1;  // even height
@@ -1780,8 +2112,8 @@ void Session::getWindowDimensions(int& x, int& y,
                      "SDL_GetDisplayUsableBounds() failed: %s",
                      SDL_GetError());
 
-        width = m_StreamConfig.width;
-        height = m_StreamConfig.height;
+        width = baseWidth;
+        height = baseHeight;
     }
 
     x = y = SDL_WINDOWPOS_CENTERED_DISPLAY(displayIndex);
@@ -2148,6 +2480,10 @@ void Session::start()
     // NB: m_InputHandler must be initialize before starting the connection.
     m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height);
     m_InputHandler->setViewOnly(m_BeamViewOnly);
+    if (m_BeamPanorama) {
+        // Beam: a panned picture needs the pointer to map to it directly
+        m_InputHandler->setAbsoluteMouseMode(true);
+    }
 
     // Kick off the async connection thread then return to the caller to pump the event loop
     auto thread = new AsyncConnectionStartThread(this);
@@ -2395,8 +2731,9 @@ void Session::exec()
             continue;
         }
 #endif
-        // Beam: the screen switcher takes the mouse and a few keys while it is shown
-        if (beamBarHandleEvent(event)) {
+        // Beam: the scroll bar of "all screens" and the screen switcher take the
+        // mouse and a few keys while they are in use
+        if (beamScrollHandleEvent(event) || beamBarHandleEvent(event)) {
             continue;
         }
 
@@ -2431,7 +2768,18 @@ void Session::exec()
                 }
                 break;
             case SDL_CODE_BEAM_HINT:
-                beamShowMessage("Экраны и управление: Ctrl+Alt+Shift+B", 5000);
+                if (m_BeamPanorama && m_BeamPanSupported) {
+                    beamShowMessage("Все экраны: полоса прокрутки внизу, край окна или Ctrl+Alt+Shift+← →", 6000);
+                }
+                else {
+                    beamShowMessage("Экраны и управление: Ctrl+Alt+Shift+B", 5000);
+                }
+                beamRenderScroll();
+                break;
+            case SDL_CODE_BEAM_EDGE_PAN:
+                if (m_BeamEdgeDirection != 0) {
+                    beamPanByPixels(m_BeamEdgeDirection * qMax(8, (int)(14 * beamUiScale())));
+                }
                 break;
             case SDL_CODE_GAMECONTROLLER_RUMBLE:
                 m_InputHandler->rumble((uint16_t)(uintptr_t)event.user.data1,
@@ -2755,8 +3103,13 @@ DispatchDeferredCleanup:
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 
-    // Beam: close the screen switcher
+    // Beam: close the screen switcher and the scroll bar
     beamHideBar(false);
+    if (m_BeamEdgeTimer != 0) {
+        SDL_RemoveTimer(m_BeamEdgeTimer);
+        m_BeamEdgeTimer = 0;
+    }
+    m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, nullptr);
     delete m_BeamBar;
     m_BeamBar = nullptr;
 

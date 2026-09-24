@@ -25,6 +25,22 @@ void SdlInputHandler::setViewOnly(bool viewOnly)
     LiBeamSetInputBlocked(viewOnly);
 }
 
+void SdlInputHandler::setAbsoluteMouseMode(bool enabled)
+{
+    if (m_AbsoluteMouseMode == enabled) {
+        return;
+    }
+
+    const bool captured = isCaptureActive();
+    if (captured) {
+        setCaptureActive(false);
+    }
+    m_AbsoluteMouseMode = enabled;
+    if (captured) {
+        setCaptureActive(true);
+    }
+}
+
 void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
 {
     switch (combo) {
@@ -231,6 +247,12 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         // any scancode tests to avoid issues in cases
         // where the SDLK for one shortcut collides with
         // the scancode of another.
+
+        // Beam: Ctrl+Alt+Shift+Left/Right scrolls "all screens" by a window width
+        if (event->keysym.scancode == SDL_SCANCODE_LEFT || event->keysym.scancode == SDL_SCANCODE_RIGHT) {
+            Session::get()->beamPanBy(event->keysym.scancode == SDL_SCANCODE_LEFT ? -1 : 1);
+            return;
+        }
 
         // Beam: Ctrl+Alt+Shift+1..9 switches to the host's display with that number,
         // Ctrl+Alt+Shift+0 to all of them

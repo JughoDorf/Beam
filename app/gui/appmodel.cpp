@@ -107,16 +107,45 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
         return app.beamRefresh;
     case BeamPrimaryRole:
         return app.beamPrimary;
+    case BeamVirtualRole:
+        return app.beamVirtual;
     default:
         return QVariant();
     }
+}
+
+QVariantMap AppModel::beamAppInfo(int appIndex)
+{
+    QVariantMap info;
+    if (appIndex < 0 || appIndex >= m_VisibleApps.count()) {
+        return info;
+    }
+
+    const NvApp& app = m_VisibleApps[appIndex];
+    info["name"] = app.name;
+    info["number"] = app.beamNumber;
+    info["all"] = app.beamAll;
+    info["virtual"] = app.beamVirtual;
+    info["width"] = app.beamWidth;
+    info["height"] = app.beamHeight;
+    return info;
+}
+
+int AppModel::indexOfApp(int appId)
+{
+    for (int i = 0; i < m_VisibleApps.count(); i++) {
+        if (m_VisibleApps[i].id == appId) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 QVariantList AppModel::beamLayout()
 {
     QVariantList layout;
     for (const NvApp& app : m_AllApps) {
-        if (app.beamAll || app.beamWidth <= 0 || app.beamHeight <= 0) {
+        if (app.beamAll || app.beamVirtual || app.beamWidth <= 0 || app.beamHeight <= 0) {
             continue;
         }
 
@@ -150,6 +179,7 @@ QHash<int, QByteArray> AppModel::roleNames() const
     names[BeamHeightRole] = "beamHeight";
     names[BeamRefreshRole] = "beamRefresh";
     names[BeamPrimaryRole] = "beamPrimary";
+    names[BeamVirtualRole] = "beamVirtual";
 
     return names;
 }

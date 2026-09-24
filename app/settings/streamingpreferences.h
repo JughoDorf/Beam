@@ -156,6 +156,9 @@ public:
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
     Q_PROPERTY(bool beamViewOnly MEMBER beamViewOnly NOTIFY beamViewOnlyChanged)
+    Q_PROPERTY(int beamVirtualWidth MEMBER beamVirtualWidth NOTIFY beamVirtualModeChanged)
+    Q_PROPERTY(int beamVirtualHeight MEMBER beamVirtualHeight NOTIFY beamVirtualModeChanged)
+    Q_PROPERTY(int beamVirtualFps MEMBER beamVirtualFps NOTIFY beamVirtualModeChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
 
@@ -190,6 +193,10 @@ public:
     bool swapFaceButtons;
     bool keepAwake;
     bool beamViewOnly; // Beam: watch without sending any input
+    // Beam: mode of the host's virtual screen (created for the stream at this size and rate)
+    int beamVirtualWidth;
+    int beamVirtualHeight;
+    int beamVirtualFps;
     int packetSize;
     AudioConfig audioConfig;
     VideoCodecConfig videoCodecConfig;
@@ -239,6 +246,7 @@ signals:
     void captureSysKeysModeChanged();
     void keepAwakeChanged();
     void beamViewOnlyChanged();
+    void beamVirtualModeChanged();
     void languageChanged();
     void rendererSelectionChanged();
 

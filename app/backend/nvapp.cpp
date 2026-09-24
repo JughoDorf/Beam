@@ -15,6 +15,7 @@
 #define SER_BEAMPRIMARY "beamprimary"
 #define SER_BEAMX "beamx"
 #define SER_BEAMY "beamy"
+#define SER_BEAMVIRTUAL "beamvirtual"
 
 NvApp::NvApp(QSettings& settings)
 {
@@ -33,6 +34,7 @@ NvApp::NvApp(QSettings& settings)
     beamPrimary = settings.value(SER_BEAMPRIMARY).toBool();
     beamX = settings.value(SER_BEAMX).toInt();
     beamY = settings.value(SER_BEAMY).toInt();
+    beamVirtual = settings.value(SER_BEAMVIRTUAL).toBool();
 }
 
 void NvApp::serialize(QSettings& settings) const
@@ -52,4 +54,5 @@ void NvApp::serialize(QSettings& settings) const
     settings.setValue(SER_BEAMPRIMARY, beamPrimary);
     settings.setValue(SER_BEAMX, beamX);
     settings.setValue(SER_BEAMY, beamY);
+    settings.setValue(SER_BEAMVIRTUAL, beamVirtual);
 }

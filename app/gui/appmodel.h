@@ -26,6 +26,7 @@ class AppModel : public QAbstractListModel
         BeamHeightRole,
         BeamRefreshRole,
         BeamPrimaryRole,
+        BeamVirtualRole,
     };
 
 public:
@@ -51,6 +52,12 @@ public:
     // Beam: where the host's displays sit on its desktop, for the layout
     // drawn on each screen card: [{x, y, width, height, number, appid}]
     Q_INVOKABLE QVariantList beamLayout();
+
+    // Beam: index of the app with this ID among the shown ones, or -1
+    Q_INVOKABLE int indexOfApp(int appId);
+
+    // Beam: what a screen is, for starting its stream: {name, number, all, virtual, width, height}
+    Q_INVOKABLE QVariantMap beamAppInfo(int appIndex);
 
     QVariant data(const QModelIndex &index, int role) const override;
 

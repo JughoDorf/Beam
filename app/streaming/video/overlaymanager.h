@@ -11,6 +11,7 @@ enum OverlayType {
     OverlayDebug,
     OverlayStatusUpdate,
     OverlayBeamBar, // Beam: screen switcher, top center, drawn by BeamBar
+    OverlayBeamScroll, // Beam: scroll bar of "all screens", bottom edge, full width
     OverlayMax
 };
 

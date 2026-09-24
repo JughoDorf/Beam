@@ -673,6 +673,11 @@ void DXVA2Renderer::notifyOverlayUpdated(Overlay::OverlayType type)
         renderRect.x = (m_DisplayWidth - newSurface->w) / 2;
         renderRect.y = 0;
     }
+    else if (type == Overlay::OverlayBeamScroll) {
+        // Bottom edge
+        renderRect.x = 0;
+        renderRect.y = m_DisplayHeight - newSurface->h;
+    }
 
     renderRect.w = newSurface->w;
     renderRect.h = newSurface->h;

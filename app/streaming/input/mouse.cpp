@@ -2,6 +2,7 @@
 
 #include <Limelight.h>
 #include "SDL_compat.h"
+#include "streaming/session.h"
 #include "streaming/streamutils.h"
 
 void SdlInputHandler::handleMouseButtonEvent(SDL_MouseButtonEvent* event)
@@ -116,6 +117,16 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
         StreamUtils::scaleSourceToDestinationSurface(&src, &dst);
 
         mouseInVideoRegion = isMouseInVideoRegion(x, y, windowWidth, windowHeight);
+
+        // Beam: "all screens" is panned; point at the stream pixel under the pointer
+        int streamX, streamY;
+        if (Session::get() != nullptr && Session::get()->beamWindowToStream(x, y, windowWidth, windowHeight, streamX, streamY)) {
+            x = streamX;
+            y = streamY;
+            dst.x = dst.y = 0;
+            dst.w = m_StreamWidth;
+            dst.h = m_StreamHeight;
+        }
 
         // Clamp motion to the video region
         x = qMin(qMax(x - dst.x, 0), dst.w);
@@ -243,6 +254,12 @@ bool SdlInputHandler::isMouseInVideoRegion(int mouseX, int mouseY, int windowWid
 
     if (windowWidth < 0 || windowHeight < 0) {
         SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+    }
+
+    // Beam: a panned "all screens" picture fills the whole window
+    double visible, start;
+    if (Session::get() != nullptr && Session::get()->beamPanGeometry(windowWidth, windowHeight, visible, start)) {
+        return mouseX >= 0 && mouseX <= windowWidth && mouseY >= 0 && mouseY <= windowHeight;
     }
 
     src.x = src.y = 0;
