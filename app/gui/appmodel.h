@@ -19,6 +19,13 @@ class AppModel : public QAbstractListModel
         AppIdRole,
         DirectLaunchRole,
         AppCollectorGameRole,
+        BeamNumberRole,
+        BeamAllRole,
+        BeamModelRole,
+        BeamWidthRole,
+        BeamHeightRole,
+        BeamRefreshRole,
+        BeamPrimaryRole,
     };
 
 public:
@@ -40,6 +47,10 @@ public:
     Q_INVOKABLE void setAppHidden(int appIndex, bool hidden);
 
     Q_INVOKABLE void setAppDirectLaunch(int appIndex, bool directLaunch);
+
+    // Beam: where the host's displays sit on its desktop, for the layout
+    // drawn on each screen card: [{x, y, width, height, number, appid}]
+    Q_INVOKABLE QVariantList beamLayout();
 
     QVariant data(const QModelIndex &index, int role) const override;
 

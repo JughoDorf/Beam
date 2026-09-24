@@ -400,6 +400,27 @@ NvHTTP::getAppList()
                 else if (XML_NAME_EQUALS(name, "BeamAll")) {
                     apps.last().beamAll = xmlReader.readElementText() == "1";
                 }
+                else if (XML_NAME_EQUALS(name, "BeamName")) {
+                    apps.last().beamModel = xmlReader.readElementText();
+                }
+                else if (XML_NAME_EQUALS(name, "BeamWidth")) {
+                    apps.last().beamWidth = xmlReader.readElementText().toInt();
+                }
+                else if (XML_NAME_EQUALS(name, "BeamHeight")) {
+                    apps.last().beamHeight = xmlReader.readElementText().toInt();
+                }
+                else if (XML_NAME_EQUALS(name, "BeamRefresh")) {
+                    apps.last().beamRefresh = xmlReader.readElementText().toInt();
+                }
+                else if (XML_NAME_EQUALS(name, "BeamPrimary")) {
+                    apps.last().beamPrimary = xmlReader.readElementText() == "1";
+                }
+                else if (XML_NAME_EQUALS(name, "BeamX")) {
+                    apps.last().beamX = xmlReader.readElementText().toInt();
+                }
+                else if (XML_NAME_EQUALS(name, "BeamY")) {
+                    apps.last().beamY = xmlReader.readElementText().toInt();
+                }
             }
         }
     }

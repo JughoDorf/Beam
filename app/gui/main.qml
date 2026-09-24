@@ -20,16 +20,16 @@ ApplicationWindow {
 
     id: window
     width: 1280
-    height: 600
+    height: 720
+    minimumWidth: 480
+    minimumHeight: 420
+
+    BeamStyle { id: beamStyle }
 
     // This function runs prior to creation of the initial StackView item
     function doEarlyInit() {
-        // Override the background color to Material 2 colors for Qt 6.5+
-        // in order to improve contrast between GFE's placeholder box art
-        // and the background of the app grid.
-        if (SystemProperties.usesMaterial3Theme) {
-            Material.background = "#303030"
-        }
+        // Beam: the dark neutral background of BeamStyle
+        Material.background = beamStyle.background
 
         SdlGamepadKeyNavigation.enable()
     }
@@ -239,12 +239,26 @@ ApplicationWindow {
         anchors.topMargin: 5
         anchors.bottomMargin: 5
 
+        background: Rectangle {
+            color: beamStyle.toolbar
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: beamStyle.toolbarBorder
+            }
+        }
+
         Label {
             id: titleLabel
             visible: toolBar.width > 700
             anchors.fill: parent
             text: stackView.currentItem.objectName
-            font.pointSize: 20
+            color: beamStyle.text
+            font.pixelSize: 20
+            font.bold: true
             elide: Label.ElideRight
             horizontalAlignment: Qt.AlignHCenter
             verticalAlignment: Qt.AlignVCenter
@@ -266,6 +280,28 @@ ApplicationWindow {
 
                 Keys.onDownPressed: {
                     stackView.currentItem.forceActiveFocus(Qt.TabFocus)
+                }
+            }
+
+            // Beam: logo on the first page
+            Row {
+                visible: stackView.depth <= 1
+                spacing: 10
+                Layout.leftMargin: 6
+
+                Image {
+                    source: "qrc:/res/moonlight.svg"
+                    sourceSize.width: 28
+                    sourceSize.height: 28
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Label {
+                    text: "Beam"
+                    color: beamStyle.text
+                    font.pixelSize: 20
+                    font.bold: true
+                    anchors.verticalCenter: parent.verticalCenter
                 }
             }
 
@@ -296,7 +332,7 @@ ApplicationWindow {
 
             // Beam: watch without control. The client then sends no keyboard,
             // mouse, touch or gamepad input at all.
-            CheckBox {
+            Switch {
                 id: viewOnlyCheckBox
                 visible: stackView.currentItem instanceof PcView || stackView.currentItem instanceof AppView
                 text: qsTr("Только просмотр")

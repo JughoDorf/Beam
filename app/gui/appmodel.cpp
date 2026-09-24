@@ -93,9 +93,43 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
         return app.directLaunch;
     case AppCollectorGameRole:
         return app.isAppCollectorGame;
+    case BeamNumberRole:
+        return app.beamNumber;
+    case BeamAllRole:
+        return app.beamAll;
+    case BeamModelRole:
+        return app.beamModel;
+    case BeamWidthRole:
+        return app.beamWidth;
+    case BeamHeightRole:
+        return app.beamHeight;
+    case BeamRefreshRole:
+        return app.beamRefresh;
+    case BeamPrimaryRole:
+        return app.beamPrimary;
     default:
         return QVariant();
     }
+}
+
+QVariantList AppModel::beamLayout()
+{
+    QVariantList layout;
+    for (const NvApp& app : m_AllApps) {
+        if (app.beamAll || app.beamWidth <= 0 || app.beamHeight <= 0) {
+            continue;
+        }
+
+        QVariantMap display;
+        display["x"] = app.beamX;
+        display["y"] = app.beamY;
+        display["width"] = app.beamWidth;
+        display["height"] = app.beamHeight;
+        display["number"] = app.beamNumber;
+        display["appid"] = app.id;
+        layout.append(display);
+    }
+    return layout;
 }
 
 QHash<int, QByteArray> AppModel::roleNames() const
@@ -109,6 +143,13 @@ QHash<int, QByteArray> AppModel::roleNames() const
     names[AppIdRole] = "appid";
     names[DirectLaunchRole] = "directLaunch";
     names[AppCollectorGameRole] = "appCollectorGame";
+    names[BeamNumberRole] = "beamNumber";
+    names[BeamAllRole] = "beamAll";
+    names[BeamModelRole] = "beamModel";
+    names[BeamWidthRole] = "beamWidth";
+    names[BeamHeightRole] = "beamHeight";
+    names[BeamRefreshRole] = "beamRefresh";
+    names[BeamPrimaryRole] = "beamPrimary";
 
     return names;
 }

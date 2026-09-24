@@ -19,7 +19,8 @@ class ComputerModel : public QAbstractListModel
         DetailsRole,
         BeamServerRole,
         BeamUserRole,
-        BeamControlRole
+        BeamControlRole,
+        BeamAddressRole
     };
 
 public:

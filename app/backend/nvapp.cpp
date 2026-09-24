@@ -8,6 +8,13 @@
 #define SER_DIRECTLAUNCH "directlaunch"
 #define SER_BEAMNUMBER "beamnumber"
 #define SER_BEAMALL "beamall"
+#define SER_BEAMMODEL "beammodel"
+#define SER_BEAMWIDTH "beamwidth"
+#define SER_BEAMHEIGHT "beamheight"
+#define SER_BEAMREFRESH "beamrefresh"
+#define SER_BEAMPRIMARY "beamprimary"
+#define SER_BEAMX "beamx"
+#define SER_BEAMY "beamy"
 
 NvApp::NvApp(QSettings& settings)
 {
@@ -19,6 +26,13 @@ NvApp::NvApp(QSettings& settings)
     directLaunch = settings.value(SER_DIRECTLAUNCH).toBool();
     beamNumber = settings.value(SER_BEAMNUMBER).toInt();
     beamAll = settings.value(SER_BEAMALL).toBool();
+    beamModel = settings.value(SER_BEAMMODEL).toString();
+    beamWidth = settings.value(SER_BEAMWIDTH).toInt();
+    beamHeight = settings.value(SER_BEAMHEIGHT).toInt();
+    beamRefresh = settings.value(SER_BEAMREFRESH).toInt();
+    beamPrimary = settings.value(SER_BEAMPRIMARY).toBool();
+    beamX = settings.value(SER_BEAMX).toInt();
+    beamY = settings.value(SER_BEAMY).toInt();
 }
 
 void NvApp::serialize(QSettings& settings) const
@@ -31,4 +45,11 @@ void NvApp::serialize(QSettings& settings) const
     settings.setValue(SER_DIRECTLAUNCH, directLaunch);
     settings.setValue(SER_BEAMNUMBER, beamNumber);
     settings.setValue(SER_BEAMALL, beamAll);
+    settings.setValue(SER_BEAMMODEL, beamModel);
+    settings.setValue(SER_BEAMWIDTH, beamWidth);
+    settings.setValue(SER_BEAMHEIGHT, beamHeight);
+    settings.setValue(SER_BEAMREFRESH, beamRefresh);
+    settings.setValue(SER_BEAMPRIMARY, beamPrimary);
+    settings.setValue(SER_BEAMX, beamX);
+    settings.setValue(SER_BEAMY, beamY);
 }

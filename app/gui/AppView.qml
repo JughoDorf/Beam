@@ -6,6 +6,8 @@ import AppModel 1.0
 import ComputerManager 1.0
 import SdlGamepadKeyNavigation 1.0
 
+// Beam: the host's screens. Each card draws where the screens sit on the
+// host's desktop with this one highlighted, its number, model and mode.
 CenteredGridView {
     property int computerIndex
     property AppModel appModel : createModel()
@@ -13,12 +15,17 @@ CenteredGridView {
     property bool showHiddenGames
     property bool showGames
 
+    // Positions of all the host's screens, for the layout on each card
+    property var displayLayout: []
+
     id: appGrid
     focus: true
     activeFocusOnTab: true
-    topMargin: 20
-    bottomMargin: 5
-    cellWidth: 230; cellHeight: 297;
+    topMargin: 24
+    bottomMargin: 8
+    cellWidth: 300; cellHeight: 262;
+
+    BeamStyle { id: beamStyle }
 
     function computerLost()
     {
@@ -26,11 +33,43 @@ CenteredGridView {
         stackView.pop()
     }
 
+    function refreshLayout()
+    {
+        var layout = appModel.beamLayout()
+
+        // Servers before Beam 1.2 send no positions: put the screens in a row
+        var placed = false
+        for (var i = 0; i < layout.length; i++) {
+            if (layout[i].x !== 0 || layout[i].y !== 0) {
+                placed = true
+            }
+        }
+        if (!placed && layout.length > 1) {
+            var x = 0
+            layout.sort(function(a, b) { return a.number - b.number })
+            for (var j = 0; j < layout.length; j++) {
+                layout[j].x = x
+                x += layout[j].width
+            }
+        }
+
+        displayLayout = layout
+    }
+
     Component.onCompleted: {
         // Don't show any highlighted item until interacting with them.
         // We do this here instead of onActivated to avoid losing the user's
         // selection when backing out of a different page of the app.
         currentIndex = -1
+        refreshLayout()
+    }
+
+    Connections {
+        target: appModel
+        function onModelReset() { refreshLayout() }
+        function onRowsInserted() { refreshLayout() }
+        function onRowsRemoved() { refreshLayout() }
+        function onDataChanged() { refreshLayout() }
     }
 
     StackView.onActivated: {
@@ -71,137 +110,168 @@ CenteredGridView {
     model: appModel
 
     delegate: NavigableItemDelegate {
-        width: 220; height: 287;
+        id: card
+        width: 284; height: 246
         grid: appGrid
+        padding: 0
 
         property alias appContextMenu: appContextMenuLoader.item
-        property alias appNameText: appNameTextLoader.item
+        property bool emphasized: hovered || highlighted
+
+        // The layout Repeater below has its own "model"; keep this card's values at hand
+        property bool cardAll: model.beamAll
+        property int cardAppId: model.appid
 
         // Dim the app if it's hidden
         opacity: model.hidden ? 0.4 : 1.0
 
-        Image {
-            property bool isPlaceholder: false
-
-            id: appIcon
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 10
-            source: model.boxart
-
-            onSourceSizeChanged: {
-                // Nearly all of Nvidia's official box art does not match the dimensions of placeholder
-                // images, however the one known exception is Overcooked. Therefore, we only execute
-                // the image size checks if this is not an app collector game. We know the officially
-                // supported games all have box art, so this check is not required.
-                if (!model.isAppCollectorGame &&
-                    ((sourceSize.width === 130 && sourceSize.height === 180) || // GFE 2.0 placeholder image
-                     (sourceSize.width === 628 && sourceSize.height === 888) || // GFE 3.0 placeholder image
-                     (sourceSize.width === 200 && sourceSize.height === 266)))  // Our no_app_image.png
-                {
-                    isPlaceholder = true
-                }
-                else
-                {
-                    isPlaceholder = false
-                }
-
-                width = 200
-                height = 267
-            }
-
-            // Display a tooltip with the full name if it's truncated
-            ToolTip.text: model.name
-            ToolTip.delay: 1000
-            ToolTip.timeout: 5000
-            ToolTip.visible: (parent.hovered || parent.highlighted) && (!appNameText || appNameText.truncated)
+        background: Rectangle {
+            radius: beamStyle.radius
+            color: card.emphasized ? beamStyle.surfaceHover : beamStyle.surface
+            border.width: 1
+            border.color: card.emphasized ? beamStyle.accent : beamStyle.border
         }
 
-        Loader {
-            active: model.running
-            asynchronous: true
-            anchors.fill: appIcon
+        contentItem: Item {
+            // Where the screens sit on the host's desktop
+            Rectangle {
+                id: mapArea
+                x: 12; y: 12
+                width: parent.width - 24
+                height: 132
+                radius: 8
+                color: "#12151B"
 
-            sourceComponent: Item {
-                RoundButton {
-                    // Don't steal focus from the toolbar buttons
-                    focusPolicy: Qt.NoFocus
+                Item {
+                    id: map
+                    anchors.fill: parent
+                    anchors.margins: 14
 
-                    anchors.horizontalCenterOffset: appIcon.isPlaceholder ? -47 : 0
-                    anchors.verticalCenterOffset: appIcon.isPlaceholder ? -75 : -60
-                    anchors.centerIn: parent
-                    implicitWidth: 85
-                    implicitHeight: 85
+                    property var layout: appGrid.displayLayout
+                    property real minX: bounds().minX
+                    property real minY: bounds().minY
+                    property real spanX: Math.max(1, bounds().maxX - minX)
+                    property real spanY: Math.max(1, bounds().maxY - minY)
+                    property real ratio: Math.min(width / spanX, height / spanY)
+                    property real offsetX: (width - spanX * ratio) / 2
+                    property real offsetY: (height - spanY * ratio) / 2
 
-                    icon.source: "qrc:/res/play_arrow_FILL1_wght700_GRAD200_opsz48.svg"
-                    icon.width: 75
-                    icon.height: 75
-
-                    onClicked: {
-                        launchOrResumeSelectedApp(true)
+                    function bounds() {
+                        var b = { minX: 0, minY: 0, maxX: 1, maxY: 1 }
+                        for (var i = 0; i < layout.length; i++) {
+                            var d = layout[i]
+                            if (i === 0 || d.x < b.minX) b.minX = d.x
+                            if (i === 0 || d.y < b.minY) b.minY = d.y
+                            if (i === 0 || d.x + d.width > b.maxX) b.maxX = d.x + d.width
+                            if (i === 0 || d.y + d.height > b.maxY) b.maxY = d.y + d.height
+                        }
+                        return b
                     }
 
-                    ToolTip.text: qsTr("Resume Game")
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 3000
-                    ToolTip.visible: hovered
+                    Repeater {
+                        model: map.layout
 
-                    Material.background: "#D0808080"
-                }
+                        Rectangle {
+                            property bool selected: card.cardAll || modelData.appid === card.cardAppId
 
-                RoundButton {
-                    // Don't steal focus from the toolbar buttons
-                    focusPolicy: Qt.NoFocus
+                            x: map.offsetX + (modelData.x - map.minX) * map.ratio + 2
+                            y: map.offsetY + (modelData.y - map.minY) * map.ratio + 2
+                            width: Math.max(4, modelData.width * map.ratio - 4)
+                            height: Math.max(4, modelData.height * map.ratio - 4)
+                            radius: 4
+                            color: selected ? beamStyle.accent : beamStyle.monitor
+                            border.width: 1
+                            border.color: selected ? beamStyle.accentHover : beamStyle.monitorBorder
 
-                    anchors.horizontalCenterOffset: appIcon.isPlaceholder ? 47 : 0
-                    anchors.verticalCenterOffset: appIcon.isPlaceholder ? -75 : 60
-                    anchors.centerIn: parent
-                    implicitWidth: 85
-                    implicitHeight: 85
-
-                    icon.source: "qrc:/res/stop_FILL1_wght700_GRAD200_opsz48.svg"
-                    icon.width: 75
-                    icon.height: 75
-
-                    onClicked: {
-                        doQuitGame()
+                            Label {
+                                anchors.centerIn: parent
+                                text: modelData.number > 0 ? modelData.number : ""
+                                color: parent.selected ? "white" : beamStyle.textSecondary
+                                font.pixelSize: Math.max(10, Math.min(parent.height * 0.42, 26))
+                                font.bold: true
+                            }
+                        }
                     }
 
-                    ToolTip.text: qsTr("Quit Game")
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 3000
-                    ToolTip.visible: hovered
+                    // No positions from the server: a single plain screen
+                    Rectangle {
+                        visible: map.layout.length === 0
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width, parent.height * 16 / 9)
+                        height: width * 9 / 16
+                        radius: 4
+                        color: beamStyle.accent
+                    }
+                }
+            }
 
-                    Material.background: "#D0808080"
+            Column {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: mapArea.bottom
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 12
+                spacing: 3
+
+                Row {
+                    spacing: 8
+                    width: parent.width
+
+                    Label {
+                        id: titleLabel
+                        text: model.beamAll ? qsTr("Все экраны")
+                                            : (model.beamNumber > 0 ? qsTr("Экран %1").arg(model.beamNumber) : model.name)
+                        color: beamStyle.text
+                        font.pixelSize: 18
+                        font.bold: true
+                        elide: Text.ElideRight
+                        width: Math.min(implicitWidth, parent.width - (primaryBadge.visible ? primaryBadge.width + 8 : 0))
+                    }
+
+                    Rectangle {
+                        id: primaryBadge
+                        visible: model.beamPrimary
+                        anchors.verticalCenter: titleLabel.verticalCenter
+                        height: 20
+                        width: badgeLabel.implicitWidth + 14
+                        radius: 10
+                        color: beamStyle.accentSoft
+
+                        Label {
+                            id: badgeLabel
+                            anchors.centerIn: parent
+                            text: qsTr("основной")
+                            color: beamStyle.accentText
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    text: model.beamAll ? qsTr("Мониторов: %1").arg(appGrid.displayLayout.length)
+                                        : (model.beamModel !== "" ? model.beamModel : qsTr("Монитор"))
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 13
+                    elide: Text.ElideRight
+                }
+
+                Label {
+                    width: parent.width
+                    visible: model.beamWidth > 0
+                    text: model.beamWidth + " × " + model.beamHeight + (model.beamRefresh > 0 && !model.beamAll ? "  ·  " + model.beamRefresh + qsTr(" Гц") : "")
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 13
+                    elide: Text.ElideRight
                 }
             }
         }
 
-        Loader {
-            id: appNameTextLoader
-            active: appIcon.isPlaceholder
-
-            // This loader is not asynchronous to avoid noticeable differences
-            // in the time in which the text loads for each game.
-
-            width: appIcon.width
-            height: model.running ? 175 : appIcon.height
-
-            anchors.left: appIcon.left
-            anchors.right: appIcon.right
-            anchors.bottom: appIcon.bottom
-
-            sourceComponent: Label {
-                id: appNameText
-                text: model.name
-                font.pointSize: 22
-                leftPadding: 20
-                rightPadding: 20
-                verticalAlignment: Text.AlignVCenter
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                elide: Text.ElideRight
-            }
-        }
+        ToolTip.text: model.name
+        ToolTip.delay: 1000
+        ToolTip.timeout: 5000
+        ToolTip.visible: hovered && model.beamNumber === 0 && !model.beamAll
 
         function launchOrResumeSelectedApp(quitExistingApp, viewOnly)
         {
@@ -226,7 +296,7 @@ CenteredGridView {
 
             var component = Qt.createComponent("StreamSegue.qml")
             var segue = component.createObject(stackView, {
-                                                   "appName": model.name,
+                                                   "appName": titleLabel.text,
                                                    "session": session,
                                                    "isResume": runningId === model.appid
                                                })
@@ -234,13 +304,7 @@ CenteredGridView {
         }
 
         onClicked: {
-            // Only allow clicking on the box art for non-running games.
-            // For running games, buttons will appear to resume or quit which
-            // will handle starting the game and clicks on the box art will
-            // be ignored.
-            if (!model.running) {
-                launchOrResumeSelectedApp(true)
-            }
+            launchOrResumeSelectedApp(true)
         }
 
         onPressAndHold: {
@@ -262,37 +326,9 @@ CenteredGridView {
             }
         }
 
-        Keys.onReturnPressed: {
-            // Open the app context menu if activated via the gamepad or keyboard
-            // for running games. If the game isn't running, the above onClicked
-            // method will handle the launch.
-            if (model.running) {
-                // This will be keyboard/gamepad driven so use
-                // open() instead of popup()
-                appContextMenu.open()
-            }
-        }
-
-        Keys.onEnterPressed: {
-            // Open the app context menu if activated via the gamepad or keyboard
-            // for running games. If the game isn't running, the above onClicked
-            // method will handle the launch.
-            if (model.running) {
-                // This will be keyboard/gamepad driven so use
-                // open() instead of popup()
-                appContextMenu.open()
-            }
-        }
-
         Keys.onMenuPressed: {
             // This will be keyboard/gamepad driven so use open() instead of popup()
             appContextMenu.open()
-        }
-
-        function doQuitGame() {
-            quitAppDialog.appName = appModel.getRunningAppName()
-            quitAppDialog.segueToStream = false
-            quitAppDialog.open()
         }
 
         Loader {
@@ -308,11 +344,6 @@ CenteredGridView {
                 NavigableMenuItem {
                     text: qsTr("Только просмотр")
                     onTriggered: launchOrResumeSelectedApp(true, true)
-                }
-                NavigableMenuItem {
-                    text: qsTr("Quit Game")
-                    onTriggered: doQuitGame()
-                    visible: model.running
                 }
                 NavigableMenuItem {
                     checkable: true
@@ -331,7 +362,7 @@ CenteredGridView {
                     checked: model.hidden
                     text: qsTr("Скрыть экран")
                     onTriggered: appModel.setAppHidden(model.index, !model.hidden)
-                    enabled: model.hidden || (!model.running && !model.directLaunch)
+                    enabled: model.hidden || !model.directLaunch
 
                     ToolTip.text: qsTr("Убрать экран из списка. Скрытые экраны видны через меню компьютера: %1.").arg(qsTr("View All Apps"))
                     ToolTip.delay: 1000
@@ -342,17 +373,15 @@ CenteredGridView {
         }
     }
 
-    Row {
+    Label {
         anchors.centerIn: parent
-        spacing: 5
+        width: Math.min(parent.width - 40, 520)
         visible: appGrid.count === 0
-
-        Label {
-            text: qsTr("Нет доступных экранов: администратор не выдал доступ или экраны скрыты")
-            font.pointSize: 20
-            verticalAlignment: Text.AlignVCenter
-            wrapMode: Text.Wrap
-        }
+        text: qsTr("Нет доступных экранов: администратор не выдал доступ или экраны скрыты")
+        color: beamStyle.textSecondary
+        font.pixelSize: 18
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
     }
 
     NavigableMessageDialog {

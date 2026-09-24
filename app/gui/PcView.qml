@@ -15,10 +15,12 @@ CenteredGridView {
     id: pcGrid
     focus: true
     activeFocusOnTab: true
-    topMargin: 20
-    bottomMargin: 5
-    cellWidth: 310; cellHeight: 330;
-    objectName: qsTr("Computers")
+    topMargin: 24
+    bottomMargin: 8
+    cellWidth: 336; cellHeight: 176;
+    objectName: qsTr("Серверы")
+
+    BeamStyle { id: beamStyle }
 
     Component.onCompleted: {
         // Don't show any highlighted item until interacting with them.
@@ -109,40 +111,77 @@ CenteredGridView {
 
     // Beam: the start screen is the connection form; servers found on the
     // local network appear in the grid instead once there are any.
-    ColumnLayout {
+    Column {
         anchors.centerIn: parent
-        spacing: 12
+        spacing: 18
         visible: pcGrid.count === 0
 
-        Label {
-            text: qsTr("Подключение к серверу Beam")
-            font.pointSize: 20
-            Layout.alignment: Qt.AlignHCenter
-        }
+        Rectangle {
+            width: 420
+            height: startColumn.implicitHeight + 64
+            radius: 16
+            color: beamStyle.surface
+            border.width: 1
+            border.color: beamStyle.border
 
-        BeamConnectForm {
-            id: startForm
-            Layout.alignment: Qt.AlignHCenter
-            onSubmitted: function(address, user, password) {
-                connectTo(address, user, password)
+            ColumnLayout {
+                id: startColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 32
+                spacing: 6
+
+                Image {
+                    source: "qrc:/res/moonlight.svg"
+                    sourceSize.width: 56
+                    sourceSize.height: 56
+                    Layout.alignment: Qt.AlignHCenter
+                }
+
+                Label {
+                    text: "Beam"
+                    color: beamStyle.text
+                    font.pixelSize: 26
+                    font.bold: true
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: 4
+                }
+
+                Label {
+                    text: qsTr("Подключение к удалённому компьютеру")
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 14
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: 14
+                }
+
+                BeamConnectForm {
+                    id: startForm
+                    Layout.fillWidth: true
+                    onSubmitted: function(address, user, password) {
+                        connectTo(address, user, password)
+                    }
+                }
             }
         }
 
         Row {
-            spacing: 5
-            Layout.alignment: Qt.AlignHCenter
+            spacing: 8
+            anchors.horizontalCenter: parent.horizontalCenter
             visible: StreamingPreferences.enableMdns
 
             BusyIndicator {
                 id: searchSpinner
-                width: 24
-                height: 24
+                width: 22
+                height: 22
                 running: parent.visible
             }
 
             Label {
                 height: searchSpinner.height
                 text: qsTr("Серверы Beam в локальной сети появятся здесь сами")
+                color: beamStyle.textSecondary
                 verticalAlignment: Text.AlignVCenter
             }
         }
@@ -151,57 +190,104 @@ CenteredGridView {
     model: computerModel
 
     delegate: NavigableItemDelegate {
-        width: 300; height: 320;
+        id: pcCard
+        width: 320; height: 160;
         grid: pcGrid
+        padding: 0
 
         property alias pcContextMenu : pcContextMenuLoader.item
+        property bool emphasized: hovered || highlighted
 
-        Image {
-            id: pcIcon
-            anchors.horizontalCenter: parent.horizontalCenter
-            source: "qrc:/res/desktop_windows-48px.svg"
-            sourceSize {
-                width: 200
-                height: 200
+        // One line under the name: can the user connect, and as whom
+        property string statusText: model.statusUnknown ? qsTr("Проверка…")
+                                  : !model.online ? qsTr("Не в сети")
+                                  : !model.beamServer ? qsTr("Не сервер Beam")
+                                  : !model.paired ? qsTr("Нужен вход")
+                                  : model.beamUser !== "" ? qsTr("В сети · %1").arg(model.beamUser)
+                                  : qsTr("В сети")
+        property color statusColor: model.statusUnknown || !model.online ? beamStyle.offline
+                                  : (!model.beamServer || !model.paired) ? beamStyle.warning
+                                  : beamStyle.online
+
+        background: Rectangle {
+            radius: beamStyle.radius
+            color: pcCard.emphasized ? beamStyle.surfaceHover : beamStyle.surface
+            border.width: 1
+            border.color: pcCard.emphasized ? beamStyle.accent : beamStyle.border
+        }
+
+        contentItem: Item {
+            Rectangle {
+                id: pcIconBox
+                x: 18; y: 18
+                width: 52; height: 52
+                radius: 12
+                color: beamStyle.accentSoft
+
+                Image {
+                    anchors.centerIn: parent
+                    source: "qrc:/res/desktop_windows-48px.svg"
+                    sourceSize.width: 30
+                    sourceSize.height: 30
+                }
             }
-        }
 
-        Image {
-            // TODO: Tooltip
-            id: stateIcon
-            anchors.horizontalCenter: pcIcon.horizontalCenter
-            anchors.verticalCenter: pcIcon.verticalCenter
-            anchors.verticalCenterOffset: !model.online ? -18 : -16
-            visible: !model.statusUnknown && (!model.online || !model.paired)
-            source: !model.online ? "qrc:/res/warning_FILL1_wght300_GRAD200_opsz24.svg" : "qrc:/res/baseline-lock-24px.svg"
-            sourceSize {
-                width: !model.online ? 75 : 70
-                height: !model.online ? 75 : 70
+            Column {
+                anchors.left: pcIconBox.right
+                anchors.leftMargin: 14
+                anchors.right: parent.right
+                anchors.rightMargin: 18
+                anchors.verticalCenter: pcIconBox.verticalCenter
+                spacing: 2
+
+                Label {
+                    id: pcNameText
+                    width: parent.width
+                    text: model.name
+                    color: beamStyle.text
+                    font.pixelSize: 19
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+
+                Label {
+                    width: parent.width
+                    text: model.address
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 13
+                    elide: Text.ElideRight
+                    visible: text !== ""
+                }
             }
-        }
 
-        BusyIndicator {
-            id: statusUnknownSpinner
-            anchors.horizontalCenter: pcIcon.horizontalCenter
-            anchors.verticalCenter: pcIcon.verticalCenter
-            anchors.verticalCenterOffset: -15
-            width: 75
-            height: 75
-            visible: model.statusUnknown
-            running: visible
-        }
+            Row {
+                x: 18
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 18
+                spacing: 8
 
-        Label {
-            id: pcNameText
-            text: model.name
+                BusyIndicator {
+                    width: 16; height: 16
+                    visible: model.statusUnknown
+                    running: visible
+                    anchors.verticalCenter: parent.verticalCenter
+                }
 
-            width: parent.width
-            anchors.top: pcIcon.bottom
-            anchors.bottom: parent.bottom
-            font.pointSize: 36
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            elide: Text.ElideRight
+                Rectangle {
+                    width: 9; height: 9
+                    radius: 4.5
+                    color: pcCard.statusColor
+                    visible: !model.statusUnknown
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+
+                Label {
+                    text: pcCard.statusText
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
         }
 
         Loader {

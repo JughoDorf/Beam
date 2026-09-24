@@ -44,7 +44,9 @@ ColumnLayout {
 
     Label {
         text: qsTr("Адрес сервера")
-        font.bold: true
+        color: "#8D95A3"
+        font.pixelSize: 13
+        Layout.topMargin: 4
     }
 
     TextField {
@@ -60,7 +62,9 @@ ColumnLayout {
 
     Label {
         text: qsTr("Имя пользователя")
-        font.bold: true
+        color: "#8D95A3"
+        font.pixelSize: 13
+        Layout.topMargin: 4
     }
 
     TextField {
@@ -74,7 +78,9 @@ ColumnLayout {
 
     Label {
         text: qsTr("Пароль")
-        font.bold: true
+        color: "#8D95A3"
+        font.pixelSize: 13
+        Layout.topMargin: 4
     }
 
     TextField {
@@ -90,8 +96,11 @@ ColumnLayout {
     Button {
         visible: form.showButton
         text: qsTr("Подключиться")
-        Layout.alignment: Qt.AlignRight
-        Layout.topMargin: 6
+        highlighted: true
+        Layout.fillWidth: true
+        Layout.topMargin: 14
+        Layout.preferredHeight: 48
+        font.pixelSize: 15
 
         onClicked: form.submit()
     }
