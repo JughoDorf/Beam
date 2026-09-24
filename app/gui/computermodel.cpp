@@ -231,9 +231,19 @@ void ComputerModel::logoutComputer(int computerIndex)
     m_ComputerManager->logoutHost(m_Computers[computerIndex]);
 }
 
-void ComputerModel::handlePairingCompleted(NvComputer*, QString error)
+void ComputerModel::handlePairingCompleted(NvComputer* computer, QString error)
 {
-    emit pairingCompleted(error.isEmpty() ? QVariant() : error);
+    emit pairingCompleted(error.isEmpty() ? QVariant() : error, m_Computers.indexOf(computer));
+}
+
+QString ComputerModel::computerName(int computerIndex)
+{
+    if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
+        return QString();
+    }
+
+    QReadLocker lock(&m_Computers[computerIndex]->lock);
+    return m_Computers[computerIndex]->name;
 }
 
 void ComputerModel::handleComputerStateChanged(NvComputer* computer)

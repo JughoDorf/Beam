@@ -44,7 +44,7 @@ CenteredGridView {
         ComputerManager.computerAddCompleted.disconnect(addComplete)
     }
 
-    function pairingComplete(error)
+    function pairingComplete(error, computerIndex)
     {
         // Close the login progress dialog
         loggingInDialog.close()
@@ -55,10 +55,23 @@ CenteredGridView {
             errorDialog.helpText = ""
             errorDialog.open()
         }
-        else if (loginDialog.pcIndex >= 0) {
+        else if (computerIndex >= 0) {
             // Logged in: go straight to the host's displays
-            openDisplays(loginDialog.pcIndex, loginDialog.pcName)
+            openDisplays(computerIndex, computerModel.computerName(computerIndex))
         }
+    }
+
+    // Beam: add a server by address and log in, from the start screen or the "+" button
+    function connectTo(address, user, password)
+    {
+        loginDialog.pcName = address
+        loggingInDialog.open()
+        ComputerManager.addNewHostAndLogin(address, user, password)
+    }
+
+    function openConnectDialog()
+    {
+        connectDialog.open()
     }
 
     function openDisplays(pcIndex, pcName)
@@ -71,7 +84,8 @@ CenteredGridView {
     function addComplete(success, detectedPortBlocking)
     {
         if (!success) {
-            errorDialog.text = qsTr("Unable to connect to the specified PC.")
+            loggingInDialog.close()
+            errorDialog.text = qsTr("Не удалось связаться с сервером по этому адресу. Проверьте адрес и что сервер Beam запущен.")
 
             if (detectedPortBlocking) {
                 errorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
@@ -93,25 +107,44 @@ CenteredGridView {
         return model
     }
 
-    Row {
+    // Beam: the start screen is the connection form; servers found on the
+    // local network appear in the grid instead once there are any.
+    ColumnLayout {
         anchors.centerIn: parent
-        spacing: 5
+        spacing: 12
         visible: pcGrid.count === 0
 
-        BusyIndicator {
-            id: searchSpinner
-            visible: StreamingPreferences.enableMdns
-            running: visible
+        Label {
+            text: qsTr("Подключение к серверу Beam")
+            font.pointSize: 20
+            Layout.alignment: Qt.AlignHCenter
         }
 
-        Label {
-            height: searchSpinner.height
-            elide: Label.ElideRight
-            text: StreamingPreferences.enableMdns ? qsTr("Searching for compatible hosts on your local network...")
-                                                  : qsTr("Automatic PC discovery is disabled. Add your PC manually.")
-            font.pointSize: 20
-            verticalAlignment: Text.AlignVCenter
-            wrapMode: Text.Wrap
+        BeamConnectForm {
+            id: startForm
+            Layout.alignment: Qt.AlignHCenter
+            onSubmitted: function(address, user, password) {
+                connectTo(address, user, password)
+            }
+        }
+
+        Row {
+            spacing: 5
+            Layout.alignment: Qt.AlignHCenter
+            visible: StreamingPreferences.enableMdns
+
+            BusyIndicator {
+                id: searchSpinner
+                width: 24
+                height: 24
+                running: parent.visible
+            }
+
+            Label {
+                height: searchSpinner.height
+                text: qsTr("Серверы Beam в локальной сети появятся здесь сами")
+                verticalAlignment: Text.AlignVCenter
+            }
         }
     }
 
@@ -364,6 +397,25 @@ CenteredGridView {
 
                 Keys.onReturnPressed: loginDialog.accept()
                 Keys.onEnterPressed: loginDialog.accept()
+            }
+        }
+    }
+
+    NavigableDialog {
+        id: connectDialog
+        title: qsTr("Подключение к серверу Beam")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: connectForm.focusFirst()
+        onClosed: connectForm.clearPassword()
+        onAccepted: connectForm.submit()
+
+        BeamConnectForm {
+            id: connectForm
+            showButton: false
+            onSubmitted: function(address, user, password) {
+                connectDialog.close()
+                connectTo(address, user, password)
             }
         }
     }

@@ -228,8 +228,11 @@ public:
 
     Q_INVOKABLE void addNewHostManually(QString address);
 
+    // Beam: add a server by address and log in to it right away
+    Q_INVOKABLE void addNewHostAndLogin(QString address, QString user, QString password);
+
     void addNewHost(NvAddress address, bool mdns, QString name = QString(), NvAddress mdnsIpv6Address = NvAddress(),
-                    QVector<NvAddress> fallbackAddresses = {});
+                    QVector<NvAddress> fallbackAddresses = {}, QString loginUser = QString(), QString loginPassword = QString());
 
     // Beam login with a user name and password (replaces PIN pairing)
     void pairHost(NvComputer* computer, QString user, QString password);

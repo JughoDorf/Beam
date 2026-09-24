@@ -29,9 +29,16 @@ if errorlevel 1 goto fail
 set ARGS=--no-system-d3d-compiler --no-system-dxc-compiler --skip-plugin-types qmltooling,generic --no-ffmpeg
 set ARGS=%ARGS% --no-quickcontrols2fusion --no-quickcontrols2imagine --no-quickcontrols2universal
 set ARGS=%ARGS% --no-quickcontrols2fusionstyleimpl --no-quickcontrols2imaginestyleimpl --no-quickcontrols2universalstyleimpl --no-quickcontrols2windowsstyleimpl --no-quickcontrols2fluentwinui3styleimpl
-windeployqt.exe --dir "%DEPLOY%" --release --qmldir "%SRC%\app\gui" --no-opengl-sw --no-compiler-runtime --no-sql %ARGS% "%BUILD%\app\release\Moonlight.exe"
+windeployqt.exe --dir "%DEPLOY%" --release --qmldir "%SRC%\app\gui" --no-opengl-sw --no-compiler-runtime --no-sql %ARGS% "%BUILD%\app\release\Beam.exe"
 if errorlevel 1 goto fail
-copy /y "%BUILD%\app\release\Moonlight.exe" "%DEPLOY%" >nul
+copy /y "%BUILD%\app\release\Beam.exe" "%DEPLOY%" >nul
+if errorlevel 1 goto fail
+rem Beam: the client used to be Moonlight.exe
+if exist "%DEPLOY%\Moonlight.exe" del "%DEPLOY%\Moonlight.exe"
+
+rem Beam: ship the MSVC runtime next to the program (app-local), so the client
+rem runs without the Visual C++ Redistributable installed
+copy /y "%VCToolsRedistDir%x64\Microsoft.VC143.CRT\*.dll" "%DEPLOY%" >nul
 if errorlevel 1 goto fail
 
 echo CLIENT BUILD OK: %DEPLOY%

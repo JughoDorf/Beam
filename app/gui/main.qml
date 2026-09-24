@@ -294,10 +294,28 @@ ApplicationWindow {
                 verticalAlignment: Qt.AlignVCenter
             }
 
+            // Beam: watch without control. The client then sends no keyboard,
+            // mouse, touch or gamepad input at all.
+            CheckBox {
+                id: viewOnlyCheckBox
+                visible: stackView.currentItem instanceof PcView || stackView.currentItem instanceof AppView
+                text: qsTr("Только просмотр")
+                checked: StreamingPreferences.beamViewOnly
+                onToggled: {
+                    StreamingPreferences.beamViewOnly = checked
+                    StreamingPreferences.save()
+                }
+
+                ToolTip.delay: 1000
+                ToolTip.timeout: 5000
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Подключаться без управления: клавиатура, мышь и геймпад не передаются. Переключить во время сеанса: Ctrl+Alt+Shift+O")
+            }
+
             NavigableToolButton {
                 id: discordButton
-                visible: SystemProperties.hasBrowser &&
-                         stackView.currentItem instanceof SettingsView
+                // Beam: Moonlight's community link does not apply
+                visible: false
 
                 iconSource: "qrc:/res/discord.svg"
 
@@ -323,7 +341,7 @@ ApplicationWindow {
                 ToolTip.delay: 1000
                 ToolTip.timeout: 3000
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("Add PC manually") + (newPcShortcut.nativeText ? (" ("+newPcShortcut.nativeText+")") : "")
+                ToolTip.text: qsTr("Подключиться к серверу по адресу") + (newPcShortcut.nativeText ? (" ("+newPcShortcut.nativeText+")") : "")
 
                 Shortcut {
                     id: newPcShortcut
@@ -332,7 +350,7 @@ ApplicationWindow {
                 }
 
                 onClicked: {
-                    addPcDialog.open()
+                    stackView.currentItem.openConnectDialog()
                 }
 
                 Keys.onDownPressed: {
@@ -380,7 +398,8 @@ ApplicationWindow {
 
             NavigableToolButton {
                 id: helpButton
-                visible: SystemProperties.hasBrowser
+                // Beam: Moonlight's setup guide does not apply
+                visible: false
 
                 iconSource: "qrc:/res/question_mark.svg"
 

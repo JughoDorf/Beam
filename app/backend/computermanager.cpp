@@ -861,6 +861,20 @@ void ComputerManager::stopPollingAsync()
     }
 }
 
+void ComputerManager::addNewHostAndLogin(QString address, QString user, QString password)
+{
+    QUrl url = QUrl::fromUserInput("moonlight://" + address);
+    if (url.isValid() && !url.host().isEmpty() && url.scheme() == "moonlight") {
+        addNewHost(NvAddress(url.host(), url.port(DEFAULT_HTTP_PORT)), false, QString(), NvAddress(), {}, user, password);
+    }
+    else if (QHostAddress(address).protocol() == QAbstractSocket::IPv6Protocol) {
+        addNewHost(NvAddress(address, DEFAULT_HTTP_PORT), false, QString(), NvAddress(), {}, user, password);
+    }
+    else {
+        emit computerAddCompleted(false, false);
+    }
+}
+
 void ComputerManager::addNewHostManually(QString address)
 {
     QUrl url = QUrl::fromUserInput("moonlight://" + address);
@@ -883,12 +897,14 @@ class PendingAddTask : public QObject, public QRunnable
 
 public:
     PendingAddTask(ComputerManager* computerManager, QString name, NvAddress address, NvAddress mdnsIpv6Address, bool mdns,
-                   QVector<NvAddress> fallbackAddresses = {})
+                   QVector<NvAddress> fallbackAddresses = {}, QString loginUser = QString(), QString loginPassword = QString())
         : m_ComputerManager(computerManager),
           m_Name(name),
           m_Address(address),
           m_MdnsIpv6Address(mdnsIpv6Address),
           m_FallbackAddresses(fallbackAddresses),
+          m_LoginUser(loginUser),
+          m_LoginPassword(loginPassword),
           m_Mdns(mdns),
           m_AboutToQuit(false)
     {
@@ -909,6 +925,17 @@ private:
     void handleAboutToQuit()
     {
         m_AboutToQuit = true;
+    }
+
+    // Beam: log in right after adding when the user gave a name and password
+    void startLogin(NvComputer* computer)
+    {
+        if (m_LoginUser.isEmpty()) {
+            return;
+        }
+
+        m_ComputerManager->pairHost(computer, m_LoginUser, m_LoginPassword);
+        m_LoginPassword.fill(QChar(0));
     }
 
     QString fetchServerInfo(NvHTTP& http)
@@ -1098,6 +1125,8 @@ private:
                     qInfo() << existingComputer->name << "is now at" << existingComputer->activeAddress.toString();
                     emit computerStateChanged(existingComputer);
                 }
+
+                startLogin(existingComputer);
             }
             else {
                 // Store this in our active sets
@@ -1129,6 +1158,8 @@ private:
 
                 // Tell our client about this new PC
                 emit computerStateChanged(newComputer);
+
+                startLogin(newComputer);
             }
         }
     }
@@ -1138,16 +1169,19 @@ private:
     NvAddress m_Address;
     NvAddress m_MdnsIpv6Address;
     QVector<NvAddress> m_FallbackAddresses;
+    QString m_LoginUser;
+    QString m_LoginPassword;
     bool m_Mdns;
     bool m_AboutToQuit;
 };
 
 void ComputerManager::addNewHost(NvAddress address, bool mdns, QString name, NvAddress mdnsIpv6Address,
-                                 QVector<NvAddress> fallbackAddresses)
+                                 QVector<NvAddress> fallbackAddresses, QString loginUser, QString loginPassword)
 {
     // Punt to a worker thread to avoid stalling the
     // UI while waiting for serverinfo query to complete
-    PendingAddTask* addTask = new PendingAddTask(this, name, address, mdnsIpv6Address, mdns, fallbackAddresses);
+    PendingAddTask* addTask = new PendingAddTask(this, name, address, mdnsIpv6Address, mdns, fallbackAddresses,
+                                                 loginUser, loginPassword);
     QThreadPool::globalInstance()->start(addTask);
 }
 

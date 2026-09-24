@@ -3,6 +3,9 @@ CONFIG += c++17
 
 unix:!macx {
     TARGET = moonlight
+} else:win32 {
+    # Beam: the Windows client is Beam.exe
+    TARGET = Beam
 } else {
     # On macOS, this is the name displayed in the global menu bar
     TARGET = Moonlight
@@ -546,9 +549,9 @@ unix:!macx: {
 }
 win32 {
     RC_ICONS = moonlight.ico
-    QMAKE_TARGET_COMPANY = Moonlight Game Streaming Project
-    QMAKE_TARGET_DESCRIPTION = Moonlight Game Streaming Client
-    QMAKE_TARGET_PRODUCT = Moonlight
+    QMAKE_TARGET_COMPANY = Beam
+    QMAKE_TARGET_DESCRIPTION = Beam Client
+    QMAKE_TARGET_PRODUCT = Beam
 
     CONFIG -= embed_manifest_exe
     QMAKE_LFLAGS += /MANIFEST:embed /MANIFESTINPUT:$${PWD}/Moonlight.exe.manifest

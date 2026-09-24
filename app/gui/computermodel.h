@@ -40,6 +40,8 @@ public:
 
     Q_INVOKABLE void logoutComputer(int computerIndex);
 
+    Q_INVOKABLE QString computerName(int computerIndex);
+
     Q_INVOKABLE void testConnectionForComputer(int computerIndex);
 
     Q_INVOKABLE void wakeComputer(int computerIndex);
@@ -49,7 +51,7 @@ public:
     Q_INVOKABLE Session* createSessionForCurrentGame(int computerIndex);
 
 signals:
-    void pairingCompleted(QVariant error);
+    void pairingCompleted(QVariant error, int computerIndex);
     void connectionTestCompleted(int result, QString blockedPorts);
 
 private slots:

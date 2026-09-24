@@ -13,6 +13,18 @@
 #define VK_NUMPAD0 0x60
 #endif
 
+void SdlInputHandler::setViewOnly(bool viewOnly)
+{
+    if (viewOnly && !m_ViewOnly && m_Window != nullptr) {
+        // Release whatever the host may still think is held, then let the mouse go
+        raiseAllKeys();
+        setCaptureActive(false);
+    }
+    m_ViewOnly = viewOnly;
+    BeamInputGate::blocked.store(viewOnly, std::memory_order_relaxed);
+    LiBeamSetInputBlocked(viewOnly);
+}
+
 void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
 {
     switch (combo) {
@@ -96,6 +108,11 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected type clipboard text combo");
+
+        if (m_ViewOnly) {
+            // Typing the clipboard is input too
+            break;
+        }
 
         // Force raise all keys to ensure that none of them interfere
         // with the text we're going to type.
@@ -228,6 +245,11 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 return;
             }
         }
+    }
+
+    // Beam: view only - the client's own hotkeys above still work, nothing is sent
+    if (m_ViewOnly) {
+        return;
     }
 
     // Set modifier flags

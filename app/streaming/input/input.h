@@ -5,6 +5,40 @@
 
 #include "SDL_compat.h"
 
+#include <Limelight.h>
+#include <atomic>
+
+// Beam: view-only gate. While it is closed, none of the client's input calls
+// reach the host: keyboard, text, mouse, scroll, touch, pen and gamepads. Every
+// input sender includes this header, so no code path can bypass the gate.
+namespace BeamInputGate {
+    inline std::atomic<bool> blocked {false};
+}
+
+#define BEAM_INPUT_GATED(fn, ...) \
+    (BeamInputGate::blocked.load(std::memory_order_relaxed) ? 0 : fn(__VA_ARGS__))
+
+#define LiSendControllerArrivalEvent(...) BEAM_INPUT_GATED(LiSendControllerArrivalEvent, __VA_ARGS__)
+#define LiSendControllerBatteryEvent(...) BEAM_INPUT_GATED(LiSendControllerBatteryEvent, __VA_ARGS__)
+#define LiSendControllerEvent(...) BEAM_INPUT_GATED(LiSendControllerEvent, __VA_ARGS__)
+#define LiSendControllerMotionEvent(...) BEAM_INPUT_GATED(LiSendControllerMotionEvent, __VA_ARGS__)
+#define LiSendControllerTouchEvent(...) BEAM_INPUT_GATED(LiSendControllerTouchEvent, __VA_ARGS__)
+#define LiSendControllerTouchEvent2(...) BEAM_INPUT_GATED(LiSendControllerTouchEvent2, __VA_ARGS__)
+#define LiSendHScrollEvent(...) BEAM_INPUT_GATED(LiSendHScrollEvent, __VA_ARGS__)
+#define LiSendHighResHScrollEvent(...) BEAM_INPUT_GATED(LiSendHighResHScrollEvent, __VA_ARGS__)
+#define LiSendHighResScrollEvent(...) BEAM_INPUT_GATED(LiSendHighResScrollEvent, __VA_ARGS__)
+#define LiSendKeyboardEvent(...) BEAM_INPUT_GATED(LiSendKeyboardEvent, __VA_ARGS__)
+#define LiSendKeyboardEvent2(...) BEAM_INPUT_GATED(LiSendKeyboardEvent2, __VA_ARGS__)
+#define LiSendMouseButtonEvent(...) BEAM_INPUT_GATED(LiSendMouseButtonEvent, __VA_ARGS__)
+#define LiSendMouseMoveAsMousePositionEvent(...) BEAM_INPUT_GATED(LiSendMouseMoveAsMousePositionEvent, __VA_ARGS__)
+#define LiSendMouseMoveEvent(...) BEAM_INPUT_GATED(LiSendMouseMoveEvent, __VA_ARGS__)
+#define LiSendMousePositionEvent(...) BEAM_INPUT_GATED(LiSendMousePositionEvent, __VA_ARGS__)
+#define LiSendMultiControllerEvent(...) BEAM_INPUT_GATED(LiSendMultiControllerEvent, __VA_ARGS__)
+#define LiSendPenEvent(...) BEAM_INPUT_GATED(LiSendPenEvent, __VA_ARGS__)
+#define LiSendScrollEvent(...) BEAM_INPUT_GATED(LiSendScrollEvent, __VA_ARGS__)
+#define LiSendTouchEvent(...) BEAM_INPUT_GATED(LiSendTouchEvent, __VA_ARGS__)
+#define LiSendUtf8TextEvent(...) BEAM_INPUT_GATED(LiSendUtf8TextEvent, __VA_ARGS__)
+
 struct GamepadState {
     SDL_GameController* controller;
     SDL_JoystickID jsId;
@@ -150,6 +184,15 @@ public:
 
     void updateKeyboardGrabState();
 
+    // Beam: in view-only mode no input at all is sent to the host;
+    // only the client's own hotkeys work.
+    void setViewOnly(bool viewOnly);
+
+    bool isViewOnly() const
+    {
+        return m_ViewOnly;
+    }
+
     void updatePointerRegionLock();
 
     static
@@ -204,7 +247,8 @@ private:
     static
     Uint32 dragTimerCallback(Uint32 interval, void* param);
 
-    SDL_Window* m_Window;
+    SDL_Window* m_Window = nullptr;
+    bool m_ViewOnly = false;
     bool m_MultiController;
     bool m_GamepadMouse;
     bool m_SwapMouseButtons;

@@ -586,7 +586,7 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_AudioRenderer(nullptr),
       m_AudioSampleCount(0),
       m_DropAudioEndTime(0),
-      m_BeamViewOnly(!computer->beamControl),
+      m_BeamViewOnly(!computer->beamControl || m_Preferences->beamViewOnly),
       m_BeamMessageTimer(0)
 {
 }
@@ -682,6 +682,9 @@ void Session::beamToggleViewOnly()
     }
 
     m_BeamViewOnly = viewOnly;
+    if (m_InputHandler != nullptr) {
+        m_InputHandler->setViewOnly(viewOnly);
+    }
     QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [viewOnly](NvHTTP& http) {
         http.beamSetViewOnly(viewOnly);
     }, viewOnly ? "Только просмотр: ввод не передаётся" : "Управление включено"));
@@ -1857,6 +1860,7 @@ void Session::start()
     // Initialize the gamepad code with our preferences
     // NB: m_InputHandler must be initialize before starting the connection.
     m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height);
+    m_InputHandler->setViewOnly(m_BeamViewOnly);
 
     // Kick off the async connection thread then return to the caller to pump the event loop
     auto thread = new AsyncConnectionStartThread(this);
@@ -1943,7 +1947,7 @@ void Session::exec()
 #ifdef Q_OS_DARWIN
     std::string windowName = QString(m_Computer->name).toStdString();
 #else
-    std::string windowName = QString(m_Computer->name + " - Moonlight").toStdString();
+    std::string windowName = QString(m_Computer->name + " - Beam").toStdString();
 #endif
 
     m_Window = SDL_CreateWindow(windowName.c_str(),
@@ -2164,8 +2168,11 @@ void Session::exec()
             presence.runCallbacks();
 
             // Capture the mouse on SDL_WINDOWEVENT_ENTER if needed
+            // (Beam: never in view-only mode, the mouse stays with the local desktop)
             if (needsFirstEnterCapture && event.window.event == SDL_WINDOWEVENT_ENTER) {
-                m_InputHandler->setCaptureActive(true);
+                if (!m_BeamViewOnly) {
+                    m_InputHandler->setCaptureActive(true);
+                }
                 needsFirstEnterCapture = false;
             }
 
@@ -2327,7 +2334,9 @@ void Session::exec()
                 // or mouse hiding state to the new window. By capturing after the decoder
                 // is set up, this ensures the window re-creation is already done.
                 if (needsPostDecoderCreationCapture) {
-                    m_InputHandler->setCaptureActive(true);
+                    if (!m_BeamViewOnly) {
+                        m_InputHandler->setCaptureActive(true);
+                    }
                     needsPostDecoderCreationCapture = false;
                 }
             }
@@ -2350,33 +2359,48 @@ void Session::exec()
             presence.runCallbacks();
             m_InputHandler->handleKeyEvent(&event.key);
             break;
+        // Beam: in view-only mode mouse, gamepad and touch input never reach the host
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             presence.runCallbacks();
-            m_InputHandler->handleMouseButtonEvent(&event.button);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleMouseButtonEvent(&event.button);
+            }
             break;
         case SDL_MOUSEMOTION:
-            m_InputHandler->handleMouseMotionEvent(&event.motion);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleMouseMotionEvent(&event.motion);
+            }
             break;
         case SDL_MOUSEWHEEL:
-            m_InputHandler->handleMouseWheelEvent(&event.wheel);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleMouseWheelEvent(&event.wheel);
+            }
             break;
         case SDL_CONTROLLERAXISMOTION:
-            m_InputHandler->handleControllerAxisEvent(&event.caxis);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleControllerAxisEvent(&event.caxis);
+            }
             break;
         case SDL_CONTROLLERBUTTONDOWN:
         case SDL_CONTROLLERBUTTONUP:
             presence.runCallbacks();
-            m_InputHandler->handleControllerButtonEvent(&event.cbutton);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleControllerButtonEvent(&event.cbutton);
+            }
             break;
 #if SDL_VERSION_ATLEAST(2, 0, 14)
         case SDL_CONTROLLERSENSORUPDATE:
-            m_InputHandler->handleControllerSensorEvent(&event.csensor);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleControllerSensorEvent(&event.csensor);
+            }
             break;
         case SDL_CONTROLLERTOUCHPADDOWN:
         case SDL_CONTROLLERTOUCHPADUP:
         case SDL_CONTROLLERTOUCHPADMOTION:
-            m_InputHandler->handleControllerTouchpadEvent(&event.ctouchpad);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleControllerTouchpadEvent(&event.ctouchpad);
+            }
             break;
 #endif
 #if SDL_VERSION_ATLEAST(2, 24, 0)
@@ -2394,7 +2418,9 @@ void Session::exec()
         case SDL_FINGERDOWN:
         case SDL_FINGERMOTION:
         case SDL_FINGERUP:
-            m_InputHandler->handleTouchFingerEvent(&event.tfinger);
+            if (!m_BeamViewOnly) {
+                m_InputHandler->handleTouchFingerEvent(&event.tfinger);
+            }
             break;
         case SDL_DISPLAYEVENT:
             switch (event.display.event) {
