@@ -32,6 +32,8 @@
 #define SDL_CODE_BEAM_BAR_DWELL 201
 #define SDL_CODE_BEAM_HINT 202
 #define SDL_CODE_BEAM_EDGE_PAN 203
+#define SDL_CODE_BEAM_RESTREAM_DONE 204
+#define SDL_CODE_BEAM_RESIZE_DONE 205
 
 // Beam: how long the pointer rests at the top edge before the screen switcher opens
 #define BEAM_BAR_DWELL_MS 300
@@ -377,7 +379,8 @@ int Session::drSubmitDecodeUnit(PDECODE_UNIT du)
 
     if (SDL_TryLockMutex(s_ActiveSession->m_DecoderLock) == 0) {
         IVideoDecoder* decoder = s_ActiveSession->m_VideoDecoder;
-        if (decoder != nullptr) {
+        // Beam: while the stream changes size, frames of the old size are dropped
+        if (decoder != nullptr && s_ActiveSession->beamAcceptFrame(du)) {
             int ret = decoder->submitDecodeUnit(du);
             SDL_UnlockMutex(s_ActiveSession->m_DecoderLock);
             return ret;
@@ -618,7 +621,10 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamScrollGrab(0),
       m_BeamEdgeTimer(0),
       m_BeamEdgeDirection(0),
-      m_BeamRelaunchAppId(0)
+      m_BeamRestreamThread(nullptr),
+      m_BeamResizePending(false),
+      m_BeamWaitIdr(false),
+      m_BeamResizeFirstFrame(0)
 {
 }
 
@@ -638,16 +644,6 @@ void Session::setBeamStreamSize(int width, int height)
 void Session::setBeamFrameRate(int fps)
 {
     m_BeamStreamFps = fps;
-}
-
-int Session::beamRelaunchAppId()
-{
-    return m_BeamRelaunchAppId;
-}
-
-bool Session::beamViewOnly()
-{
-    return m_BeamViewOnly;
 }
 
 void Session::beamSetPanSupported(bool supported)
@@ -871,15 +867,252 @@ bool Session::beamScrollHandleEvent(const SDL_Event& event)
     return false;
 }
 
-void Session::beamRelaunch(int appId)
+// Beam: stream size, frame rate and bitrate for a screen. "All screens" comes at the
+// window's height and as wide as the host's desktop (it scrolls sideways); the virtual
+// screen is streamed at its own size and refresh rate; other screens as in the settings.
+BeamStreamSize Session::beamStreamSize(bool panorama, int panoramaWidth, int panoramaHeight,
+                                       int fixedWidth, int fixedHeight, int fixedFps) const
 {
-    // The other screen needs another stream size: end this stream and start that one
-    m_BeamRelaunchAppId = appId;
+    BeamStreamSize size = {m_Preferences->width, m_Preferences->height, m_Preferences->fps, m_Preferences->bitrateKbps};
 
-    SDL_Event quit = {};
-    quit.type = SDL_QUIT;
-    quit.quit.timestamp = SDL_GetTicks();
-    SDL_PushEvent(&quit);
+    if (panorama && panoramaWidth > 0 && panoramaHeight > 0) {
+        int height = qMin(m_Preferences->height, panoramaHeight);
+        int width = (int)qRound((double)panoramaWidth * height / panoramaHeight);
+        if (width > 4096) {
+            // The widest picture every H.264 decoder takes
+            height = (int)qRound((double)panoramaHeight * 4096 / panoramaWidth);
+            width = 4096;
+        }
+        fixedWidth = width & ~1;
+        fixedHeight = height & ~1;
+    }
+    if (fixedWidth > 0 && fixedHeight > 0) {
+        size.width = fixedWidth;
+        size.height = fixedHeight;
+    }
+    if (fixedFps > 0) {
+        size.fps = fixedFps;
+    }
+
+    if ((fixedWidth > 0 && fixedHeight > 0) || size.fps != m_Preferences->fps) {
+        // Same quality per pixel and per frame as the chosen resolution and frame rate
+        double ratio = ((double)size.width * size.height) /
+                       ((double)m_Preferences->width * m_Preferences->height);
+        const int prefsRateBitrate = StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
+                                                                             m_Preferences->fps, m_Preferences->enableYUV444);
+        if (prefsRateBitrate > 0) {
+            ratio *= (double)StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
+                                                                     size.fps, m_Preferences->enableYUV444) /
+                     prefsRateBitrate;
+        }
+        size.bitrate = qBound(500, (int)(m_Preferences->bitrateKbps * ratio), 150000);
+    }
+    return size;
+}
+
+BeamStreamSize Session::beamStreamSizeFor(const NvApp& display) const
+{
+    if (display.beamVirtual) {
+        return beamStreamSize(false, 0, 0, m_Preferences->beamVirtualWidth, m_Preferences->beamVirtualHeight,
+                              m_Preferences->beamVirtualFps);
+    }
+    return beamStreamSize(display.beamAll, display.beamWidth, display.beamHeight, 0, 0, 0);
+}
+
+void Session::beamApplyStreamSize()
+{
+    const BeamStreamSize size = beamStreamSize(m_BeamPanorama, m_BeamPanoramaWidth, m_BeamPanoramaHeight,
+                                               m_BeamStreamWidth, m_BeamStreamHeight, m_BeamStreamFps);
+    m_StreamConfig.width = size.width;
+    m_StreamConfig.height = size.height;
+    m_StreamConfig.fps = size.fps;
+    m_StreamConfig.bitrate = size.bitrate;
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: stream %dx%d, %d fps, bitrate %d kbps",
+                size.width, size.height, size.fps, size.bitrate);
+}
+
+// Beam: this screen is streamed from now on; its stream size is in m_StreamConfig
+void Session::beamSetTarget(const NvApp& display)
+{
+    m_App = display;
+    m_BeamDisplayAppId = display.id;
+
+    m_BeamPanorama = display.beamAll && display.beamWidth > 0 && display.beamHeight > 0;
+    m_BeamPanoramaWidth = display.beamWidth;
+    m_BeamPanoramaHeight = display.beamHeight;
+    m_BeamStreamWidth = display.beamVirtual ? m_Preferences->beamVirtualWidth : 0;
+    m_BeamStreamHeight = display.beamVirtual ? m_Preferences->beamVirtualHeight : 0;
+    m_BeamStreamFps = display.beamVirtual ? m_Preferences->beamVirtualFps : 0;
+    beamApplyStreamSize();
+
+    // Scrolling starts over at the left edge, and only if the new picture scrolls
+    m_BeamPan = 0.0f;
+    m_BeamPanVersion++;
+    m_BeamPanSupported = false;
+    m_BeamScrollHover = false;
+    m_BeamScrollDragging = false;
+    m_BeamEdgeDirection = 0;
+    if (m_BeamEdgeTimer != 0) {
+        SDL_RemoveTimer(m_BeamEdgeTimer);
+        m_BeamEdgeTimer = 0;
+    }
+    m_BeamScrollShown = false;
+    m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, nullptr);
+
+    m_InputHandler->setStreamSize(m_StreamConfig.width, m_StreamConfig.height);
+    m_InputHandler->setAbsoluteMouseMode(m_BeamPanorama || m_Preferences->absoluteMouseMode);
+}
+
+// Beam: "Экран 2" / the scroll hint once the picture of another screen is up
+static void pushBeamSwitchHint()
+{
+    SDL_AddTimer(1000, [](Uint32, void*) -> Uint32 {
+        SDL_Event hint = {};
+        hint.type = SDL_USEREVENT;
+        hint.user.code = SDL_CODE_BEAM_HINT;
+        hint.user.data1 = (void*)1;
+        SDL_PushEvent(&hint);
+        return 0;
+    }, nullptr);
+}
+
+// Beam: stops the stream and starts it again for another screen, off the main
+// thread so the window keeps responding meanwhile
+class BeamRestreamThread : public QThread
+{
+public:
+    BeamRestreamThread(Session* session) :
+        QThread(nullptr),
+        m_Session(session)
+    {
+        setObjectName("Beam Restream");
+    }
+
+    void run() override
+    {
+        LiStopConnection();
+        m_Session->m_VideoCallbacks = m_Session->m_BeamVideoCallbacks;
+        m_Session->m_AudioCallbacks = m_Session->m_BeamAudioCallbacks;
+        const bool success = m_Session->startConnectionAsync();
+
+        SDL_Event done = {};
+        done.type = SDL_USEREVENT;
+        done.user.code = SDL_CODE_BEAM_RESTREAM_DONE;
+        done.user.data1 = success ? (void*)1 : nullptr;
+        SDL_PushEvent(&done);
+    }
+
+    Session* m_Session;
+};
+
+void Session::beamRestream(const NvApp& display, const QString& label)
+{
+    // The other screen needs another frame rate, or the server cannot change the stream
+    // size in the session (older versions). The window stays: only the stream is
+    // started again, like after a lost render device.
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: reconnecting for %s", label.toUtf8().constData());
+
+    // Nothing stays held on the host from the old stream
+    m_InputHandler->raiseAllKeys();
+
+    // The decoder goes before the connection it takes frames from
+    SDL_LockMutex(m_DecoderLock);
+    delete m_VideoDecoder;
+    m_VideoDecoder = nullptr;
+    SDL_UnlockMutex(m_DecoderLock);
+
+    m_BeamSwitchLabel = label;
+    beamSetTarget(display);
+
+    m_BeamRestreamThread = new BeamRestreamThread(this);
+    m_BeamRestreamThread->start();
+}
+
+bool Session::beamRestreamFinished(bool success)
+{
+    m_BeamRestreamThread->wait();
+    delete m_BeamRestreamThread;
+    m_BeamRestreamThread = nullptr;
+
+    if (!success) {
+        // The reason is already on its way to the UI; the session ends there
+        m_UnexpectedTermination = true;
+        return false;
+    }
+
+    // Create the decoder for the new stream, as after a render device reset
+    SDL_Event reset = {};
+    reset.type = SDL_RENDER_DEVICE_RESET;
+    SDL_PushEvent(&reset);
+
+    pushBeamSwitchHint();
+    return true;
+}
+
+void Session::beamResizeFinished(bool switched, int firstFrame)
+{
+    if (!switched) {
+        m_BeamResizePending = false;
+        LiRequestIdrFrame();
+        return;
+    }
+
+    if (firstFrame < 0) {
+        // An older server switched the screen but kept the stream size: start the stream
+        // again at the new size (in this window)
+        m_BeamResizePending = false;
+        beamRestream(m_BeamSwitchTarget, m_BeamSwitchLabel);
+        return;
+    }
+
+    // Frames of the old size must not reach the decoder of the new one: from here on
+    // the decoder takes frames from the first IDR frame at the new size
+    SDL_LockMutex(m_DecoderLock);
+    delete m_VideoDecoder;
+    m_VideoDecoder = nullptr;
+    m_BeamResizeFirstFrame = firstFrame;
+    m_BeamWaitIdr = true;
+    m_BeamResizePending = false;
+    SDL_UnlockMutex(m_DecoderLock);
+
+    // No decoder exists until the reset below, so the renderer reads none of this meanwhile
+    beamSetTarget(m_BeamSwitchTarget);
+    m_ActiveVideoWidth = m_StreamConfig.width;
+    m_ActiveVideoHeight = m_StreamConfig.height;
+
+    // Create the decoder at the new size; it asks for an IDR frame
+    SDL_Event reset = {};
+    reset.type = SDL_RENDER_DEVICE_RESET;
+    SDL_PushEvent(&reset);
+
+    pushBeamSwitchHint();
+}
+
+bool Session::beamAcceptFrame(const DECODE_UNIT* du)
+{
+    if (m_BeamResizePending) {
+        return false;
+    }
+    if (m_BeamWaitIdr) {
+        if ((int)(du->frameNumber - m_BeamResizeFirstFrame) < 0 || du->frameType != FRAME_TYPE_IDR) {
+            return false;
+        }
+        m_BeamWaitIdr = false;
+    }
+    return true;
+}
+
+void Session::beamStopRestream()
+{
+    if (m_BeamRestreamThread == nullptr) {
+        return;
+    }
+
+    // The window closes while reconnecting: cut the attempt short
+    LiInterruptConnection();
+    m_BeamRestreamThread->wait();
+    delete m_BeamRestreamThread;
+    m_BeamRestreamThread = nullptr;
 }
 
 // Beam: one request to the server's /beam/* endpoints, off the streaming thread.
@@ -922,6 +1155,37 @@ private:
     QString m_SuccessText;
     bool m_Quiet;
 };
+
+void Session::beamResize(const NvApp& display, const QString& label, const BeamStreamSize& size)
+{
+    // The server switches the screen and starts its encoder over at the new size, in
+    // this session. Meanwhile the decoder gets nothing, so the last picture stays.
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: %s at %dx%d in this session",
+                label.toUtf8().constData(), size.width, size.height);
+    m_BeamResizePending = true;
+    m_BeamSwitchTarget = display;
+    m_BeamSwitchLabel = label;
+
+    const int appId = display.id;
+    const bool isVirtual = display.beamVirtual;
+    const BeamStreamSize virtualMode = {m_Preferences->beamVirtualWidth, m_Preferences->beamVirtualHeight,
+                                        m_Preferences->beamVirtualFps, 0};
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [appId, size, isVirtual, virtualMode](NvHTTP& http) {
+        SDL_Event done = {};
+        done.type = SDL_USEREVENT;
+        done.user.code = SDL_CODE_BEAM_RESIZE_DONE;
+        try {
+            const int firstFrame = http.beamSwitchDisplay(appId, &size, isVirtual ? &virtualMode : nullptr);
+            done.user.data1 = (void*)(intptr_t)firstFrame;
+            done.user.data2 = (void*)1;
+            SDL_PushEvent(&done);
+        } catch (...) {
+            // Refused: the stream goes on as it was; the reason is shown over the video
+            SDL_PushEvent(&done);
+            throw;
+        }
+    }, QString()));
+}
 
 // Beam: tell the event loop which display is streamed now
 static void pushBeamDisplayChanged(int appId)
@@ -986,20 +1250,35 @@ void Session::beamSwitchDisplay(int number)
 
 void Session::beamSwitchToApp(int appId, const QString& label)
 {
-    // "All screens" and the virtual screen have their own stream size, so going to
-    // or from them reconnects; between ordinary screens the capture just switches
+    if (m_BeamRestreamThread != nullptr || m_BeamResizePending) {
+        // Still busy with the previous choice
+        return;
+    }
+
+    // "All screens" and the virtual screen have their own stream size: going to or from
+    // them changes the stream size in the session (the server's encoder starts over).
+    // Between ordinary screens the capture just switches.
     const QVector<NvApp> displays = beamDisplays();
-    auto special = [&displays](int id) {
-        for (const NvApp& app : displays) {
-            if (app.id == id) {
-                return app.beamAll || app.beamVirtual;
-            }
+    const NvApp* target = nullptr;
+    bool currentSpecial = false;
+    for (const NvApp& app : displays) {
+        if (app.id == appId) {
+            target = &app;
         }
-        return false;
-    };
-    if (appId != m_BeamDisplayAppId && (special(appId) || special(m_BeamDisplayAppId) || m_BeamPanorama)) {
-        beamShowMessage(QString("Переключение: %1…").arg(label));
-        beamRelaunch(appId);
+        if (app.id == m_BeamDisplayAppId) {
+            currentSpecial = app.beamAll || app.beamVirtual;
+        }
+    }
+    if (target != nullptr && appId != m_BeamDisplayAppId &&
+            (target->beamAll || target->beamVirtual || currentSpecial || m_BeamPanorama)) {
+        const BeamStreamSize size = beamStreamSizeFor(*target);
+        if (size.fps != m_StreamConfig.fps) {
+            // The frame rate is fixed for a session (a virtual screen at another rate)
+            beamRestream(*target, label);
+        }
+        else {
+            beamResize(*target, label, size);
+        }
         return;
     }
 
@@ -1340,27 +1619,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
     SDL_StopTextInput();
 
     LiInitializeStreamConfiguration(&m_StreamConfig);
-    m_StreamConfig.width = m_Preferences->width;
-    m_StreamConfig.height = m_Preferences->height;
-
-    // Beam: "all screens" comes at the window's height and as wide as the host's
-    // desktop (it scrolls sideways); the virtual screen is streamed at its own size
-    if (m_BeamPanorama) {
-        int height = qMin(m_Preferences->height, m_BeamPanoramaHeight);
-        int width = (int)qRound((double)m_BeamPanoramaWidth * height / m_BeamPanoramaHeight);
-        if (width > 4096) {
-            // The widest picture every H.264 decoder takes
-            height = (int)qRound((double)m_BeamPanoramaHeight * 4096 / m_BeamPanoramaWidth);
-            width = 4096;
-        }
-        m_BeamStreamWidth = width & ~1;
-        m_BeamStreamHeight = height & ~1;
-    }
-    if (m_BeamStreamWidth > 0 && m_BeamStreamHeight > 0) {
-        m_StreamConfig.width = m_BeamStreamWidth;
-        m_StreamConfig.height = m_BeamStreamHeight;
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: stream size %dx%d", m_StreamConfig.width, m_StreamConfig.height);
-    }
+    beamApplyStreamSize();
 
     int x, y, width, height;
     getWindowDimensions(x, y, width, height);
@@ -1380,23 +1639,6 @@ bool Session::initialize(QQuickWindow* qtWindow)
 
     LiInitializeVideoCallbacks(&m_VideoCallbacks);
     m_VideoCallbacks.setup = drSetup;
-
-    m_StreamConfig.fps = m_BeamStreamFps > 0 ? m_BeamStreamFps : m_Preferences->fps;
-    m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
-    if ((m_BeamStreamWidth > 0 && m_BeamStreamHeight > 0) || m_StreamConfig.fps != m_Preferences->fps) {
-        // Beam: same quality per pixel and per frame as the chosen resolution and frame rate
-        double ratio = ((double)m_StreamConfig.width * m_StreamConfig.height) /
-                       ((double)m_Preferences->width * m_Preferences->height);
-        const int prefsRateBitrate = StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
-                                                                             m_Preferences->fps, m_Preferences->enableYUV444);
-        if (prefsRateBitrate > 0) {
-            ratio *= (double)StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
-                                                                     m_StreamConfig.fps, m_Preferences->enableYUV444) /
-                     prefsRateBitrate;
-        }
-        m_StreamConfig.bitrate = qBound(500, (int)(m_Preferences->bitrateKbps * ratio), 150000);
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: %d fps, bitrate %d kbps", m_StreamConfig.fps, m_StreamConfig.bitrate);
-    }
 
 #ifndef STEAM_LINK
     // Opt-in to all encryption features if we detect that the platform
@@ -2485,6 +2727,11 @@ void Session::start()
         m_InputHandler->setAbsoluteMouseMode(true);
     }
 
+    // Beam: as they are before LiStartConnection() fills them in, for starting the
+    // stream again in this window (another screen)
+    m_BeamVideoCallbacks = m_VideoCallbacks;
+    m_BeamAudioCallbacks = m_AudioCallbacks;
+
     // Kick off the async connection thread then return to the caller to pump the event loop
     auto thread = new AsyncConnectionStartThread(this);
     QObject::connect(thread, &QThread::finished, this, &Session::exec);
@@ -2731,6 +2978,33 @@ void Session::exec()
             continue;
         }
 #endif
+        // Beam: while the stream reconnects for another screen there is no connection
+        // to send input to, and the screen switcher waits too
+        if (m_BeamRestreamThread != nullptr) {
+            switch (event.type) {
+            case SDL_KEYDOWN:
+            case SDL_KEYUP:
+            case SDL_TEXTINPUT:
+            case SDL_MOUSEMOTION:
+            case SDL_MOUSEBUTTONDOWN:
+            case SDL_MOUSEBUTTONUP:
+            case SDL_MOUSEWHEEL:
+            case SDL_CONTROLLERAXISMOTION:
+            case SDL_CONTROLLERBUTTONDOWN:
+            case SDL_CONTROLLERBUTTONUP:
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+            case SDL_CONTROLLERSENSORUPDATE:
+            case SDL_CONTROLLERTOUCHPADDOWN:
+            case SDL_CONTROLLERTOUCHPADUP:
+            case SDL_CONTROLLERTOUCHPADMOTION:
+#endif
+            case SDL_FINGERDOWN:
+            case SDL_FINGERMOTION:
+            case SDL_FINGERUP:
+                continue;
+            }
+        }
+
         // Beam: the scroll bar of "all screens" and the screen switcher take the
         // mouse and a few keys while they are in use
         if (beamScrollHandleEvent(event) || beamBarHandleEvent(event)) {
@@ -2771,10 +3045,25 @@ void Session::exec()
                 if (m_BeamPanorama && m_BeamPanSupported) {
                     beamShowMessage("Все экраны: полоса прокрутки внизу, край окна или Ctrl+Alt+Shift+← →", 6000);
                 }
+                else if (event.user.data1 != nullptr) {
+                    // After going to a screen of another stream size
+                    beamShowMessage(m_BeamSwitchLabel);
+                }
                 else {
                     beamShowMessage("Экраны и управление: Ctrl+Alt+Shift+B", 5000);
                 }
                 beamRenderScroll();
+                break;
+            case SDL_CODE_BEAM_RESTREAM_DONE:
+                // (A late event of an earlier session has nothing to finish)
+                if (m_BeamRestreamThread != nullptr && !beamRestreamFinished(event.user.data1 != nullptr)) {
+                    goto DispatchDeferredCleanup;
+                }
+                break;
+            case SDL_CODE_BEAM_RESIZE_DONE:
+                if (m_BeamResizePending) {
+                    beamResizeFinished(event.user.data2 != nullptr, (int)(intptr_t)event.user.data1);
+                }
                 break;
             case SDL_CODE_BEAM_EDGE_PAN:
                 if (m_BeamEdgeDirection != 0) {
@@ -2882,6 +3171,11 @@ void Session::exec()
                 break;
             }
 
+            // Beam: while reconnecting there is no decoder; it is created for the new stream
+            if (m_BeamRestreamThread != nullptr) {
+                break;
+            }
+
             // Allow the renderer to handle the state change without being recreated
             if (m_VideoDecoder) {
                 bool forceRecreation = false;
@@ -2936,6 +3230,11 @@ void Session::exec()
 
             // Fall through
         case SDL_RENDER_DEVICE_RESET:
+
+            if (event.type != SDL_WINDOWEVENT && m_BeamRestreamThread != nullptr) {
+                // Beam: the decoder is created once the new stream is up
+                break;
+            }
 
             if (event.type != SDL_WINDOWEVENT) {
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
@@ -3100,6 +3399,9 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    // Beam: a reconnect for another screen may still be running
+    beamStopRestream();
+
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 

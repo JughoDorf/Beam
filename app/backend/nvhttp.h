@@ -28,6 +28,15 @@ public:
 };
 Q_DECLARE_TYPEINFO(NvDisplayMode, Q_PRIMITIVE_TYPE);
 
+// Beam: stream size (and frame rate, bitrate in Kbps) for a screen
+struct BeamStreamSize
+{
+    int width;
+    int height;
+    int fps;
+    int bitrate;
+};
+
 class GfeHttpResponseException : public std::exception
 {
 public:
@@ -178,9 +187,12 @@ public:
              QString& rtspSessionUrl,
              bool viewOnly = false);
 
-    // Beam: switch the captured display during a stream (appId from the app list)
-    void
-    beamSwitchDisplay(int appId);
+    // Beam: switch the captured display during a stream (appId from the app list).
+    // With a size, the stream changes to it in the same session; returns its first
+    // frame number, or -1 if the size did not change (older servers).
+    // virtualMode is the mode of the virtual screen, when that is the target.
+    int
+    beamSwitchDisplay(int appId, const BeamStreamSize* size = nullptr, const BeamStreamSize* virtualMode = nullptr);
 
     // Beam: turn control on or off for this client's streams
     void

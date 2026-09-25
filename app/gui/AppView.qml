@@ -136,19 +136,9 @@ CenteredGridView {
         var component = Qt.createComponent("StreamSegue.qml")
         var segue = component.createObject(stackView, {
                                                "appName": title,
-                                               "session": session,
-                                               "relaunchFn": relaunchApp
+                                               "session": session
                                            })
         stackView.push(segue)
-    }
-
-    // Beam: the stream ended to continue on another screen (a different stream size)
-    function relaunchApp(appId, viewOnly)
-    {
-        var index = appModel.indexOfApp(appId)
-        if (index >= 0) {
-            launchApp(index, viewOnly)
-        }
     }
 
     // Beam: "720p", "1080p", "4K" for the virtual screen's card

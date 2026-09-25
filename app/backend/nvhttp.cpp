@@ -258,17 +258,29 @@ NvHTTP::startApp(QString verb,
     rtspSessionUrl = getXmlString(response, "sessionUrl0");
 }
 
-void
-NvHTTP::beamSwitchDisplay(int appId)
+int
+NvHTTP::beamSwitchDisplay(int appId, const BeamStreamSize* size, const BeamStreamSize* virtualMode)
 {
+    QString args = "appid=" + QString::number(appId);
+    if (virtualMode != nullptr) {
+        args += QString("&width=%1&height=%2&fps=%3").arg(virtualMode->width).arg(virtualMode->height).arg(virtualMode->fps);
+    }
+    if (size != nullptr) {
+        args += QString("&streamwidth=%1&streamheight=%2&bitrate=%3").arg(size->width).arg(size->height).arg(size->bitrate);
+    }
+
     QString response =
             openConnectionToString(m_BaseUrlHttps,
                                    "beam/switch",
-                                   "appid="+QString::number(appId),
+                                   args,
                                    REQUEST_TIMEOUT_MS);
 
     // Throws if the request failed
     verifyResponseStatus(response);
+
+    // Servers that change the stream size in the session name its first frame
+    const QString firstFrame = getXmlString(response, "beamframe");
+    return firstFrame.isEmpty() ? -1 : firstFrame.toInt();
 }
 
 void

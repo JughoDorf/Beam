@@ -2,6 +2,7 @@
 
 #include <QSemaphore>
 #include <QQuickWindow>
+#include <QThread>
 
 #include <atomic>
 
@@ -12,6 +13,7 @@
 #include "video/decoder.h"
 #include "audio/renderers/renderer.h"
 #include "video/overlaymanager.h"
+#include "backend/nvhttp.h"
 #include "beambar.h"
 
 class SupportedVideoFormatList : public QList<int>
@@ -99,6 +101,7 @@ class Session : public QObject
     friend class SdlInputHandler;
     friend class DeferredSessionCleanupTask;
     friend class AsyncConnectionStartThread;
+    friend class BeamRestreamThread;
 
 public:
     explicit Session(NvComputer* computer, NvApp& app, StreamingPreferences *preferences = nullptr);
@@ -147,9 +150,6 @@ public:
     Q_INVOKABLE void setBeamStreamSize(int width, int height);
     // Beam: frame rate instead of the preference one, e.g. the virtual screen's refresh rate
     Q_INVOKABLE void setBeamFrameRate(int fps);
-    // Beam: screen to reconnect to after this stream ends (0 = none), and the mode to keep
-    Q_INVOKABLE int beamRelaunchAppId();
-    Q_INVOKABLE bool beamViewOnly();
 
     // Beam: panning of "all screens", shared with the renderer and the mouse code
     bool beamPanorama() const { return m_BeamPanorama; }
@@ -162,6 +162,10 @@ public:
     bool beamWindowToStream(int x, int y, int windowWidth, int windowHeight, int& streamX, int& streamY);
     // Scroll one window width left (-1) or right (+1)
     void beamPanBy(int direction);
+
+    // Beam: whether a frame goes to the decoder; while the stream changes size,
+    // frames of the old size are dropped (called by the push and pull decoder paths)
+    bool beamAcceptFrame(const DECODE_UNIT* du);
 
 signals:
     void stageStarting(QString stage);
@@ -349,8 +353,20 @@ private:
     void beamPanByPixels(int windowPixels);
     void beamRenderScroll();
     bool beamScrollHandleEvent(const SDL_Event& event);
-    void beamRelaunch(int appId);
     bool beamScrollRect(SDL_Rect& track, SDL_Rect& thumb);
+    BeamStreamSize beamStreamSize(bool panorama, int panoramaWidth, int panoramaHeight,
+                                  int fixedWidth, int fixedHeight, int fixedFps) const;
+    BeamStreamSize beamStreamSizeFor(const NvApp& display) const;
+    void beamApplyStreamSize();
+    void beamSetTarget(const NvApp& display);
+    // Another stream size in the same session (the server's encoder starts over)
+    void beamResize(const NvApp& display, const QString& label, const BeamStreamSize& size);
+    void beamResizeFinished(bool switched, int firstFrame);
+    // Another stream size by starting the stream again in this window (older servers,
+    // another frame rate)
+    void beamRestream(const NvApp& display, const QString& label);
+    bool beamRestreamFinished(bool success);
+    void beamStopRestream();
 
     bool m_BeamPanorama;
     int m_BeamPanoramaWidth;
@@ -367,7 +383,16 @@ private:
     int m_BeamScrollGrab;          // pointer offset inside the thumb while dragging
     SDL_TimerID m_BeamEdgeTimer;
     int m_BeamEdgeDirection;       // -1 / +1 while the pointer rests at a side edge
-    int m_BeamRelaunchAppId;
+    QThread* m_BeamRestreamThread; // reconnecting with another stream size, in the same window
+    std::atomic<bool> m_BeamResizePending;   // waiting for the server to change the stream size
+    std::atomic<bool> m_BeamWaitIdr;         // the decoder waits for the IDR frame at the new size
+    std::atomic<int> m_BeamResizeFirstFrame; // first frame at the new size
+    NvApp m_BeamSwitchTarget;
+    QString m_BeamSwitchLabel;
+    // LiStartConnection() fills in missing callbacks in the structures it gets, so a
+    // second start needs them as they were before the first
+    DECODER_RENDERER_CALLBACKS m_BeamVideoCallbacks;
+    AUDIO_RENDERER_CALLBACKS m_BeamAudioCallbacks;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

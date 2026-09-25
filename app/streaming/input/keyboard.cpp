@@ -41,6 +41,12 @@ void SdlInputHandler::setAbsoluteMouseMode(bool enabled)
     }
 }
 
+void SdlInputHandler::setStreamSize(int width, int height)
+{
+    m_StreamWidth = width;
+    m_StreamHeight = height;
+}
+
 void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
 {
     switch (combo) {

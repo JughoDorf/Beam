@@ -14,9 +14,6 @@ Item {
     property bool isResume : false
     property bool quitAfter : false
 
-    // Beam: called with (appId, viewOnly) when the stream ended to continue on another screen
-    property var relaunchFn : null
-
     function stageStarting(stage)
     {
         // Update the spinner text
@@ -64,10 +61,6 @@ Item {
 
     function sessionFinished(portTestResult)
     {
-        // Beam: the stream may have ended to continue on another screen
-        var relaunchAppId = session ? session.beamRelaunchAppId() : 0
-        var relaunchViewOnly = session ? session.beamViewOnly() : false
-
         if (portTestResult !== 0 && portTestResult !== -1 && streamSegueErrorDialog.text) {
             streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
         }
@@ -78,11 +71,6 @@ Item {
         // Pop the StreamSegue off the stack if this is a GUI-based app launch
         if (!quitAfter) {
             stackView.pop()
-        }
-
-        if (relaunchAppId !== 0 && relaunchFn && !quitAfter && !streamSegueErrorDialog.text) {
-            relaunchFn(relaunchAppId, relaunchViewOnly)
-            return
         }
 
         if (quitAfter && !streamSegueErrorDialog.text) {

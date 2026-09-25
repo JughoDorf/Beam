@@ -191,6 +191,9 @@ public:
     // Beam: map the pointer onto the picture directly (used while "all screens" is panned)
     void setAbsoluteMouseMode(bool enabled);
 
+    // Beam: the stream was started again with another size (another screen)
+    void setStreamSize(int width, int height);
+
     bool isViewOnly() const
     {
         return m_ViewOnly;
