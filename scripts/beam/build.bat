@@ -4,9 +4,10 @@ rem Same steps as scripts\build-arch.bat: qmake, make, windeployqt, DLLs.
 setlocal enableDelayedExpansion
 call "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" AMD64 >nul
 if errorlevel 1 goto fail
-set PATH=C:\Users\afanasev.ns\Qt\6.11.2\msvc2022_64\bin;%PATH%
+if not defined QTDIR set QTDIR=%USERPROFILE%\Qt\6.11.2\msvc2022_64
+set PATH=%QTDIR%\bin;%PATH%
 set CL=/MP
-set SRC=C:\Users\afanasev.ns\beam-client
+for %%I in ("%~dp0..\..") do set SRC=%%~fI
 set BUILD=%SRC%\build\build-x64-release
 set DEPLOY=%SRC%\build\deploy-x64-release
 if not exist "%BUILD%" mkdir "%BUILD%"
