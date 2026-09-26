@@ -18,9 +18,30 @@ public:
 
     virtual AudioFormat getAudioBufferFormat();
 
+    virtual void beamSetJitterBuffer(int targetMs);
+
 private:
+    bool beamSubmitWithJitterBuffer(int bytesWritten);
+    bool beamFrameIsQuiet(int bytesWritten);
+    void beamReportJitterBuffer(Uint32 now, Uint32 queuedMs);
+
     SDL_AudioDeviceID m_AudioDevice;
     void* m_AudioBuffer;
     Uint32 m_FrameSize;
     Uint32 m_FrameDurationMs;
+    Uint32 m_BytesPerMs;
+
+    // Beam: jitter buffer of the unstable network profile (off while the target is 0)
+    int m_JitterTargetMs;
+    bool m_JitterStarted;          // playback has begun
+    Uint32 m_JitterWindowStart;    // start of the current one-second window
+    Uint32 m_JitterWindowMinMs;    // lowest queue level in this window
+    int m_JitterTrimFrames;        // frames still to remove to come back to the target
+    int m_JitterLoudSinceTrim;     // loud frames kept since the last removal
+    Uint32 m_JitterLastReport;
+    int m_JitterUnderruns;         // counters since the last report
+    int m_JitterTrimmed;
+    int m_JitterDropped;
+    void* m_SilenceBuffer;
+    Uint32 m_SilenceSize;
 };

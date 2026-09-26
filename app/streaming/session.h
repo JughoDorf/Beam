@@ -393,6 +393,9 @@ private:
     // second start needs them as they were before the first
     DECODER_RENDERER_CALLBACKS m_BeamVideoCallbacks;
     AUDIO_RENDERER_CALLBACKS m_BeamAudioCallbacks;
+    // Unstable network (VPN) profile for this stream: smaller video packets, an audio
+    // jitter buffer and a deeper decode queue here, even pacing on the server
+    bool m_BeamUnstableNetwork;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

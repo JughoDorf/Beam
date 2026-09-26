@@ -119,6 +119,15 @@ public:
     };
     Q_ENUM(CaptureSysKeysMode);
 
+    // Beam: unstable network (VPN) profile
+    enum BeamNetworkMode
+    {
+        BNM_AUTO, // for routes through a VPN adapter or to addresses outside local networks
+        BNM_ON,
+        BNM_OFF,
+    };
+    Q_ENUM(BeamNetworkMode);
+
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
@@ -159,6 +168,7 @@ public:
     Q_PROPERTY(int beamVirtualWidth MEMBER beamVirtualWidth NOTIFY beamVirtualModeChanged)
     Q_PROPERTY(int beamVirtualHeight MEMBER beamVirtualHeight NOTIFY beamVirtualModeChanged)
     Q_PROPERTY(int beamVirtualFps MEMBER beamVirtualFps NOTIFY beamVirtualModeChanged)
+    Q_PROPERTY(BeamNetworkMode beamNetworkMode MEMBER beamNetworkMode NOTIFY beamNetworkModeChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
 
@@ -197,6 +207,7 @@ public:
     int beamVirtualWidth;
     int beamVirtualHeight;
     int beamVirtualFps;
+    BeamNetworkMode beamNetworkMode;
     int packetSize;
     AudioConfig audioConfig;
     VideoCodecConfig videoCodecConfig;
@@ -247,6 +258,7 @@ signals:
     void keepAwakeChanged();
     void beamViewOnlyChanged();
     void beamVirtualModeChanged();
+    void beamNetworkModeChanged();
     void languageChanged();
     void rendererSelectionChanged();
 

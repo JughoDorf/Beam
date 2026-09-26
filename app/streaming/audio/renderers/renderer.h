@@ -15,6 +15,13 @@ public:
     // Return false if an unrecoverable error has occurred and the renderer must be reinitialized
     virtual bool submitAudio(int bytesWritten) = 0;
 
+    // Beam: keep about this much audio queued against network jitter (unstable network
+    // profile). Audio then comes straight from the receive thread (CAPABILITY_DIRECT_SUBMIT),
+    // so submitAudio() must not block. Renderers without it keep their usual queue.
+    virtual void beamSetJitterBuffer(int targetMs) {
+        Q_UNUSED(targetMs);
+    }
+
     virtual void remapChannels(POPUS_MULTISTREAM_CONFIGURATION) {
         // Use default channel mapping:
         // 0 - Front Left

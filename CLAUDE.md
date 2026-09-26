@@ -15,6 +15,11 @@
   D3D11/DXVA2/SDL/Vulkan со слоями `OverlayBeamBar` / `OverlayBeamScroll`.
 - «Только просмотр» закрыт дважды: макросы `LiSend…` в
   `app/streaming/input/input.h` и `LiBeamSetInputBlocked()` в подмодуле
-  `moonlight-common-c` (ветка `beam`, свой коммит — не потерять при обновлении).
+  `moonlight-common-c` (ветка `beam`, свои коммиты — не потерять при обновлении;
+  там же `LiBeamSetDecodeQueueDepth()` для режима VPN).
+- Режим «Нестабильная сеть, VPN» (1.4.4): решение — `beamUseUnstableNetworkProfile`
+  в `session.cpp` (до `/launch`, серверу уходит `beamnet=1`), пакеты 1200,
+  звук `CAPABILITY_DIRECT_SUBMIT` + буфер в `sdlaud.cpp`
+  (`beamSubmitWithJitterBuffer`), очередь декодера на 2 с.
 - Умолчания настроек — `app/settings/streamingpreferences.cpp` (`reload()`).
 - Сборка: `scripts\beam\build.bat` → `build\deploy-x64-release\Beam.exe`.

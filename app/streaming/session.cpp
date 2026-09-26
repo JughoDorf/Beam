@@ -50,6 +50,7 @@
 #include <QGuiApplication>
 #include <QCursor>
 #include <QScreen>
+#include <QHostAddress>
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QQuickOpenGLUtils>
@@ -624,7 +625,8 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamRestreamThread(nullptr),
       m_BeamResizePending(false),
       m_BeamWaitIdr(false),
-      m_BeamResizeFirstFrame(0)
+      m_BeamResizeFirstFrame(0),
+      m_BeamUnstableNetwork(false)
 {
 }
 
@@ -2539,6 +2541,41 @@ public:
     Session* m_Session;
 };
 
+// Beam: whether the stream uses the unstable network (VPN) profile. Automatically for a
+// route through a VPN adapter (Radmin, WireGuard, ZeroTier, OpenVPN...) or to an address
+// outside local networks.
+static bool beamUseUnstableNetworkProfile(const StreamingPreferences* preferences,
+                                          const NvComputer* computer,
+                                          NvComputer::ReachabilityType reachability)
+{
+    const char* reason = nullptr;
+    switch (preferences->beamNetworkMode) {
+    case StreamingPreferences::BNM_ON:
+        reason = "turned on in the settings";
+        break;
+    case StreamingPreferences::BNM_OFF:
+        break;
+    default:
+        if (reachability == NvComputer::RI_VPN) {
+            reason = "the route to the host goes through a VPN adapter";
+        }
+        else if (reachability != NvComputer::RI_LAN) {
+            QHostAddress address(computer->activeAddress.address());
+            if (!address.isNull() && !address.isLoopback() && !address.isLinkLocal() && !address.isPrivateUse()) {
+                reason = "the host address is not in a local network";
+            }
+        }
+        break;
+    }
+
+    if (reason == nullptr) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: unstable network (VPN) profile off");
+        return false;
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: unstable network (VPN) profile on: %s", reason);
+    return true;
+}
+
 // Called in a non-main thread
 bool Session::startConnectionAsync()
 {
@@ -2570,6 +2607,18 @@ bool Session::startConnectionAsync()
         enableGameOptimizations = m_Preferences->gameOptimizations;
     }
 
+    // getActiveAddressReachability() does network I/O, so we only attempt to check
+    // reachability if we've already contacted the PC successfully.
+    // Beam: checked before the launch, since the server needs the network profile too.
+    const NvComputer::ReachabilityType reachability = m_Computer->getActiveAddressReachability();
+    m_BeamUnstableNetwork = beamUseUnstableNetworkProfile(m_Preferences, m_Computer, reachability);
+    if (m_BeamUnstableNetwork) {
+        // Audio goes straight from the receive thread to the renderer's jitter buffer:
+        // the library's own queue holds 150 ms and drops all of it when a VPN delivers
+        // a longer stall at once
+        m_AudioCallbacks.capabilities |= CAPABILITY_DIRECT_SUBMIT;
+    }
+
     QString rtspSessionUrl;
 
     try {
@@ -2582,7 +2631,8 @@ bool Session::startConnectionAsync()
                       m_InputHandler->getAttachedGamepadMask(),
                       !m_Preferences->multiController,
                       rtspSessionUrl,
-                      m_BeamViewOnly);
+                      m_BeamViewOnly,
+                      m_BeamUnstableNetwork);
     } catch (const GfeHttpResponseException& e) {
         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         return false;
@@ -2624,13 +2674,19 @@ bool Session::startConnectionAsync()
                     "Using custom packet size: %d bytes",
                     m_Preferences->packetSize);
     }
+    else if (m_BeamUnstableNetwork) {
+        // Beam: an IP packet of at most 1280 bytes (the smallest MTU IPv6 allows) passes
+        // any tunnel unfragmented: 1200 bytes of video packet (the library takes the
+        // encryption header out of them) + 16 bytes of RTP header + 48 of IPv6 and UDP.
+        // A fragmented packet is lost whenever any of its fragments is.
+        m_StreamConfig.streamingRemotely = STREAM_CFG_REMOTE;
+        m_StreamConfig.packetSize = 1200;
+    }
     else {
         // Use 1392 byte video packets by default
         m_StreamConfig.packetSize = 1392;
 
-        // getActiveAddressReachability() does network I/O, so we only attempt to check
-        // reachability if we've already contacted the PC successfully.
-        switch (m_Computer->getActiveAddressReachability()) {
+        switch (reachability) {
         case NvComputer::RI_LAN:
             // This address is on-link, so treat it as a local address
             // even if it's not in RFC 1918 space or it's an IPv6 address.
@@ -2666,6 +2722,10 @@ bool Session::startConnectionAsync()
                                                                          m_StreamConfig.fps,
                                                                          false);
     }
+
+    // Beam: after a VPN stall the late frames come at once; two seconds of room lets the
+    // decoder catch up instead of dropping them all and waiting for an IDR frame
+    LiBeamSetDecodeQueueDepth(m_BeamUnstableNetwork ? SDL_clamp(m_StreamConfig.fps * 2, 15, 480) : 0);
 
     int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
                                 &m_VideoCallbacks, &m_AudioCallbacks,

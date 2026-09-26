@@ -185,7 +185,8 @@ public:
              int gamepadMask,
              bool persistGameControllersOnDisconnect,
              QString& rtspSessionUrl,
-             bool viewOnly = false);
+             bool viewOnly = false,
+             bool unstableNetwork = false);
 
     // Beam: switch the captured display during a stream (appId from the app list).
     // With a size, the stream changes to it in the same session; returns its first

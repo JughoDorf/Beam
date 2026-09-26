@@ -2,9 +2,33 @@
 
 #include <Limelight.h>
 
+#include <cmath>
+
+// Beam: the jitter buffer lets the queue grow this far above its target (a burst after a
+// stall) before it drops new audio, so latency stays bounded
+#define BEAM_JITTER_MAX_EXTRA_MS 100
+
+// Beam: a frame whose peak is below this (-40 dBFS) is removed without an audible click
+#define BEAM_JITTER_QUIET_PEAK 0.01f
+
 SdlAudioRenderer::SdlAudioRenderer()
     : m_AudioDevice(0),
-      m_AudioBuffer(nullptr)
+      m_AudioBuffer(nullptr),
+      m_FrameSize(0),
+      m_FrameDurationMs(0),
+      m_BytesPerMs(0),
+      m_JitterTargetMs(0),
+      m_JitterStarted(false),
+      m_JitterWindowStart(0),
+      m_JitterWindowMinMs(UINT32_MAX),
+      m_JitterTrimFrames(0),
+      m_JitterLoudSinceTrim(0),
+      m_JitterLastReport(0),
+      m_JitterUnderruns(0),
+      m_JitterTrimmed(0),
+      m_JitterDropped(0),
+      m_SilenceBuffer(nullptr),
+      m_SilenceSize(0)
 {
     SDL_assert(!SDL_WasInit(SDL_INIT_AUDIO));
 
@@ -36,6 +60,9 @@ bool SdlAudioRenderer::prepareForPlayback(const OPUS_MULTISTREAM_CONFIGURATION* 
     m_FrameSize = opusConfig->samplesPerFrame *
                   opusConfig->channelCount *
                   getAudioBufferSampleSize();
+    m_BytesPerMs = (opusConfig->sampleRate / 1000) *
+                   opusConfig->channelCount *
+                   getAudioBufferSampleSize();
 
     m_AudioDevice = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (m_AudioDevice == 0) {
@@ -84,6 +111,10 @@ SdlAudioRenderer::~SdlAudioRenderer()
         SDL_free(m_AudioBuffer);
     }
 
+    if (m_SilenceBuffer != nullptr) {
+        SDL_free(m_SilenceBuffer);
+    }
+
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
     SDL_assert(!SDL_WasInit(SDL_INIT_AUDIO));
 }
@@ -98,6 +129,10 @@ bool SdlAudioRenderer::submitAudio(int bytesWritten)
     if (bytesWritten == 0) {
         // Nothing to do
         return true;
+    }
+
+    if (m_JitterTargetMs > 0) {
+        return beamSubmitWithJitterBuffer(bytesWritten);
     }
 
     // Don't queue if there's already more than 30 ms of audio data waiting
@@ -136,4 +171,132 @@ bool SdlAudioRenderer::submitAudio(int bytesWritten)
 IAudioRenderer::AudioFormat SdlAudioRenderer::getAudioBufferFormat()
 {
     return AudioFormat::Float32NE;
+}
+
+void SdlAudioRenderer::beamSetJitterBuffer(int targetMs)
+{
+    SDL_assert(m_BytesPerMs != 0);
+
+    m_JitterTargetMs = SDL_max(targetMs, 0);
+    if (m_JitterTargetMs == 0) {
+        return;
+    }
+
+    m_SilenceSize = m_JitterTargetMs * m_BytesPerMs;
+    m_SilenceBuffer = SDL_calloc(1, m_SilenceSize);
+    if (m_SilenceBuffer == nullptr) {
+        m_SilenceSize = 0;
+    }
+    m_JitterLastReport = SDL_GetTicks();
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Audio jitter buffer: %d ms",
+                m_JitterTargetMs);
+}
+
+// Beam: over a VPN audio packets come late, then several at once. Instead of queueing
+// as little as possible (and dropping whole bursts), keep a cushion of m_JitterTargetMs:
+// - the device ran dry: start again with the full cushion (silence), so the next late
+//   packets find audio queued instead of running dry again;
+// - the queue never went below the cushion for a second: that part was not needed;
+//   remove it a frame at a time, quiet frames first, so latency comes back down;
+// - a burst after a long stall: drop what goes past the cushion + 100 ms.
+// Called from the audio receive thread, so it never waits.
+bool SdlAudioRenderer::beamSubmitWithJitterBuffer(int bytesWritten)
+{
+    // Our device may enter a permanent error status upon removal, so we need
+    // to recreate the audio device to pick up the new default audio device.
+    if (SDL_GetAudioDeviceStatus(m_AudioDevice) == SDL_AUDIO_STOPPED) {
+        return false;
+    }
+
+    const Uint32 now = SDL_GetTicks();
+    const Uint32 queuedMs = SDL_GetQueuedAudioSize(m_AudioDevice) / m_BytesPerMs;
+
+    if (queuedMs == 0) {
+        if (m_JitterStarted) {
+            m_JitterUnderruns++;
+        }
+        m_JitterStarted = true;
+
+        const int padMs = m_JitterTargetMs - (int)m_FrameDurationMs;
+        if (padMs > 0 && m_SilenceBuffer != nullptr) {
+            SDL_QueueAudio(m_AudioDevice, m_SilenceBuffer, SDL_min((Uint32)padMs * m_BytesPerMs, m_SilenceSize));
+        }
+
+        m_JitterWindowStart = now;
+        m_JitterWindowMinMs = UINT32_MAX;
+        m_JitterTrimFrames = 0;
+        m_JitterLoudSinceTrim = 0;
+    }
+    else {
+        m_JitterWindowMinMs = SDL_min(m_JitterWindowMinMs, queuedMs);
+        if (SDL_TICKS_PASSED(now, m_JitterWindowStart + 1000)) {
+            const Uint32 keepMs = (Uint32)m_JitterTargetMs + m_FrameDurationMs;
+            m_JitterTrimFrames = m_JitterWindowMinMs > keepMs ?
+                                     (int)((m_JitterWindowMinMs - (Uint32)m_JitterTargetMs) / m_FrameDurationMs) : 0;
+            m_JitterWindowStart = now;
+            m_JitterWindowMinMs = UINT32_MAX;
+        }
+
+        if (queuedMs > (Uint32)m_JitterTargetMs + BEAM_JITTER_MAX_EXTRA_MS) {
+            m_JitterDropped++;
+            beamReportJitterBuffer(now, queuedMs);
+            return true;
+        }
+
+        if (m_JitterTrimFrames > 0) {
+            // Loud frames go at most one in four, so the music only skips briefly
+            if (beamFrameIsQuiet(bytesWritten) || m_JitterLoudSinceTrim >= 3) {
+                m_JitterTrimFrames--;
+                m_JitterTrimmed++;
+                m_JitterLoudSinceTrim = 0;
+                beamReportJitterBuffer(now, queuedMs);
+                return true;
+            }
+            m_JitterLoudSinceTrim++;
+        }
+    }
+
+    if (SDL_QueueAudio(m_AudioDevice, m_AudioBuffer, bytesWritten) < 0) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Failed to queue audio sample: %s",
+                     SDL_GetError());
+    }
+
+    beamReportJitterBuffer(now, queuedMs);
+    return true;
+}
+
+bool SdlAudioRenderer::beamFrameIsQuiet(int bytesWritten)
+{
+    const float* samples = (const float*)m_AudioBuffer;
+    const int count = bytesWritten / (int)sizeof(float);
+    for (int i = 0; i < count; i++) {
+        if (std::fabs(samples[i]) >= BEAM_JITTER_QUIET_PEAK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void SdlAudioRenderer::beamReportJitterBuffer(Uint32 now, Uint32 queuedMs)
+{
+    // Every 10 seconds, when something happened
+    if (!SDL_TICKS_PASSED(now, m_JitterLastReport + 10000)) {
+        return;
+    }
+    if (m_JitterUnderruns > 0 || m_JitterTrimmed > 0 || m_JitterDropped > 0) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Audio jitter buffer: %d underruns, %d frames trimmed, %d frames dropped in %u s, %u ms queued",
+                    m_JitterUnderruns,
+                    m_JitterTrimmed,
+                    m_JitterDropped,
+                    (now - m_JitterLastReport) / 1000,
+                    queuedMs);
+    }
+    m_JitterUnderruns = 0;
+    m_JitterTrimmed = 0;
+    m_JitterDropped = 0;
+    m_JitterLastReport = now;
 }

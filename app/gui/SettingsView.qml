@@ -1553,6 +1553,60 @@ Flickable {
 
                 Label {
                     width: parent.width
+                    id: beamNetworkTitle
+                    text: qsTr("Нестабильная сеть, VPN")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Для Radmin VPN, WireGuard и подключений через интернет: пакеты без дробления, запас звука против рывков, без фризов после провалов сети, ровная отправка кадров с сервера. Звук немного запаздывает.")
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
+                }
+
+                AutoResizingComboBox {
+                    // ignore setting the index at first, and actually set it when the component is loaded
+                    Component.onCompleted: {
+                        var saved_bnm = StreamingPreferences.beamNetworkMode
+                        currentIndex = 0
+                        for (var i = 0; i < beamNetworkListModel.count; i++) {
+                            if (saved_bnm === beamNetworkListModel.get(i).val) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+                        activated(currentIndex)
+                    }
+
+                    id: beamNetworkComboBox
+                    textRole: "text"
+                    model: ListModel {
+                        id: beamNetworkListModel
+                        ListElement {
+                            text: qsTr("Автоматически (VPN или интернет)")
+                            val: StreamingPreferences.BNM_AUTO
+                        }
+                        ListElement {
+                            text: qsTr("Всегда")
+                            val: StreamingPreferences.BNM_ON
+                        }
+                        ListElement {
+                            text: qsTr("Никогда")
+                            val: StreamingPreferences.BNM_OFF
+                        }
+                    }
+                    // ::onActivated must be used, as it only listens for when the index is changed by a human
+                    onActivated: {
+                        if (enabled) {
+                            StreamingPreferences.beamNetworkMode = beamNetworkListModel.get(currentIndex).val
+                        }
+                    }
+                }
+
+                Label {
+                    width: parent.width
                     id: resVDSTitle
                     text: qsTr("Video decoder")
                     font.pointSize: 12

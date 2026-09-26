@@ -217,7 +217,8 @@ NvHTTP::startApp(QString verb,
                  int gamepadMask,
                  bool persistGameControllersOnDisconnect,
                  QString& rtspSessionUrl,
-                 bool viewOnly)
+                 bool viewOnly,
+                 bool unstableNetwork)
 {
     int riKeyId;
 
@@ -247,6 +248,7 @@ NvHTTP::startApp(QString verb,
                                    "&gcmap="+QString::number(gamepadMask)+
                                    "&gcpersist="+QString::number(persistGameControllersOnDisconnect ? 1 : 0)+
                                    (viewOnly ? "&beamview=1" : "")+
+                                   (unstableNetwork ? "&beamnet=1" : "")+
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
 

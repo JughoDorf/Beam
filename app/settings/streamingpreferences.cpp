@@ -54,6 +54,7 @@
 #define SER_BEAMVIRTUALWIDTH "beamvirtualwidth"
 #define SER_BEAMVIRTUALHEIGHT "beamvirtualheight"
 #define SER_BEAMVIRTUALFPS "beamvirtualfps"
+#define SER_BEAMNETWORKMODE "beamnetworkmode"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
 
@@ -161,6 +162,8 @@ void StreamingPreferences::reload()
     beamVirtualWidth = settings.value(SER_BEAMVIRTUALWIDTH, 1280).toInt();
     beamVirtualHeight = settings.value(SER_BEAMVIRTUALHEIGHT, 720).toInt();
     beamVirtualFps = settings.value(SER_BEAMVIRTUALFPS, 60).toInt();
+    beamNetworkMode = static_cast<BeamNetworkMode>(settings.value(SER_BEAMNETWORKMODE,
+                                                                  static_cast<int>(BeamNetworkMode::BNM_AUTO)).toInt());
     enableHdr = settings.value(SER_HDR, false).toBool();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
@@ -376,6 +379,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_BEAMVIRTUALWIDTH, beamVirtualWidth);
     settings.setValue(SER_BEAMVIRTUALHEIGHT, beamVirtualHeight);
     settings.setValue(SER_BEAMVIRTUALFPS, beamVirtualFps);
+    settings.setValue(SER_BEAMNETWORKMODE, beamNetworkMode);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)
