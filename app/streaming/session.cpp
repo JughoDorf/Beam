@@ -2612,12 +2612,11 @@ bool Session::startConnectionAsync()
     // Beam: checked before the launch, since the server needs the network profile too.
     const NvComputer::ReachabilityType reachability = m_Computer->getActiveAddressReachability();
     m_BeamUnstableNetwork = beamUseUnstableNetworkProfile(m_Preferences, m_Computer, reachability);
-    if (m_BeamUnstableNetwork) {
-        // Audio goes straight from the receive thread to the renderer's jitter buffer:
-        // the library's own queue holds 150 ms and drops all of it when a VPN delivers
-        // a longer stall at once
-        m_AudioCallbacks.capabilities |= CAPABILITY_DIRECT_SUBMIT;
-    }
+
+    // Audio goes straight from the receive thread to the renderer's jitter buffer: the
+    // library's own queue holds 150 ms and drops all of it when the network delivers a
+    // longer stall at once (a VPN, and Wi-Fi in a LAN too)
+    m_AudioCallbacks.capabilities |= CAPABILITY_DIRECT_SUBMIT;
 
     QString rtspSessionUrl;
 
@@ -2724,8 +2723,11 @@ bool Session::startConnectionAsync()
     }
 
     // Beam: after a VPN stall the late frames come at once; two seconds of room lets the
-    // decoder catch up instead of dropping them all and waiting for an IDR frame
-    LiBeamSetDecodeQueueDepth(m_BeamUnstableNetwork ? SDL_clamp(m_StreamConfig.fps * 2, 15, 480) : 0);
+    // decoder catch up instead of dropping them all and waiting for an IDR frame. Wi-Fi in
+    // a LAN delivers shorter bursts: a second is enough (the stock 15 frames are 125 ms
+    // at 120 fps).
+    LiBeamSetDecodeQueueDepth(m_BeamUnstableNetwork ? SDL_clamp(m_StreamConfig.fps * 2, 15, 480) :
+                                                      SDL_clamp(m_StreamConfig.fps, 15, 240));
 
     int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
                                 &m_VideoCallbacks, &m_AudioCallbacks,

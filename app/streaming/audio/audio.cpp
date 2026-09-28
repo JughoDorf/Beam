@@ -66,11 +66,10 @@ bool Session::initializeAudioRenderer()
         return false;
     }
 
-    // Beam: audio comes straight from the receive thread in the unstable network profile;
-    // the renderer keeps a cushion against late packets (35-45 ms suits VPN jitter)
-    if (m_BeamUnstableNetwork) {
-        m_AudioRenderer->beamSetJitterBuffer(40);
-    }
+    // Beam: audio comes straight from the receive thread; the renderer keeps a cushion
+    // against late packets that grows with the jitter it sees (35-45 ms suits VPN jitter,
+    // a LAN starts lower)
+    m_AudioRenderer->beamSetJitterBuffer(m_BeamUnstableNetwork ? 40 : 20);
 
     // Allow the chosen renderer to remap Opus channels as needed to ensure proper output
     m_ActiveAudioConfig = m_OriginalAudioConfig;

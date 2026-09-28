@@ -24,6 +24,7 @@ private:
     bool beamSubmitWithJitterBuffer(int bytesWritten);
     bool beamFrameIsQuiet(int bytesWritten);
     void beamReportJitterBuffer(Uint32 now, Uint32 queuedMs);
+    void beamAdaptJitterTarget(Uint32 now, Uint32 gapMs, bool underrun);
 
     SDL_AudioDeviceID m_AudioDevice;
     void* m_AudioBuffer;
@@ -32,7 +33,10 @@ private:
     Uint32 m_BytesPerMs;
 
     // Beam: jitter buffer of the unstable network profile (off while the target is 0)
-    int m_JitterTargetMs;
+    int m_JitterTargetMs;          // current cushion, from m_JitterBaseMs up to BEAM_JITTER_MAX_TARGET_MS
+    int m_JitterBaseMs;            // the cushion asked for; the target comes back to it
+    Uint32 m_JitterLastSubmit;     // when the previous audio frame came
+    Uint32 m_JitterLastChange;     // when the target last grew or an underrun happened
     bool m_JitterStarted;          // playback has begun
     Uint32 m_JitterWindowStart;    // start of the current one-second window
     Uint32 m_JitterWindowMinMs;    // lowest queue level in this window

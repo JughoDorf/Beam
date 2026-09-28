@@ -16,10 +16,15 @@
 - «Только просмотр» закрыт дважды: макросы `LiSend…` в
   `app/streaming/input/input.h` и `LiBeamSetInputBlocked()` в подмодуле
   `moonlight-common-c` (ветка `beam`, свои коммиты — не потерять при обновлении;
-  там же `LiBeamSetDecodeQueueDepth()` для режима VPN).
+  там же `LiBeamSetDecodeQueueDepth()` для режима VPN, и с 1.6.3 — нумерованный
+  запрос IDR с копией без гарантии доставки, копия RFI, ENet без throttle).
 - Режим «Нестабильная сеть, VPN» (1.4.4): решение — `beamUseUnstableNetworkProfile`
   в `session.cpp` (до `/launch`, серверу уходит `beamnet=1`), пакеты 1200,
-  звук `CAPABILITY_DIRECT_SUBMIT` + буфер в `sdlaud.cpp`
-  (`beamSubmitWithJitterBuffer`), очередь декодера на 2 с.
+  очередь декодера на 2 с. Звук с 1.6.3 во всех режимах —
+  `CAPABILITY_DIRECT_SUBMIT` + адаптивный буфер в `sdlaud.cpp`
+  (`beamSubmitWithJitterBuffer`/`beamAdaptJitterTarget`: VPN от 40 мс, LAN от
+  20 мс, растёт на 20 мс после опустошения, которое больший буфер бы закрыл,
+  до 120 мс, через 30 с без опустошений — вниз на 10 мс); в LAN очередь
+  декодера на 1 с.
 - Умолчания настроек — `app/settings/streamingpreferences.cpp` (`reload()`).
 - Сборка: `scripts\beam\build.bat` → `build\deploy-x64-release\Beam.exe`.

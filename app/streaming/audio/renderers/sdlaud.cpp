@@ -11,6 +11,13 @@
 // Beam: a frame whose peak is below this (-40 dBFS) is removed without an audible click
 #define BEAM_JITTER_QUIET_PEAK 0.01f
 
+// Beam: the cushion grows by a step after an underrun that a bigger cushion would have
+// prevented (a late packet, not an outage), up to the maximum; after a calm period without
+// underruns it shrinks back a step at a time
+#define BEAM_JITTER_STEP_MS 20
+#define BEAM_JITTER_MAX_TARGET_MS 120
+#define BEAM_JITTER_CALM_MS 30000
+
 SdlAudioRenderer::SdlAudioRenderer()
     : m_AudioDevice(0),
       m_AudioBuffer(nullptr),
@@ -18,6 +25,9 @@ SdlAudioRenderer::SdlAudioRenderer()
       m_FrameDurationMs(0),
       m_BytesPerMs(0),
       m_JitterTargetMs(0),
+      m_JitterBaseMs(0),
+      m_JitterLastSubmit(0),
+      m_JitterLastChange(0),
       m_JitterStarted(false),
       m_JitterWindowStart(0),
       m_JitterWindowMinMs(UINT32_MAX),
@@ -178,20 +188,51 @@ void SdlAudioRenderer::beamSetJitterBuffer(int targetMs)
     SDL_assert(m_BytesPerMs != 0);
 
     m_JitterTargetMs = SDL_max(targetMs, 0);
+    m_JitterBaseMs = m_JitterTargetMs;
     if (m_JitterTargetMs == 0) {
         return;
     }
 
-    m_SilenceSize = m_JitterTargetMs * m_BytesPerMs;
+    // Room for the largest cushion the target can grow to
+    m_SilenceSize = SDL_max(m_JitterTargetMs, BEAM_JITTER_MAX_TARGET_MS) * m_BytesPerMs;
     m_SilenceBuffer = SDL_calloc(1, m_SilenceSize);
     if (m_SilenceBuffer == nullptr) {
         m_SilenceSize = 0;
     }
     m_JitterLastReport = SDL_GetTicks();
+    m_JitterLastChange = m_JitterLastReport;
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Audio jitter buffer: %d ms",
-                m_JitterTargetMs);
+                "Audio jitter buffer: %d ms (adapts up to %d ms)",
+                m_JitterTargetMs,
+                SDL_max(m_JitterTargetMs, BEAM_JITTER_MAX_TARGET_MS));
+}
+
+// Beam: the right cushion depends on the network, so it follows the underruns:
+// - an underrun after a gap the maximum cushion could have covered: the packets come later
+//   than the cushion allows, grow it a step;
+// - an underrun after a longer gap is an outage, no cushion helps: leave it;
+// - no underrun for BEAM_JITTER_CALM_MS: shrink a step towards the base (the trimming then
+//   brings the latency down).
+void SdlAudioRenderer::beamAdaptJitterTarget(Uint32 now, Uint32 gapMs, bool underrun)
+{
+    if (underrun) {
+        if (gapMs <= BEAM_JITTER_MAX_TARGET_MS + m_FrameDurationMs && m_JitterTargetMs < BEAM_JITTER_MAX_TARGET_MS) {
+            m_JitterTargetMs = SDL_min(m_JitterTargetMs + BEAM_JITTER_STEP_MS, BEAM_JITTER_MAX_TARGET_MS);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Audio jitter buffer: %d ms (audio came %u ms apart)",
+                        m_JitterTargetMs,
+                        gapMs);
+        }
+        m_JitterLastChange = now;
+    }
+    else if (m_JitterTargetMs > m_JitterBaseMs && SDL_TICKS_PASSED(now, m_JitterLastChange + BEAM_JITTER_CALM_MS)) {
+        m_JitterTargetMs = SDL_max(m_JitterTargetMs - BEAM_JITTER_STEP_MS / 2, m_JitterBaseMs);
+        m_JitterLastChange = now;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Audio jitter buffer: %d ms (network calm)",
+                    m_JitterTargetMs);
+    }
 }
 
 // Beam: over a VPN audio packets come late, then several at once. Instead of queueing
@@ -212,6 +253,12 @@ bool SdlAudioRenderer::beamSubmitWithJitterBuffer(int bytesWritten)
 
     const Uint32 now = SDL_GetTicks();
     const Uint32 queuedMs = SDL_GetQueuedAudioSize(m_AudioDevice) / m_BytesPerMs;
+    const Uint32 gapMs = m_JitterLastSubmit != 0 ? now - m_JitterLastSubmit : 0;
+    m_JitterLastSubmit = now;
+
+    if (m_JitterStarted) {
+        beamAdaptJitterTarget(now, gapMs, queuedMs == 0);
+    }
 
     if (queuedMs == 0) {
         if (m_JitterStarted) {
@@ -288,12 +335,13 @@ void SdlAudioRenderer::beamReportJitterBuffer(Uint32 now, Uint32 queuedMs)
     }
     if (m_JitterUnderruns > 0 || m_JitterTrimmed > 0 || m_JitterDropped > 0) {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                    "Audio jitter buffer: %d underruns, %d frames trimmed, %d frames dropped in %u s, %u ms queued",
+                    "Audio jitter buffer: %d underruns, %d frames trimmed, %d frames dropped in %u s, %u ms queued, target %d ms",
                     m_JitterUnderruns,
                     m_JitterTrimmed,
                     m_JitterDropped,
                     (now - m_JitterLastReport) / 1000,
-                    queuedMs);
+                    queuedMs,
+                    m_JitterTargetMs);
     }
     m_JitterUnderruns = 0;
     m_JitterTrimmed = 0;
