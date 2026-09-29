@@ -311,6 +311,42 @@ NvHTTP::beamLogout()
     verifyResponseStatus(response);
 }
 
+bool
+NvHTTP::beamGetClipboard(QString& text, quint32& sequence)
+{
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "beam/clipboard",
+                                   nullptr,
+                                   REQUEST_TIMEOUT_MS,
+                                   NvLogLevel::NVLL_ERROR);
+
+    // Throws if the request failed
+    verifyResponseStatus(response);
+
+    sequence = getXmlString(response, "seq").toUInt();
+    text = QString::fromUtf8(QByteArray::fromBase64(getXmlString(response, "text64").toLatin1()));
+    return !text.isEmpty();
+}
+
+quint32
+NvHTTP::beamSetClipboard(const QString& text)
+{
+    const QByteArray body = text.toUtf8();
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "beam/clipboard",
+                                   nullptr,
+                                   REQUEST_TIMEOUT_MS,
+                                   NvLogLevel::NVLL_ERROR,
+                                   &body);
+
+    // Throws if the request failed
+    verifyResponseStatus(response);
+
+    return getXmlString(response, "seq").toUInt();
+}
+
 void
 NvHTTP::quitApp()
 {
@@ -564,9 +600,10 @@ NvHTTP::openConnectionToString(QUrl baseUrl,
                                QString command,
                                QString arguments,
                                int timeoutMs,
-                               NvLogLevel logLevel)
+                               NvLogLevel logLevel,
+                               const QByteArray* postBody)
 {
-    QNetworkReply* reply = openConnection(baseUrl, command, arguments, timeoutMs, logLevel);
+    QNetworkReply* reply = openConnection(baseUrl, command, arguments, timeoutMs, logLevel, postBody);
     QString ret;
 
     QTextStream stream(reply);
@@ -588,7 +625,8 @@ NvHTTP::openConnection(QUrl baseUrl,
                        QString command,
                        QString arguments,
                        int timeoutMs,
-                       NvLogLevel logLevel)
+                       NvLogLevel logLevel,
+                       const QByteArray* postBody)
 {
     // Port must be set
     Q_ASSERT(baseUrl.port(0) != 0);
@@ -620,7 +658,14 @@ NvHTTP::openConnection(QUrl baseUrl,
 #endif
 
     auto sslErrorsConnection = connect(m_Nam, &QNetworkAccessManager::sslErrors, this, &NvHTTP::handleSslErrors);
-    QNetworkReply* reply = m_Nam->get(request);
+    QNetworkReply* reply;
+    if (postBody != nullptr) {
+        request.setHeader(QNetworkRequest::ContentTypeHeader, "text/plain; charset=utf-8");
+        reply = m_Nam->post(request, *postBody);
+    }
+    else {
+        reply = m_Nam->get(request);
+    }
 
     // Run the request with a timeout if requested
     QEventLoop loop;

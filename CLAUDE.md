@@ -26,5 +26,13 @@
   20 мс, растёт на 20 мс после опустошения, которое больший буфер бы закрыл,
   до 120 мс, через 30 с без опустошений — вниз на 10 мс); в LAN очередь
   декодера на 1 с.
+- Общий буфер обмена (1.6.5): `Session::beamClipboardToHost/FromHost` в
+  `session.cpp` — по `SDL_WINDOWEVENT_FOCUS_GAINED/LOST`, запросы
+  `NvHTTP::beamSetClipboard` (POST — `openConnection` с телом) и
+  `beamGetClipboard` в `BeamControlTask`, ответ — событие
+  `SDL_CODE_BEAM_CLIPBOARD`. Настройка `beamclipboard` (по умолчанию вкл.),
+  флажок в «Расширенных настройках». `BEAM_TEST_CLIPBOARD=1` — обмен и в
+  «только просмотр» (для тестов по петле). Ошибки тихих запросов
+  `BeamControlTask` теперь пишутся в журнал.
 - Умолчания настроек — `app/settings/streamingpreferences.cpp` (`reload()`).
 - Сборка: `scripts\beam\build.bat` → `build\deploy-x64-release\Beam.exe`.

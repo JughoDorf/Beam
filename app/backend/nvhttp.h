@@ -143,12 +143,14 @@ public:
     getXmlStringFromHex(QString xml,
                         QString tagName);
 
+    // Beam: with postBody, a POST with that body (text/plain, UTF-8) instead of a GET
     QString
     openConnectionToString(QUrl baseUrl,
                            QString command,
                            QString arguments,
                            int timeoutMs,
-                           NvLogLevel logLevel = NvLogLevel::NVLL_VERBOSE);
+                           NvLogLevel logLevel = NvLogLevel::NVLL_VERBOSE,
+                           const QByteArray* postBody = nullptr);
 
     void setServerCert(QSslCertificate serverCert);
 
@@ -203,6 +205,16 @@ public:
     void
     beamLogout();
 
+    // Beam: the server's clipboard text (shared clipboard, during a stream with control).
+    // Returns false when the server's clipboard holds no text; sequence changes with
+    // every change of the server's clipboard.
+    bool
+    beamGetClipboard(QString& text, quint32& sequence);
+
+    // Beam: put text on the server's clipboard; returns its new sequence number
+    quint32
+    beamSetClipboard(const QString& text);
+
     QVector<NvApp>
     getAppList();
 
@@ -224,7 +236,8 @@ private:
                    QString command,
                    QString arguments,
                    int timeoutMs,
-                   NvLogLevel logLevel);
+                   NvLogLevel logLevel,
+                   const QByteArray* postBody = nullptr);
 
     NvAddress m_Address;
     QNetworkAccessManager* m_Nam;

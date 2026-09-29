@@ -1605,6 +1605,22 @@ Flickable {
                     }
                 }
 
+                CheckBox {
+                    id: beamClipboardCheck
+                    width: parent.width
+                    text: qsTr("Общий буфер обмена с сервером")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.beamClipboard
+                    onCheckedChanged: {
+                        StreamingPreferences.beamClipboard = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 8000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Текст, скопированный здесь, вставляется на сервере, и наоборот: при переходе в окно Beam ваш текст уходит на сервер, при выходе из окна текст сервера приходит сюда. Только для пользователя с управлением.")
+                }
+
                 Label {
                     width: parent.width
                     id: resVDSTitle

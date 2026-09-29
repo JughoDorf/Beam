@@ -169,6 +169,7 @@ public:
     Q_PROPERTY(int beamVirtualHeight MEMBER beamVirtualHeight NOTIFY beamVirtualModeChanged)
     Q_PROPERTY(int beamVirtualFps MEMBER beamVirtualFps NOTIFY beamVirtualModeChanged)
     Q_PROPERTY(BeamNetworkMode beamNetworkMode MEMBER beamNetworkMode NOTIFY beamNetworkModeChanged)
+    Q_PROPERTY(bool beamClipboard MEMBER beamClipboard NOTIFY beamClipboardChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
 
@@ -208,6 +209,7 @@ public:
     int beamVirtualHeight;
     int beamVirtualFps;
     BeamNetworkMode beamNetworkMode;
+    bool beamClipboard; // Beam: text copied here can be pasted on the host and back
     int packetSize;
     AudioConfig audioConfig;
     VideoCodecConfig videoCodecConfig;
@@ -259,6 +261,7 @@ signals:
     void beamViewOnlyChanged();
     void beamVirtualModeChanged();
     void beamNetworkModeChanged();
+    void beamClipboardChanged();
     void languageChanged();
     void rendererSelectionChanged();
 

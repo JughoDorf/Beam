@@ -34,6 +34,7 @@
 #define SDL_CODE_BEAM_EDGE_PAN 203
 #define SDL_CODE_BEAM_RESTREAM_DONE 204
 #define SDL_CODE_BEAM_RESIZE_DONE 205
+#define SDL_CODE_BEAM_CLIPBOARD 206
 
 // Beam: how long the pointer rests at the top edge before the screen switcher opens
 #define BEAM_BAR_DWELL_MS 300
@@ -626,7 +627,8 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamResizePending(false),
       m_BeamWaitIdr(false),
       m_BeamResizeFirstFrame(0),
-      m_BeamUnstableNetwork(false)
+      m_BeamUnstableNetwork(false),
+      m_BeamClipboardHostSeq(0)
 {
 }
 
@@ -1146,6 +1148,10 @@ public:
             text = e.toQString();
         }
 
+        if (m_Quiet && text != m_SuccessText) {
+            // Not shown over the video, but worth a line in the log
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Beam: request failed: %s", text.toUtf8().constData());
+        }
         if (Session* session = Session::get(); session != nullptr && !m_Quiet && !text.isEmpty()) {
             session->beamShowMessage(text);
         }
@@ -1187,6 +1193,108 @@ void Session::beamResize(const NvApp& display, const QString& label, const BeamS
             throw;
         }
     }, QString()));
+}
+
+bool Session::beamClipboardEnabled() const
+{
+    // Tests over loopback stream view only (input would loop back to the same desktop)
+    // and turn the server's input on by hand; BEAM_TEST_CLIPBOARD=1 lets them through
+    static const bool test = qEnvironmentVariableIntValue("BEAM_TEST_CLIPBOARD") == 1;
+
+    // Only a Beam server has it, and only for a user with control (the server checks too)
+    return m_Preferences->beamClipboard && m_Computer->isBeamServer && m_Computer->beamControl && (!m_BeamViewOnly || test);
+}
+
+// Called on the main thread when the stream window gets the focus
+void Session::beamClipboardToHost()
+{
+    if (!beamClipboardEnabled() || !SDL_HasClipboardText()) {
+        return;
+    }
+    // Clipboard viewers open the clipboard for a moment after every change; SDL gives
+    // up at once and returns an empty text then
+    QString text;
+    for (int attempt = 0; attempt < 10 && text.isEmpty(); attempt++) {
+        if (attempt > 0) {
+            SDL_Delay(20);
+        }
+        char* raw = SDL_GetClipboardText();
+        text = QString::fromUtf8(raw != nullptr ? raw : "");
+        SDL_free(raw);
+    }
+    // Unchanged since the last exchange, or too long for the server
+    if (text.isEmpty() || text == m_BeamClipboardSynced || text.size() > 2 * 1024 * 1024) {
+        return;
+    }
+    // Counts as sent once the server confirms (a refusal leaves it for the next focus)
+    m_BeamClipboardSending = text;
+
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [text](NvHTTP& http) {
+        const quint32 sequence = http.beamSetClipboard(text);
+        SDL_Event event = {};
+        event.type = SDL_USEREVENT;
+        event.user.code = SDL_CODE_BEAM_CLIPBOARD;
+        event.user.data2 = (void*)(uintptr_t)sequence;
+        SDL_PushEvent(&event);
+    }, QString(), true));
+}
+
+// Called on the main thread when the stream window loses the focus
+void Session::beamClipboardFromHost()
+{
+    if (!beamClipboardEnabled()) {
+        return;
+    }
+    const quint32 known = m_BeamClipboardHostSeq;
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [known](NvHTTP& http) {
+        QString text;
+        quint32 sequence = 0;
+        // Only text copied on the server since the last exchange
+        if (!http.beamGetClipboard(text, sequence) || sequence == known) {
+            return;
+        }
+        SDL_Event event = {};
+        event.type = SDL_USEREVENT;
+        event.user.code = SDL_CODE_BEAM_CLIPBOARD;
+        event.user.data1 = new QString(text);
+        event.user.data2 = (void*)(uintptr_t)sequence;
+        if (SDL_PushEvent(&event) != 1) {
+            delete (QString*)event.user.data1;
+        }
+    }, QString(), true));
+}
+
+// On the main thread: the server's clipboard sequence number after an exchange, and
+// with it the server's text to put here (or nullptr after sending ours)
+void Session::beamClipboardArrived(QString* text, quint32 sequence)
+{
+    m_BeamClipboardHostSeq = sequence;
+    if (text == nullptr) {
+        m_BeamClipboardSynced = m_BeamClipboardSending;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard to the host (%d characters)", (int)m_BeamClipboardSynced.size());
+        return;
+    }
+    // Turned off (or view only) meanwhile
+    if (!beamClipboardEnabled()) {
+        delete text;
+        return;
+    }
+    const QByteArray utf8 = text->toUtf8();
+    bool set = false;
+    for (int attempt = 0; attempt < 10 && !set; attempt++) {
+        if (attempt > 0) {
+            SDL_Delay(20);
+        }
+        set = SDL_SetClipboardText(utf8.constData()) == 0;
+    }
+    if (set) {
+        m_BeamClipboardSynced = *text;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard from the host (%d characters)", (int)text->size());
+    }
+    else {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard from the host not set: %s", SDL_GetError());
+    }
+    delete text;
 }
 
 // Beam: tell the event loop which display is streamed now
@@ -3127,6 +3235,9 @@ void Session::exec()
                     beamResizeFinished(event.user.data2 != nullptr, (int)(intptr_t)event.user.data1);
                 }
                 break;
+            case SDL_CODE_BEAM_CLIPBOARD:
+                beamClipboardArrived((QString*)event.user.data1, (quint32)(uintptr_t)event.user.data2);
+                break;
             case SDL_CODE_BEAM_EDGE_PAN:
                 if (m_BeamEdgeDirection != 0) {
                     beamPanByPixels(m_BeamEdgeDirection * qMax(8, (int)(14 * beamUiScale())));
@@ -3170,12 +3281,14 @@ void Session::exec()
                     m_AudioMuted = true;
                 }
                 m_InputHandler->notifyFocusLost();
+                beamClipboardFromHost();
                 break;
             case SDL_WINDOWEVENT_FOCUS_GAINED:
                 if (m_Preferences->muteOnFocusLoss) {
                     m_AudioMuted = false;
                 }
                 m_InputHandler->notifyFocusGained();
+                beamClipboardToHost();
                 break;
             case SDL_WINDOWEVENT_LEAVE:
                 m_InputHandler->notifyMouseLeave();

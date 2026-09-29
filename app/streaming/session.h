@@ -397,6 +397,16 @@ private:
     // jitter buffer and a deeper decode queue here, even pacing on the server
     bool m_BeamUnstableNetwork;
 
+    // Beam: shared clipboard. The text goes to the server when the stream window gets
+    // the focus, the server's comes here when the window loses it.
+    bool beamClipboardEnabled() const;
+    void beamClipboardToHost();
+    void beamClipboardFromHost();
+    void beamClipboardArrived(QString* text, quint32 sequence);
+    QString m_BeamClipboardSynced;   // text both sides have (sent or received last)
+    QString m_BeamClipboardSending;  // text on its way to the server
+    quint32 m_BeamClipboardHostSeq;  // the server's clipboard sequence number seen last
+
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;
     static QSemaphore s_ActiveSessionSemaphore;
