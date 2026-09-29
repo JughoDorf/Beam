@@ -6,11 +6,19 @@
 #include <Limelight.h>
 #include <QtEndian>
 
+#include "beamrecent.h"
+#include "../path.h"
+
 #include <QThread>
 #include <QThreadPool>
 #include <QCoreApplication>
 #include <QRandomGenerator>
 #include <QNetworkInterface>
+#include <QTcpSocket>
+#include <QNetworkProxy>
+#include <QElapsedTimer>
+#include <QSaveFile>
+#include <QDir>
 
 namespace {
 
@@ -76,6 +84,40 @@ int rankHostAddress(const QHostAddress& address)
     return onLinkVpn ? 1 : 2;
 }
 
+// Beam: what the route to the host goes through, for the server card
+QString beamLinkName(const QHostAddress& local, const QHostAddress& peer)
+{
+    if (peer.isLoopback()) {
+        return QString("Этот компьютер");
+    }
+    const auto interfaces = QNetworkInterface::allInterfaces();
+    for (const QNetworkInterface& nic : interfaces) {
+        if ((nic.flags() & QNetworkInterface::IsUp) == 0) {
+            continue;
+        }
+        const auto entries = nic.addressEntries();
+        for (const QNetworkAddressEntry& entry : entries) {
+            if (entry.ip() != local) {
+                continue;
+            }
+            const QString name = nic.humanReadableName();
+            for (const char* vpn : {"Radmin VPN", "ZeroTier", "Tailscale", "WireGuard", "Hamachi"}) {
+                if (name.contains(QString(vpn).section(' ', 0, 0), Qt::CaseInsensitive)) {
+                    return QString(vpn);
+                }
+            }
+            if (isVpnLikeInterface(nic)) {
+                return QString("VPN");
+            }
+            if (entry.prefixLength() > 0 && peer.isInSubnet(entry.ip(), entry.prefixLength())) {
+                return nic.type() == QNetworkInterface::Wifi ? QString("Wi-Fi") : QString("Локальная сеть");
+            }
+            return QString("Интернет");
+        }
+    }
+    return QString();
+}
+
 }
 
 #define SER_HOSTS "hosts"
@@ -87,6 +129,7 @@ class PcMonitorThread : public QThread
 
 #define TRIES_BEFORE_OFFLINING 2
 #define POLLS_PER_APPLIST_FETCH 10
+#define POLLS_PER_SNAPSHOT 7 // Beam: a picture of the host's screen about every 20 s
 
 public:
     PcMonitorThread(NvComputer* computer)
@@ -139,6 +182,80 @@ private:
         return true;
     }
 
+    // Beam: time to connect to the host (about one round trip) and what the route goes
+    // through, for the server card
+    void probeLink(bool& changed)
+    {
+        const NvAddress address = m_Computer->activeAddress;
+        if (address.isNull()) {
+            return;
+        }
+        QTcpSocket socket;
+        socket.setProxy(QNetworkProxy::NoProxy);
+        QElapsedTimer timer;
+        timer.start();
+        socket.connectToHost(address.address(), address.port());
+        if (!socket.waitForConnected(2000)) {
+            return;
+        }
+        const int sample = (int)timer.elapsed();
+
+        // The lowest of the last three: one slow connect is not the network
+        m_PingSamples[m_PingSampleCount++ % 3] = sample;
+        int ping = sample;
+        for (int i = 0; i < qMin(m_PingSampleCount, 3); i++) {
+            ping = qMin(ping, m_PingSamples[i]);
+        }
+
+        // The route changes rarely: look at the interfaces only when the local end moves
+        QString link = m_Computer->beamLink;
+        if (socket.localAddress() != m_LinkLocalAddress || link.isEmpty()) {
+            m_LinkLocalAddress = socket.localAddress();
+            link = beamLinkName(socket.localAddress(), socket.peerAddress());
+        }
+        socket.abort();
+
+        // Small changes are noise; the card redraws only for a visible difference
+        const int old = m_Computer->beamPingMs;
+        if (link != m_Computer->beamLink || old < 0 || qAbs(ping - old) > qMax(2, old / 5)) {
+            QWriteLocker lock(&m_Computer->lock);
+            m_Computer->beamPingMs = ping;
+            m_Computer->beamLink = link;
+            changed = true;
+        }
+    }
+
+    // Beam: a fresh picture of the host's screen (the one streamed last from here)
+    void fetchSnapshot(QNetworkAccessManager* nam, bool& changed)
+    {
+        QByteArray jpeg;
+        try {
+            NvHTTP http(m_Computer, nam);
+            jpeg = http.beamGetSnapshot(BeamRecent::appId(m_Computer->uuid));
+        } catch (...) {
+            return;
+        }
+        if (jpeg.isEmpty()) {
+            return;
+        }
+
+        QSaveFile file(snapshotPath());
+        if (!file.open(QIODevice::WriteOnly) || file.write(jpeg) != jpeg.size() || !file.commit()) {
+            return;
+        }
+        QWriteLocker lock(&m_Computer->lock);
+        m_Computer->beamSnapshot = file.fileName();
+        m_Computer->beamSnapshotVersion++;
+        changed = true;
+    }
+
+    QString snapshotPath() const
+    {
+        QDir dir(Path::getBoxArtCacheDir());
+        dir.mkpath("beam");
+        return dir.filePath("beam/" + m_Computer->uuid + ".jpg");
+    }
+
     void run() override
     {
         // Reduce the power and performance impact of our
@@ -158,6 +275,16 @@ private:
 
         // Always fetch the applist the first time
         int pollsSinceLastAppListFetch = POLLS_PER_APPLIST_FETCH;
+
+        // Beam: the picture from the last visit shows until a fresh one comes
+        if (m_Computer->beamSnapshot.isEmpty() && QFile::exists(snapshotPath())) {
+            QWriteLocker lock(&m_Computer->lock);
+            m_Computer->beamSnapshot = snapshotPath();
+            m_Computer->beamSnapshotVersion++;
+            emit computerStateChanged(m_Computer);
+        }
+        int pollsSinceSnapshot = POLLS_PER_SNAPSHOT;
+
         while (!isInterruptionRequested()) {
             bool stateChanged = false;
             bool online = false;
@@ -204,6 +331,22 @@ private:
                 }
             }
 
+            // Beam: the server card's link, round trip and screen picture
+            if (m_Computer->state == NvComputer::CS_ONLINE) {
+                probeLink(stateChanged);
+                // Not again right away on failure: an older server has no pictures at all
+                if (m_Computer->pairState == NvComputer::PS_PAIRED && m_Computer->isBeamServer &&
+                        ++pollsSinceSnapshot >= POLLS_PER_SNAPSHOT) {
+                    fetchSnapshot(&nam, stateChanged);
+                    pollsSinceSnapshot = 0;
+                }
+            }
+            else if (m_Computer->beamPingMs >= 0) {
+                QWriteLocker lock(&m_Computer->lock);
+                m_Computer->beamPingMs = -1;
+                stateChanged = true;
+            }
+
             if (stateChanged) {
                 // Tell anyone listening that we've changed state
                 emit computerStateChanged(m_Computer);
@@ -223,6 +366,11 @@ signals:
 
 private:
     NvComputer* m_Computer;
+
+    // Beam: probeLink()
+    int m_PingSamples[3] = {0, 0, 0};
+    int m_PingSampleCount = 0;
+    QHostAddress m_LinkLocalAddress;
 };
 
 ComputerManager::ComputerManager(StreamingPreferences* prefs)

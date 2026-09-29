@@ -34,5 +34,13 @@
   флажок в «Расширенных настройках». `BEAM_TEST_CLIPBOARD=1` — обмен и в
   «только просмотр» (для тестов по петле). Ошибки тихих запросов
   `BeamControlTask` теперь пишутся в журнал.
+- Главный экран (1.6.6): `app/gui/PcView.qml` — карточка со снимком экрана
+  сервера, «Подключиться» и кнопками экранов (`quickLaunch`), плашка
+  «Продолжить» (`header` сетки). Данные — `PcMonitorThread` в
+  `computermanager.cpp` (`probeLink`, `fetchSnapshot`), поля `NvComputer`
+  `beamStreaming/beamPingMs/beamLink/beamSnapshot`, роли и
+  `createBeamSession`/`beamRecent` в `computermodel.cpp`, последний экран —
+  `backend/beamrecent.h`. Внутри `component BeamButton` (inline) id страницы
+  не видны — у кнопки свой `BeamStyle`.
 - Умолчания настроек — `app/settings/streamingpreferences.cpp` (`reload()`).
 - Сборка: `scripts\beam\build.bat` → `build\deploy-x64-release\Beam.exe`.

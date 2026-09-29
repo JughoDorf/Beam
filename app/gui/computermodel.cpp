@@ -1,6 +1,8 @@
 #include "computermodel.h"
+#include "backend/beamrecent.h"
 
 #include <QThreadPool>
+#include <QUrl>
 
 ComputerModel::ComputerModel(QObject* object)
     : QAbstractListModel(object) {}
@@ -54,6 +56,43 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
             return computer->manualAddress.address();
         }
         return computer->activeAddress.isNull() ? computer->localAddress.address() : computer->activeAddress.address();
+    case BeamStreamingRole:
+        return computer->beamStreaming;
+    case BeamPingRole:
+        return computer->beamPingMs;
+    case BeamLinkRole:
+        return computer->beamLink;
+    case BeamSnapshotRole:
+        // The version makes the image reload when a fresh picture replaces the file
+        return computer->beamSnapshot.isEmpty() ? QString()
+                                                : QUrl::fromLocalFile(computer->beamSnapshot).toString() + "?v=" + QString::number(computer->beamSnapshotVersion);
+    case BeamDisplaysRole: {
+        // Numbered screens in order, then "all screens", then the virtual screen
+        QVector<const NvApp*> apps;
+        for (const NvApp& app : computer->appList) {
+            if (!app.hidden) {
+                apps.append(&app);
+            }
+        }
+        std::stable_sort(apps.begin(), apps.end(), [](const NvApp* a, const NvApp* b) {
+            auto rank = [](const NvApp* app) { return app->beamVirtual ? 2 : app->beamAll ? 1 : 0; };
+            return rank(a) != rank(b) ? rank(a) < rank(b) : a->beamNumber < b->beamNumber;
+        });
+        QVariantList displays;
+        for (const NvApp* app : apps) {
+            QVariantMap display;
+            display["appid"] = app->id;
+            display["number"] = app->beamNumber;
+            display["all"] = app->beamAll;
+            display["virtual"] = app->beamVirtual;
+            display["primary"] = app->beamPrimary;
+            display["name"] = app->name;
+            displays.append(display);
+        }
+        return displays;
+    }
+    case BeamLastAppRole:
+        return BeamRecent::appId(computer->uuid);
     case DetailsRole: {
         QString state, pairState;
 
@@ -126,8 +165,104 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
     names[BeamUserRole] = "beamUser";
     names[BeamControlRole] = "beamControl";
     names[BeamAddressRole] = "address";
+    names[BeamStreamingRole] = "beamStreaming";
+    names[BeamPingRole] = "beamPing";
+    names[BeamLinkRole] = "beamLink";
+    names[BeamSnapshotRole] = "beamSnapshot";
+    names[BeamDisplaysRole] = "beamDisplays";
+    names[BeamLastAppRole] = "beamLastApp";
 
     return names;
+}
+
+Session* ComputerModel::createBeamSession(int computerIndex, int appId)
+{
+    if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
+        return nullptr;
+    }
+    NvComputer* computer = m_Computers[computerIndex];
+    NvApp target;
+    {
+        QReadLocker lock(&computer->lock);
+        for (const NvApp& app : computer->appList) {
+            if (app.id == appId) {
+                target = app;
+            }
+        }
+    }
+    return target.id == appId && appId != 0 ? new Session(computer, target) : nullptr;
+}
+
+QVariantMap ComputerModel::beamAppInfo(int computerIndex, int appId)
+{
+    QVariantMap info;
+    if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
+        return info;
+    }
+    NvComputer* computer = m_Computers[computerIndex];
+    QReadLocker lock(&computer->lock);
+    for (const NvApp& app : computer->appList) {
+        if (app.id == appId) {
+            info["name"] = app.name;
+            info["number"] = app.beamNumber;
+            info["all"] = app.beamAll;
+            info["virtual"] = app.beamVirtual;
+            info["width"] = app.beamWidth;
+            info["height"] = app.beamHeight;
+        }
+    }
+    return info;
+}
+
+void ComputerModel::beamRememberLaunch(int computerIndex, int appId)
+{
+    if (computerIndex < 0 || computerIndex >= m_Computers.count()) {
+        return;
+    }
+    QString uuid;
+    {
+        QReadLocker lock(&m_Computers[computerIndex]->lock);
+        uuid = m_Computers[computerIndex]->uuid;
+    }
+    BeamRecent::remember(uuid, appId);
+    emit dataChanged(createIndex(computerIndex, 0), createIndex(computerIndex, 0), {BeamLastAppRole});
+}
+
+QVariantMap ComputerModel::beamRecent()
+{
+    QVariantMap recent;
+    qint64 latest = 0;
+    for (int i = 0; i < m_Computers.count(); i++) {
+        QString uuid;
+        {
+            QReadLocker lock(&m_Computers[i]->lock);
+            uuid = m_Computers[i]->uuid;
+        }
+        const qint64 time = BeamRecent::time(uuid);
+        if (time > latest) {
+            latest = time;
+            recent["index"] = i;
+            recent["appid"] = BeamRecent::appId(uuid);
+            recent["time"] = time;
+        }
+    }
+    if (recent.isEmpty()) {
+        return recent;
+    }
+
+    // What the banner shows about that server
+    const QModelIndex row = createIndex(recent["index"].toInt(), 0);
+    for (int role : {NameRole, OnlineRole, PairedRole, BeamServerRole, BeamSnapshotRole, BeamLinkRole, BeamPingRole, BeamStreamingRole}) {
+        recent[QString::fromLatin1(roleNames().value(role))] = data(row, role);
+    }
+    const QVariantMap info = beamAppInfo(recent["index"].toInt(), recent["appid"].toInt());
+    recent["found"] = !info.isEmpty();
+    recent["title"] = info.isEmpty() ? QString()
+                    : info["all"].toBool() ? tr("Все экраны")
+                    : info["virtual"].toBool() ? tr("Виртуальный экран")
+                    : info["number"].toInt() > 0 ? tr("Экран %1").arg(info["number"].toInt())
+                    : info["name"].toString();
+    return recent;
 }
 
 Session* ComputerModel::createSessionForCurrentGame(int computerIndex)

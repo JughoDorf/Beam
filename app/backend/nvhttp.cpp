@@ -329,6 +329,19 @@ NvHTTP::beamGetClipboard(QString& text, quint32& sequence)
     return !text.isEmpty();
 }
 
+QByteArray
+NvHTTP::beamGetSnapshot(int appId)
+{
+    QNetworkReply* reply = openConnection(m_BaseUrlHttps,
+                                          "beam/snapshot",
+                                          "appid=" + QString::number(appId),
+                                          REQUEST_TIMEOUT_MS,
+                                          NvLogLevel::NVLL_NONE);
+    const QByteArray jpeg = reply->readAll();
+    delete reply;
+    return jpeg;
+}
+
 quint32
 NvHTTP::beamSetClipboard(const QString& text)
 {

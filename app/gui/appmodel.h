@@ -59,6 +59,9 @@ public:
     // Beam: what a screen is, for starting its stream: {name, number, all, virtual, width, height}
     Q_INVOKABLE QVariantMap beamAppInfo(int appIndex);
 
+    // Beam: note the screen streamed from this server now (the start screen continues it)
+    Q_INVOKABLE void beamRememberLaunch(int appIndex);
+
     QVariant data(const QModelIndex &index, int role) const override;
 
     int rowCount(const QModelIndex &parent) const override;

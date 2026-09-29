@@ -225,6 +225,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->isBeamServer = !NvHTTP::getXmlString(serverInfo, "BeamServer").isEmpty();
     this->beamUser = NvHTTP::getXmlString(serverInfo, "BeamUser");
     this->beamControl = NvHTTP::getXmlString(serverInfo, "BeamControl") != "0";
+    this->beamStreaming = NvHTTP::getXmlString(serverInfo, "BeamStreaming");
 }
 
 bool NvComputer::wake() const
@@ -584,6 +585,7 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(isBeamServer);
     ASSIGN_IF_CHANGED(beamUser);
     ASSIGN_IF_CHANGED(beamControl);
+    ASSIGN_IF_CHANGED(beamStreaming);
     ASSIGN_IF_CHANGED(maxLumaPixelsHEVC);
     ASSIGN_IF_CHANGED(gpuModel);
     ASSIGN_IF_CHANGED_AND_NONNULL(serverCert);

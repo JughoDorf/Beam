@@ -20,7 +20,14 @@ class ComputerModel : public QAbstractListModel
         BeamServerRole,
         BeamUserRole,
         BeamControlRole,
-        BeamAddressRole
+        BeamAddressRole,
+        // Beam: the server card
+        BeamStreamingRole,
+        BeamPingRole,
+        BeamLinkRole,
+        BeamSnapshotRole,
+        BeamDisplaysRole,
+        BeamLastAppRole
     };
 
 public:
@@ -50,6 +57,18 @@ public:
     Q_INVOKABLE void renameComputer(int computerIndex, QString name);
 
     Q_INVOKABLE Session* createSessionForCurrentGame(int computerIndex);
+
+    // Beam: stream a screen straight from the server card or "Продолжить"
+    Q_INVOKABLE Session* createBeamSession(int computerIndex, int appId);
+
+    // Beam: what the screen is ({name, number, all, virtual, width, height}), empty if gone
+    Q_INVOKABLE QVariantMap beamAppInfo(int computerIndex, int appId);
+
+    // Beam: note the screen streamed from this server now (see BeamRecent)
+    Q_INVOKABLE void beamRememberLaunch(int computerIndex, int appId);
+
+    // Beam: the server streamed from last: {index, appid, time}, empty if none
+    Q_INVOKABLE QVariantMap beamRecent();
 
 signals:
     void pairingCompleted(QVariant error, int computerIndex);

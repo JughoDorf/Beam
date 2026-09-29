@@ -1,4 +1,5 @@
 #include "appmodel.h"
+#include "backend/beamrecent.h"
 
 AppModel::AppModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -129,6 +130,19 @@ QVariantMap AppModel::beamAppInfo(int appIndex)
     info["width"] = app.beamWidth;
     info["height"] = app.beamHeight;
     return info;
+}
+
+void AppModel::beamRememberLaunch(int appIndex)
+{
+    if (appIndex < 0 || appIndex >= m_VisibleApps.count()) {
+        return;
+    }
+    QString uuid;
+    {
+        QReadLocker lock(&m_Computer->lock);
+        uuid = m_Computer->uuid;
+    }
+    BeamRecent::remember(uuid, m_VisibleApps[appIndex].id);
 }
 
 int AppModel::indexOfApp(int appId)

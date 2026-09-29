@@ -116,6 +116,7 @@ CenteredGridView {
     {
         var info = appModel.beamAppInfo(index)
         var session = appModel.createSessionForApp(index)
+        appModel.beamRememberLaunch(index)
         if (viewOnly) {
             // Beam: watch this display without sending any input
             session.setBeamViewOnly(true)

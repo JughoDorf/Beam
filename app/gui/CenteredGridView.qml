@@ -11,6 +11,8 @@ GridView {
     function updateMargins() {
         leftMargin = horizontalMargin
         rightMargin = horizontalMargin
+        // Beam: the view does not move its content when the margins change
+        contentX = originX - leftMargin
     }
 
     onHorizontalMarginChanged: {

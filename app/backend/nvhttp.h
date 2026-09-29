@@ -215,6 +215,11 @@ public:
     quint32
     beamSetClipboard(const QString& text);
 
+    // Beam: a JPEG picture of what a screen of the server shows now (appId 0: the
+    // user's main screen), for the server card. Throws when there is none.
+    QByteArray
+    beamGetSnapshot(int appId);
+
     QVector<NvApp>
     getAppList();
 
