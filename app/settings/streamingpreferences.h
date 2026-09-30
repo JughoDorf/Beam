@@ -119,6 +119,14 @@ public:
     };
     Q_ENUM(CaptureSysKeysMode);
 
+    // Beam: two sets of stream settings, chosen on the main screen
+    enum BeamMode
+    {
+        BM_FULL, // «Полный захват»: full screen, keyboard and mouse captured, the monitor's mode
+        BM_WORK, // «Рабочий»: a window, a normal pointer, system keys stay here, the clipboard
+    };
+    Q_ENUM(BeamMode);
+
     // Beam: unstable network (VPN) profile
     enum BeamNetworkMode
     {
@@ -165,13 +173,16 @@ public:
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
     Q_PROPERTY(bool beamViewOnly MEMBER beamViewOnly NOTIFY beamViewOnlyChanged)
-    Q_PROPERTY(int beamVirtualWidth MEMBER beamVirtualWidth NOTIFY beamVirtualModeChanged)
-    Q_PROPERTY(int beamVirtualHeight MEMBER beamVirtualHeight NOTIFY beamVirtualModeChanged)
-    Q_PROPERTY(int beamVirtualFps MEMBER beamVirtualFps NOTIFY beamVirtualModeChanged)
     Q_PROPERTY(BeamNetworkMode beamNetworkMode MEMBER beamNetworkMode NOTIFY beamNetworkModeChanged)
     Q_PROPERTY(bool beamClipboard MEMBER beamClipboard NOTIFY beamClipboardChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
+    // Beam: the mode whose settings are in use; changing it saves the settings of the
+    // old mode and loads those of the new one
+    Q_PROPERTY(int beamMode READ getBeamMode WRITE setBeamMode NOTIFY beamModeChanged)
+
+    int getBeamMode() const { return beamMode; }
+    void setBeamMode(int mode);
 
     Q_INVOKABLE bool retranslate();
 
@@ -204,10 +215,6 @@ public:
     bool swapFaceButtons;
     bool keepAwake;
     bool beamViewOnly; // Beam: watch without sending any input
-    // Beam: mode of the host's virtual screen (created for the stream at this size and rate)
-    int beamVirtualWidth;
-    int beamVirtualHeight;
-    int beamVirtualFps;
     BeamNetworkMode beamNetworkMode;
     bool beamClipboard; // Beam: text copied here can be pasted on the host and back
     int packetSize;
@@ -222,6 +229,7 @@ public:
     Language language;
     CaptureSysKeysMode captureSysKeysMode;
     RendererSelection rendererSelection;
+    BeamMode beamMode;
 
 signals:
     void displayModeChanged();
@@ -259,11 +267,11 @@ signals:
     void captureSysKeysModeChanged();
     void keepAwakeChanged();
     void beamViewOnlyChanged();
-    void beamVirtualModeChanged();
     void beamNetworkModeChanged();
     void beamClipboardChanged();
     void languageChanged();
     void rendererSelectionChanged();
+    void beamModeChanged();
 
 private:
     explicit StreamingPreferences(QQmlEngine *qmlEngine);

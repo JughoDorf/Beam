@@ -142,10 +142,6 @@ public:
     // Beam: the screen switcher over the video (Ctrl+Alt+Shift+B, or the pointer at the top edge)
     void beamToggleBar();
 
-    // Beam: fixed stream size, e.g. 1280x720 for the virtual screen (call before start())
-    Q_INVOKABLE void setBeamStreamSize(int width, int height);
-    // Beam: frame rate instead of the preference one, e.g. the virtual screen's refresh rate
-    Q_INVOKABLE void setBeamFrameRate(int fps);
 
 signals:
     void stageStarting(QString stage);
@@ -329,7 +325,6 @@ private:
     int m_BeamDisplayAppId;        // display streamed now
 
     // Beam: stream size, reconnecting to another screen
-    BeamStreamSize beamStreamSize(int fixedWidth, int fixedHeight, int fixedFps) const;
     void beamApplyStreamSize();
     void beamSetTarget(const NvApp& display);
     // Another stream size (the virtual screen) by starting the stream again in this window
@@ -337,9 +332,6 @@ private:
     bool beamRestreamFinished(bool success);
     void beamStopRestream();
 
-    int m_BeamStreamWidth;         // 0 = from the preferences
-    int m_BeamStreamHeight;
-    int m_BeamStreamFps;           // 0 = from the preferences
     QThread* m_BeamRestreamThread; // reconnecting with another stream size, in the same window
     QString m_BeamSwitchLabel;
     // LiStartConnection() fills in missing callbacks in the structures it gets, so a
@@ -355,10 +347,9 @@ private:
     bool beamClipboardEnabled() const;
     void beamClipboardToHost();
     void beamClipboardFromHost();
-    void beamClipboardArrived(QString* text, quint32 sequence);
+    void beamClipboardArrived(QString* text);
     QString m_BeamClipboardSynced;   // text both sides have (sent or received last)
     QString m_BeamClipboardSending;  // text on its way to the server
-    quint32 m_BeamClipboardHostSeq;  // the server's clipboard sequence number seen last
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

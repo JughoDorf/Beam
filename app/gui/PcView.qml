@@ -41,10 +41,6 @@ GridView {
             return
         }
         computerModel.beamRememberLaunch(pcIndex, appId)
-        if (info.virtual) {
-            session.setBeamStreamSize(StreamingPreferences.beamVirtualWidth, StreamingPreferences.beamVirtualHeight)
-            session.setBeamFrameRate(StreamingPreferences.beamVirtualFps)
-        }
 
         var title = info.virtual ? qsTr("Виртуальный экран")
                   : info.number > 0 ? qsTr("Экран %1").arg(info.number)

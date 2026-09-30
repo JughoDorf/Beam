@@ -1,6 +1,8 @@
 #include "streamingpreferences.h"
 #include "utils.h"
 
+#include <QGuiApplication>
+#include <QScreen>
 #include <QSettings>
 #include <QTranslator>
 #include <QCoreApplication>
@@ -51,12 +53,10 @@
 #define SER_CAPTURESYSKEYS "capturesyskeys"
 #define SER_KEEPAWAKE "keepawake"
 #define SER_BEAMVIEWONLY "beamviewonly"
-#define SER_BEAMVIRTUALWIDTH "beamvirtualwidth"
-#define SER_BEAMVIRTUALHEIGHT "beamvirtualheight"
-#define SER_BEAMVIRTUALFPS "beamvirtualfps"
 #define SER_BEAMNETWORKMODE "beamnetworkmode"
 #define SER_BEAMCLIPBOARD "beamclipboard"
 #define SER_LANGUAGE "language"
+#define SER_BEAMMODE "beammode"
 #define SER_RENDERER "renderer"
 
 #define CURRENT_DEFAULT_VER 2
@@ -108,9 +108,81 @@ StreamingPreferences* StreamingPreferences::get(QQmlEngine *qmlEngine)
     }
 }
 
+// Beam: these settings belong to a mode («Полный захват» / «Рабочий») and are kept per mode
+static const char* const k_BeamModeKeys[] = {
+    SER_WIDTH, SER_HEIGHT, SER_FPS, SER_BITRATE, SER_UNLOCK_BITRATE, SER_AUTOADJUSTBITRATE,
+    SER_VSYNC, SER_HOSTAUDIO, SER_ABSMOUSEMODE, SER_FRAMEPACING, SER_AUDIOCFG, SER_HDR,
+    SER_YUV444, SER_VIDEOCFG, SER_WINDOWMODE, SER_CAPTURESYSKEYS, SER_BEAMCLIPBOARD,
+};
+
+static QString beamModeKey(StreamingPreferences::BeamMode mode, const char* key)
+{
+    for (const char* modeKey : k_BeamModeKeys) {
+        if (qstrcmp(modeKey, key) == 0) {
+            return QString(mode == StreamingPreferences::BM_FULL ? "modefull/" : "modework/") + key;
+        }
+    }
+    return QString(key);
+}
+
+void StreamingPreferences::setBeamMode(int mode)
+{
+    if (mode == beamMode || (mode != BM_FULL && mode != BM_WORK)) {
+        return;
+    }
+
+    save();
+    QSettings().setValue(SER_BEAMMODE, mode);
+    reload();
+
+    emit displayModeChanged();
+    emit bitrateChanged();
+    emit unlockBitrateChanged();
+    emit autoAdjustBitrateChanged();
+    emit enableVsyncChanged();
+    emit playAudioOnHostChanged();
+    emit absoluteMouseModeChanged();
+    emit framePacingChanged();
+    emit audioConfigChanged();
+    emit enableHdrChanged();
+    emit enableYUV444Changed();
+    emit videoCodecConfigChanged();
+    emit windowModeChanged();
+    emit captureSysKeysModeChanged();
+    emit beamClipboardChanged();
+    emit beamModeChanged();
+}
+
 void StreamingPreferences::reload()
 {
     QSettings settings;
+
+    // Beam: which mode is used, and a value of that mode. Settings saved before the modes
+    // existed become those of «Рабочий».
+    beamMode = static_cast<BeamMode>(settings.value(SER_BEAMMODE, static_cast<int>(BM_WORK)).toInt());
+    if (beamMode != BM_FULL && beamMode != BM_WORK) {
+        beamMode = BM_WORK;
+    }
+    const bool full = beamMode == BM_FULL;
+    auto modeValue = [&](const char* key, const QVariant& workDefault, const QVariant& fullDefault) {
+        const QString modeKey = beamModeKey(beamMode, key);
+        if (settings.contains(modeKey)) {
+            return settings.value(modeKey);
+        }
+        if (!full && settings.contains(key)) {
+            return settings.value(key);
+        }
+        return full ? fullDefault : workDefault;
+    };
+
+    // «Полный захват» starts at this computer's screen: its resolution and refresh rate
+    int nativeWidth = 1920, nativeHeight = 1080, nativeFps = 60;
+    if (QScreen* screen = QGuiApplication::primaryScreen()) {
+        const QSize size = screen->size() * screen->devicePixelRatio();
+        nativeWidth = size.width() & ~1;
+        nativeHeight = size.height() & ~1;
+        nativeFps = qBound(30, qRound(screen->refreshRate()), 240);
+    }
 
     int defaultVer = settings.value(SER_DEFAULTVER, 0).toInt();
 
@@ -128,24 +200,26 @@ void StreamingPreferences::reload()
     }
 #endif
 
-    width = settings.value(SER_WIDTH, 1280).toInt();
-    height = settings.value(SER_HEIGHT, 720).toInt();
-    fps = settings.value(SER_FPS, 60).toInt();
-    enableYUV444 = settings.value(SER_YUV444, false).toBool();
-    bitrateKbps = settings.value(SER_BITRATE, getDefaultBitrate(width, height, fps, enableYUV444)).toInt();
-    unlockBitrate = settings.value(SER_UNLOCK_BITRATE, false).toBool();
-    autoAdjustBitrate = settings.value(SER_AUTOADJUSTBITRATE, true).toBool();
-    // Beam defaults (a fresh install; saved choices stay): 720p 60 FPS 10 Mbit/s in a window,
-    // no V-Sync, the host keeps its sound, the mouse works as for a remote desktop
-    enableVsync = settings.value(SER_VSYNC, false).toBool();
+    // «Рабочий» (a fresh install; saved choices stay): 720p 60 FPS 10 Mbit/s in a window,
+    // no V-Sync, the host keeps its sound, the mouse works as for a remote desktop.
+    // «Полный захват»: this computer's screen mode, full screen, the sound here.
+    width = modeValue(SER_WIDTH, 1280, nativeWidth).toInt();
+    height = modeValue(SER_HEIGHT, 720, nativeHeight).toInt();
+    fps = modeValue(SER_FPS, 60, nativeFps).toInt();
+    enableYUV444 = modeValue(SER_YUV444, false, false).toBool();
+    bitrateKbps = modeValue(SER_BITRATE, getDefaultBitrate(width, height, fps, enableYUV444),
+                            getDefaultBitrate(width, height, fps, enableYUV444)).toInt();
+    unlockBitrate = modeValue(SER_UNLOCK_BITRATE, false, false).toBool();
+    autoAdjustBitrate = modeValue(SER_AUTOADJUSTBITRATE, true, true).toBool();
+    enableVsync = modeValue(SER_VSYNC, false, false).toBool();
     gameOptimizations = settings.value(SER_GAMEOPTS, true).toBool();
-    playAudioOnHost = settings.value(SER_HOSTAUDIO, true).toBool();
+    playAudioOnHost = modeValue(SER_HOSTAUDIO, true, false).toBool();
     multiController = settings.value(SER_MULTICONT, true).toBool();
     enableMdns = settings.value(SER_MDNS, true).toBool();
     quitAppAfter = settings.value(SER_QUITAPPAFTER, false).toBool();
-    absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, true).toBool();
+    absoluteMouseMode = modeValue(SER_ABSMOUSEMODE, true, false).toBool();
     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
-    framePacing = settings.value(SER_FRAMEPACING, false).toBool();
+    framePacing = modeValue(SER_FRAMEPACING, false, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();
     configurationWarnings = settings.value(SER_CONFWARNINGS, true).toBool();
     richPresence = settings.value(SER_RICHPRESENCE, true).toBool();
@@ -160,27 +234,28 @@ void StreamingPreferences::reload()
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
     beamViewOnly = settings.value(SER_BEAMVIEWONLY, false).toBool();
-    beamVirtualWidth = settings.value(SER_BEAMVIRTUALWIDTH, 1280).toInt();
-    beamVirtualHeight = settings.value(SER_BEAMVIRTUALHEIGHT, 720).toInt();
-    beamVirtualFps = settings.value(SER_BEAMVIRTUALFPS, 60).toInt();
     beamNetworkMode = static_cast<BeamNetworkMode>(settings.value(SER_BEAMNETWORKMODE,
                                                                   static_cast<int>(BeamNetworkMode::BNM_AUTO)).toInt());
-    beamClipboard = settings.value(SER_BEAMCLIPBOARD, true).toBool();
-    enableHdr = settings.value(SER_HDR, false).toBool();
-    captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
-                                                         static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
-    audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
-                                                  static_cast<int>(AudioConfig::AC_STEREO)).toInt());
-    videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
-                                                  static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt());
+    beamClipboard = modeValue(SER_BEAMCLIPBOARD, true, false).toBool();
+    enableHdr = modeValue(SER_HDR, false, false).toBool();
+    captureSysKeysMode = static_cast<CaptureSysKeysMode>(modeValue(SER_CAPTURESYSKEYS,
+                                                                   static_cast<int>(CaptureSysKeysMode::CSK_OFF),
+                                                                   static_cast<int>(CaptureSysKeysMode::CSK_FULLSCREEN)).toInt());
+    audioConfig = static_cast<AudioConfig>(modeValue(SER_AUDIOCFG,
+                                                     static_cast<int>(AudioConfig::AC_STEREO),
+                                                     static_cast<int>(AudioConfig::AC_STEREO)).toInt());
+    videoCodecConfig = static_cast<VideoCodecConfig>(modeValue(SER_VIDEOCFG,
+                                                               static_cast<int>(VideoCodecConfig::VCC_AUTO),
+                                                               static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt());
     videoDecoderSelection = static_cast<VideoDecoderSelection>(settings.value(SER_VIDEODEC,
                                                   static_cast<int>(VideoDecoderSelection::VDS_AUTO)).toInt());
     rendererSelection = static_cast<RendererSelection>(settings.value(SER_RENDERER,
                                                   static_cast<int>(RendererSelection::RS_AUTO)).toInt());
-    windowMode = static_cast<WindowMode>(settings.value(SER_WINDOWMODE,
-                                                        // Try to load from the old preference value too
-                                                        static_cast<int>(settings.value(SER_FULLSCREEN, false).toBool() ?
-                                                                             recommendedFullScreenMode : WindowMode::WM_WINDOWED)).toInt());
+    windowMode = static_cast<WindowMode>(modeValue(SER_WINDOWMODE,
+                                                   // Try to load from the old preference value too
+                                                   static_cast<int>(settings.value(SER_FULLSCREEN, false).toBool() ?
+                                                                        recommendedFullScreenMode : WindowMode::WM_WINDOWED),
+                                                   static_cast<int>(recommendedFullScreenMode)).toInt());
     uiDisplayMode = static_cast<UIDisplayMode>(settings.value(SER_UIDISPLAYMODE,
                                                static_cast<int>(settings.value(SER_STARTWINDOWED, true).toBool() ? UIDisplayMode::UI_WINDOWED
                                                                                                                  : UIDisplayMode::UI_MAXIMIZED)).toInt());
@@ -337,22 +412,24 @@ QString StreamingPreferences::getSuffixFromLanguage(StreamingPreferences::Langua
 void StreamingPreferences::save()
 {
     QSettings settings;
+    auto modeKey = [this](const char* key) { return beamModeKey(beamMode, key); };
 
-    settings.setValue(SER_WIDTH, width);
-    settings.setValue(SER_HEIGHT, height);
-    settings.setValue(SER_FPS, fps);
-    settings.setValue(SER_BITRATE, bitrateKbps);
-    settings.setValue(SER_UNLOCK_BITRATE, unlockBitrate);
-    settings.setValue(SER_AUTOADJUSTBITRATE, autoAdjustBitrate);
-    settings.setValue(SER_VSYNC, enableVsync);
+    settings.setValue(SER_BEAMMODE, static_cast<int>(beamMode));
+    settings.setValue(modeKey(SER_WIDTH), width);
+    settings.setValue(modeKey(SER_HEIGHT), height);
+    settings.setValue(modeKey(SER_FPS), fps);
+    settings.setValue(modeKey(SER_BITRATE), bitrateKbps);
+    settings.setValue(modeKey(SER_UNLOCK_BITRATE), unlockBitrate);
+    settings.setValue(modeKey(SER_AUTOADJUSTBITRATE), autoAdjustBitrate);
+    settings.setValue(modeKey(SER_VSYNC), enableVsync);
     settings.setValue(SER_GAMEOPTS, gameOptimizations);
-    settings.setValue(SER_HOSTAUDIO, playAudioOnHost);
+    settings.setValue(modeKey(SER_HOSTAUDIO), playAudioOnHost);
     settings.setValue(SER_MULTICONT, multiController);
     settings.setValue(SER_MDNS, enableMdns);
     settings.setValue(SER_QUITAPPAFTER, quitAppAfter);
-    settings.setValue(SER_ABSMOUSEMODE, absoluteMouseMode);
+    settings.setValue(modeKey(SER_ABSMOUSEMODE), absoluteMouseMode);
     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);
-    settings.setValue(SER_FRAMEPACING, framePacing);
+    settings.setValue(modeKey(SER_FRAMEPACING), framePacing);
     settings.setValue(SER_CONNWARNINGS, connectionWarnings);
     settings.setValue(SER_CONFWARNINGS, configurationWarnings);
     settings.setValue(SER_RICHPRESENCE, richPresence);
@@ -360,13 +437,13 @@ void StreamingPreferences::save()
     settings.setValue(SER_PACKETSIZE, packetSize);
     settings.setValue(SER_DETECTNETBLOCKING, detectNetworkBlocking);
     settings.setValue(SER_SHOWPERFOVERLAY, showPerformanceOverlay);
-    settings.setValue(SER_AUDIOCFG, static_cast<int>(audioConfig));
-    settings.setValue(SER_HDR, enableHdr);
-    settings.setValue(SER_YUV444, enableYUV444);
-    settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
+    settings.setValue(modeKey(SER_AUDIOCFG), static_cast<int>(audioConfig));
+    settings.setValue(modeKey(SER_HDR), enableHdr);
+    settings.setValue(modeKey(SER_YUV444), enableYUV444);
+    settings.setValue(modeKey(SER_VIDEOCFG), static_cast<int>(videoCodecConfig));
     settings.setValue(SER_VIDEODEC, static_cast<int>(videoDecoderSelection));
     settings.setValue(SER_RENDERER, static_cast<int>(rendererSelection));
-    settings.setValue(SER_WINDOWMODE, static_cast<int>(windowMode));
+    settings.setValue(modeKey(SER_WINDOWMODE), static_cast<int>(windowMode));
     settings.setValue(SER_UIDISPLAYMODE, static_cast<int>(uiDisplayMode));
     settings.setValue(SER_LANGUAGE, static_cast<int>(language));
     settings.setValue(SER_DEFAULTVER, CURRENT_DEFAULT_VER);
@@ -375,14 +452,11 @@ void StreamingPreferences::save()
     settings.setValue(SER_BACKGROUNDGAMEPAD, backgroundGamepad);
     settings.setValue(SER_REVERSESCROLL, reverseScrollDirection);
     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
-    settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
+    settings.setValue(modeKey(SER_CAPTURESYSKEYS), captureSysKeysMode);
     settings.setValue(SER_KEEPAWAKE, keepAwake);
     settings.setValue(SER_BEAMVIEWONLY, beamViewOnly);
-    settings.setValue(SER_BEAMVIRTUALWIDTH, beamVirtualWidth);
-    settings.setValue(SER_BEAMVIRTUALHEIGHT, beamVirtualHeight);
-    settings.setValue(SER_BEAMVIRTUALFPS, beamVirtualFps);
     settings.setValue(SER_BEAMNETWORKMODE, beamNetworkMode);
-    settings.setValue(SER_BEAMCLIPBOARD, beamClipboard);
+    settings.setValue(modeKey(SER_BEAMCLIPBOARD), beamClipboard);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

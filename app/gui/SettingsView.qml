@@ -99,6 +99,16 @@ Flickable {
         width: settingsPage.width / 2
         spacing: 15
 
+        // Beam: these settings belong to the mode chosen on the main screen
+        Label {
+            width: (parent.width - (parent.leftPadding + parent.rightPadding))
+            text: qsTr("Настройки режима «%1». Режим выбирается на главном экране; у «Полного захвата» и «Рабочего» настройки свои.")
+                  .arg(StreamingPreferences.beamMode === StreamingPreferences.BM_FULL ? qsTr("Полный захват") : qsTr("Рабочий"))
+            wrapMode: Text.Wrap
+            font.pointSize: 11
+            font.bold: true
+        }
+
         GroupBox {
             id: basicSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))

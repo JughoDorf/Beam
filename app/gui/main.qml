@@ -330,6 +330,53 @@ ApplicationWindow {
                 verticalAlignment: Qt.AlignVCenter
             }
 
+            // Beam: the mode whose settings the next stream uses (each has its own,
+            // changed in the settings while it is chosen)
+            Row {
+                id: beamModeSwitch
+                // (Not on the settings page: its controls show the settings of one mode)
+                visible: stackView.currentItem instanceof PcView || stackView.currentItem instanceof AppView
+                spacing: 0
+
+                Repeater {
+                    model: [
+                        { mode: StreamingPreferences.BM_FULL, text: qsTr("Полный захват"),
+                          tip: qsTr("На весь экран, клавиатура и мышь целиком на удалённом компьютере, разрешение и частота как у этого монитора, минимальная задержка") },
+                        { mode: StreamingPreferences.BM_WORK, text: qsTr("Рабочий"),
+                          tip: qsTr("В окне, обычный указатель, системные клавиши остаются здесь, общий буфер обмена, меньше трафика") },
+                    ]
+                    delegate: AbstractButton {
+                        id: modeButton
+                        property bool current: StreamingPreferences.beamMode === modelData.mode
+                        implicitHeight: 32
+                        implicitWidth: modeLabel.implicitWidth + 28
+                        hoverEnabled: true
+                        onClicked: StreamingPreferences.beamMode = modelData.mode
+
+                        background: Rectangle {
+                            radius: 6
+                            color: modeButton.current ? beamStyle.accent : (modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface)
+                            border.width: 1
+                            border.color: modeButton.current ? beamStyle.accent : beamStyle.border
+                        }
+                        contentItem: Label {
+                            id: modeLabel
+                            text: modelData.text
+                            color: modeButton.current ? "white" : beamStyle.text
+                            font.pixelSize: 13
+                            font.bold: modeButton.current
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+
+                        ToolTip.text: modelData.tip
+                        ToolTip.delay: 800
+                        ToolTip.timeout: 6000
+                        ToolTip.visible: hovered
+                    }
+                }
+            }
+
             // Beam: watch without control. The client then sends no keyboard,
             // mouse, touch or gamepad input at all.
             Switch {

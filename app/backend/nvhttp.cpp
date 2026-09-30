@@ -300,39 +300,29 @@ NvHTTP::beamLogout()
 }
 
 bool
-NvHTTP::beamGetClipboard(QString& text, quint32& sequence)
+NvHTTP::beamGetClipboard(QString& text)
 {
-    QString response =
-            openConnectionToString(m_BaseUrlHttps,
-                                   "beam/clipboard",
-                                   nullptr,
-                                   REQUEST_TIMEOUT_MS,
-                                   NvLogLevel::NVLL_ERROR);
-
-    // Throws if the request failed
-    verifyResponseStatus(response);
-
-    sequence = getXmlString(response, "seq").toUInt();
-    text = QString::fromUtf8(QByteArray::fromBase64(getXmlString(response, "text64").toLatin1()));
+    // The reply is the text itself (not XML); an HTTP error throws
+    text = openConnectionToString(m_BaseUrlHttps,
+                                  "actions/clipboard",
+                                  "type=text",
+                                  REQUEST_TIMEOUT_MS,
+                                  NvLogLevel::NVLL_ERROR);
+    // Windows keeps CRLF in the clipboard; here lines end in LF like everywhere else
+    text.replace("\r\n", "\n");
     return !text.isEmpty();
 }
 
-quint32
+void
 NvHTTP::beamSetClipboard(const QString& text)
 {
     const QByteArray body = text.toUtf8();
-    QString response =
-            openConnectionToString(m_BaseUrlHttps,
-                                   "beam/clipboard",
-                                   nullptr,
-                                   REQUEST_TIMEOUT_MS,
-                                   NvLogLevel::NVLL_ERROR,
-                                   &body);
-
-    // Throws if the request failed
-    verifyResponseStatus(response);
-
-    return getXmlString(response, "seq").toUInt();
+    openConnectionToString(m_BaseUrlHttps,
+                           "actions/clipboard",
+                           "type=text",
+                           REQUEST_TIMEOUT_MS,
+                           NvLogLevel::NVLL_ERROR,
+                           &body);
 }
 
 void

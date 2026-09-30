@@ -202,14 +202,13 @@ public:
     void
     beamLogout();
 
-    // Beam: the server's clipboard text (shared clipboard, during a stream with control).
-    // Returns false when the server's clipboard holds no text; sequence changes with
-    // every change of the server's clipboard.
+    // Beam: the server's clipboard text (shared clipboard, during a stream with control;
+    // Apollo's /actions/clipboard). Returns false when it holds no text.
     bool
-    beamGetClipboard(QString& text, quint32& sequence);
+    beamGetClipboard(QString& text);
 
-    // Beam: put text on the server's clipboard; returns its new sequence number
-    quint32
+    // Beam: put text on the server's clipboard
+    void
     beamSetClipboard(const QString& text);
 
     QVector<NvApp>

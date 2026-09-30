@@ -605,65 +605,21 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamBarHover(-1),
       m_BeamBarDwellTimer(0),
       m_BeamDisplayAppId(app.id),
-      m_BeamStreamWidth(0),
-      m_BeamStreamHeight(0),
-      m_BeamStreamFps(0),
       m_BeamRestreamThread(nullptr),
-      m_BeamUnstableNetwork(false),
-      m_BeamClipboardHostSeq(0)
+      m_BeamUnstableNetwork(false)
 {
 }
 
-void Session::setBeamStreamSize(int width, int height)
-{
-    m_BeamStreamWidth = width;
-    m_BeamStreamHeight = height;
-}
-
-void Session::setBeamFrameRate(int fps)
-{
-    m_BeamStreamFps = fps;
-}
-
-// Beam: stream size, frame rate and bitrate for a screen. The virtual screen is streamed
-// at its own size and refresh rate; other screens as in the settings.
-BeamStreamSize Session::beamStreamSize(int fixedWidth, int fixedHeight, int fixedFps) const
-{
-    BeamStreamSize size = {m_Preferences->width, m_Preferences->height, m_Preferences->fps, m_Preferences->bitrateKbps};
-
-    if (fixedWidth > 0 && fixedHeight > 0) {
-        size.width = fixedWidth;
-        size.height = fixedHeight;
-    }
-    if (fixedFps > 0) {
-        size.fps = fixedFps;
-    }
-
-    if ((fixedWidth > 0 && fixedHeight > 0) || size.fps != m_Preferences->fps) {
-        // Same quality per pixel and per frame as the chosen resolution and frame rate
-        double ratio = ((double)size.width * size.height) /
-                       ((double)m_Preferences->width * m_Preferences->height);
-        const int prefsRateBitrate = StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
-                                                                             m_Preferences->fps, m_Preferences->enableYUV444);
-        if (prefsRateBitrate > 0) {
-            ratio *= (double)StreamingPreferences::getDefaultBitrate(m_Preferences->width, m_Preferences->height,
-                                                                     size.fps, m_Preferences->enableYUV444) /
-                     prefsRateBitrate;
-        }
-        size.bitrate = qBound(500, (int)(m_Preferences->bitrateKbps * ratio), 150000);
-    }
-    return size;
-}
-
+// Beam: every screen is streamed at the settings of the mode in use; the host creates
+// the virtual screen at exactly that resolution and frame rate (1:1, as Apollo does)
 void Session::beamApplyStreamSize()
 {
-    const BeamStreamSize size = beamStreamSize(m_BeamStreamWidth, m_BeamStreamHeight, m_BeamStreamFps);
-    m_StreamConfig.width = size.width;
-    m_StreamConfig.height = size.height;
-    m_StreamConfig.fps = size.fps;
-    m_StreamConfig.bitrate = size.bitrate;
+    m_StreamConfig.width = m_Preferences->width;
+    m_StreamConfig.height = m_Preferences->height;
+    m_StreamConfig.fps = m_Preferences->fps;
+    m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: stream %dx%d, %d fps, bitrate %d kbps",
-                size.width, size.height, size.fps, size.bitrate);
+                m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps, m_StreamConfig.bitrate);
 }
 
 // Beam: this screen is streamed from now on; its stream size is in m_StreamConfig
@@ -671,13 +627,6 @@ void Session::beamSetTarget(const NvApp& display)
 {
     m_App = display;
     m_BeamDisplayAppId = display.id;
-
-    m_BeamStreamWidth = display.beamVirtual ? m_Preferences->beamVirtualWidth : 0;
-    m_BeamStreamHeight = display.beamVirtual ? m_Preferences->beamVirtualHeight : 0;
-    m_BeamStreamFps = display.beamVirtual ? m_Preferences->beamVirtualFps : 0;
-    beamApplyStreamSize();
-
-    m_InputHandler->setStreamSize(m_StreamConfig.width, m_StreamConfig.height);
 }
 
 // Beam: "Экран 2" once the picture of another screen is up
@@ -858,11 +807,10 @@ void Session::beamClipboardToHost()
     m_BeamClipboardSending = text;
 
     QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [text](NvHTTP& http) {
-        const quint32 sequence = http.beamSetClipboard(text);
+        http.beamSetClipboard(text);
         SDL_Event event = {};
         event.type = SDL_USEREVENT;
         event.user.code = SDL_CODE_BEAM_CLIPBOARD;
-        event.user.data2 = (void*)(uintptr_t)sequence;
         SDL_PushEvent(&event);
     }, QString(), true));
 }
@@ -873,37 +821,32 @@ void Session::beamClipboardFromHost()
     if (!beamClipboardEnabled()) {
         return;
     }
-    const quint32 known = m_BeamClipboardHostSeq;
-    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [known](NvHTTP& http) {
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [](NvHTTP& http) {
         QString text;
-        quint32 sequence = 0;
-        // Only text copied on the server since the last exchange
-        if (!http.beamGetClipboard(text, sequence) || sequence == known) {
+        if (!http.beamGetClipboard(text)) {
             return;
         }
         SDL_Event event = {};
         event.type = SDL_USEREVENT;
         event.user.code = SDL_CODE_BEAM_CLIPBOARD;
         event.user.data1 = new QString(text);
-        event.user.data2 = (void*)(uintptr_t)sequence;
         if (SDL_PushEvent(&event) != 1) {
             delete (QString*)event.user.data1;
         }
     }, QString(), true));
 }
 
-// On the main thread: the server's clipboard sequence number after an exchange, and
-// with it the server's text to put here (or nullptr after sending ours)
-void Session::beamClipboardArrived(QString* text, quint32 sequence)
+// On the main thread: the server's text to put here, or nullptr after sending ours
+void Session::beamClipboardArrived(QString* text)
 {
-    m_BeamClipboardHostSeq = sequence;
     if (text == nullptr) {
         m_BeamClipboardSynced = m_BeamClipboardSending;
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard to the host (%d characters)", (int)m_BeamClipboardSynced.size());
         return;
     }
-    // Turned off (or view only) meanwhile
-    if (!beamClipboardEnabled()) {
+    // Turned off (or view only) meanwhile, or nothing new on the server (what was
+    // exchanged last is there: no echo of our own text)
+    if (!beamClipboardEnabled() || *text == m_BeamClipboardSynced) {
         delete text;
         return;
     }
@@ -1103,7 +1046,7 @@ void Session::beamRenderBar()
         const NvApp& display = displays.at(i);
         BeamBar::Button button;
         button.action = display.id;
-        button.label = display.beamVirtual ? QString("Виртуальный %1").arg(m_Preferences->beamVirtualHeight >= 2160 ? QString("4K") : QString("%1p").arg(m_Preferences->beamVirtualHeight))
+        button.label = display.beamVirtual ? QString("Виртуальный %1").arg(m_Preferences->height >= 2160 ? QString("4K") : QString("%1p").arg(m_Preferences->height))
                      : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
         button.active = display.id == m_BeamDisplayAppId;
         buttons.append(button);
@@ -2839,7 +2782,7 @@ void Session::exec()
                 }
                 break;
             case SDL_CODE_BEAM_CLIPBOARD:
-                beamClipboardArrived((QString*)event.user.data1, (quint32)(uintptr_t)event.user.data2);
+                beamClipboardArrived((QString*)event.user.data1);
                 break;
             case SDL_CODE_GAMECONTROLLER_RUMBLE:
                 m_InputHandler->rumble((uint16_t)(uintptr_t)event.user.data1,
