@@ -4,6 +4,8 @@
  */
 
 // standard includes
+#include <atomic>
+#include <format>
 #include <fstream>
 #include <future>
 #include <queue>
@@ -415,6 +417,50 @@ namespace stream {
     std::string device_name;
     std::string device_uuid;
     crypto::PERM permission;
+
+    /**
+     * @brief Beam: send rate for video, Kbps; 0 = LAN pacing (about 800 Mbit/s).
+     * @details Over a VPN a frame sent at LAN speed reaches the tunnel as one burst;
+     *          the unstable network profile paces it at a few times the stream bitrate.
+     */
+    std::atomic<int> beam_pacing_kbps {0};
+
+    /**
+     * @brief Beam: video FEC that follows the losses the client reports.
+     * @details The client library reports every frame it had to repair or could not repair
+     *          (Sunshine protocol extension 0x5502); Sunshine and Apollo ignore the reports and
+     *          always send the configured percentage. Losses raise the protection for a while,
+     *          a quiet network brings it back down step by step.
+     */
+    struct {
+      std::atomic<int> level {0};  ///< Extra protection steps above the configured FEC.
+      std::atomic<std::chrono::steady_clock::rep> last_loss {0};  ///< When the client last reported a loss.
+      std::chrono::steady_clock::time_point last_step_down {};  ///< When the level last went down (video thread only).
+      std::atomic<std::uint64_t> repaired {0};  ///< Frames the client repaired with FEC.
+      std::atomic<std::uint64_t> lost {0};  ///< Frames the client received in part and could not repair.
+      std::atomic<std::uint64_t> requests {0};  ///< Key frame and reference invalidation requests acted on.
+      std::uint64_t repaired_logged = 0;  ///< Repaired count at the last log line.
+      std::uint64_t lost_logged = 0;  ///< Lost count at the last log line.
+      std::uint64_t requests_logged = 0;  ///< Request count at the last log line.
+      std::uint16_t last_idr_request = 0;  ///< Number of the last numbered IDR request (control thread only).
+      std::pair<std::int64_t, std::int64_t> last_rfi_request {-1, -1};  ///< Last reference invalidation range (control thread only).
+    } beam_fec;
+
+    /**
+     * @brief Beam: what was sent, for a log line every few seconds.
+     */
+    struct {
+      std::atomic<std::uint64_t> frames {0};
+      std::atomic<std::uint64_t> packets {0};
+      std::atomic<std::uint64_t> bytes {0};
+      std::atomic<std::uint64_t> key_frames {0};
+      std::atomic<std::size_t> largest_frame {0};  ///< Bytes of the largest frame since the last log line.
+      std::chrono::steady_clock::time_point last_log {};
+      std::uint64_t frames_logged = 0;
+      std::uint64_t packets_logged = 0;
+      std::uint64_t bytes_logged = 0;
+      std::uint64_t key_frames_logged = 0;
+    } beam_stats;
 
     std::list<crypto::command_entry_t> do_cmds;
     std::list<crypto::command_entry_t> undo_cmds;
@@ -927,6 +973,184 @@ namespace stream {
     return 0;
   }
 
+  /**
+   * @brief Beam: adaptive FEC, driven by the client's loss reports.
+   */
+  namespace beam_fec {
+    constexpr int step_percent = 10;  ///< FEC added per level.
+    constexpr int max_level = 3;  ///< 20% configured -> at most 50%.
+    constexpr int key_frame_percent = 50;  ///< Key frames: a lost one freezes the picture until the next.
+    constexpr auto quiet_before_step_down = 4s;  ///< No loss for this long before the level goes down.
+    constexpr auto step_down_period = 4s;  ///< Then one level per this period.
+
+    int extra_percent(int level) {
+      return level * step_percent;
+    }
+
+    /**
+     * @brief FEC percentage for a frame at a level; FEC turned off in the settings stays off.
+     */
+    int percent(int level, bool key_frame) {
+      const int configured = config::stream.fec_percentage;
+      if (configured <= 0) {
+        return 0;
+      }
+      const int value = configured + extra_percent(level);
+      return key_frame ? std::max(value, key_frame_percent) : value;
+    }
+
+    /**
+     * @brief Note a loss the current protection could barely or not handle; raise it a level.
+     */
+    void raise(session_t &session, std::string_view reason) {
+      auto &fec = session.beam_fec;
+      fec.last_loss.store(std::chrono::steady_clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+
+      int level = fec.level.load(std::memory_order_relaxed);
+      while (level < max_level) {
+        if (fec.level.compare_exchange_weak(level, level + 1, std::memory_order_relaxed)) {
+          BOOST_LOG(info) << "Beam: FEC for "sv << session.device_name << " +"sv << extra_percent(level + 1) << "% ("sv << reason << ')';
+          break;
+        }
+      }
+    }
+
+    /**
+     * @brief Current protection level; lowers it a step when the network has been quiet.
+     * @details Called by the video thread for each frame.
+     */
+    int level(session_t &session, std::chrono::steady_clock::time_point now) {
+      auto &fec = session.beam_fec;
+      int level = fec.level.load(std::memory_order_relaxed);
+      if (level == 0) {
+        return 0;
+      }
+
+      const std::chrono::steady_clock::time_point last_loss {std::chrono::steady_clock::duration {fec.last_loss.load(std::memory_order_relaxed)}};
+      if (now - last_loss < quiet_before_step_down || now - fec.last_step_down < step_down_period) {
+        return level;
+      }
+      if (fec.level.compare_exchange_strong(level, level - 1, std::memory_order_relaxed)) {
+        fec.last_step_down = now;
+        BOOST_LOG(info) << "Beam: FEC for "sv << session.device_name << " +"sv << extra_percent(level - 1) << "% (network quiet)"sv;
+        return level - 1;
+      }
+      return level;
+    }
+
+    /**
+     * @brief Take in a frame FEC status report from the client.
+     * @details `SS_FRAME_FEC_STATUS` of moonlight-common-c, big-endian: frame index (32 bits),
+     *          highest received and next contiguous sequence numbers, missing packets, data and
+     *          parity packets of the block, received data and parity packets (16 bits each),
+     *          FEC percentage, block index and count (8 bits each). Sent only for a block that
+     *          needed repair or could not be repaired.
+     */
+    void on_frame_status(session_t &session, const std::string_view &payload) {
+      if (payload.size() < 21) {
+        return;
+      }
+      const auto be16 = [&payload](std::size_t offset) {
+        return (int) ((std::uint8_t) payload[offset] << 8 | (std::uint8_t) payload[offset + 1]);
+      };
+      const int missing = be16(8);
+      const int data = be16(10);
+      const int parity = be16(12);
+      const int received = be16(14) + be16(16);
+
+      auto &fec = session.beam_fec;
+      if (received < data) {
+        fec.lost.fetch_add(1, std::memory_order_relaxed);
+        raise(session, "frame lost"sv);
+        return;
+      }
+
+      fec.repaired.fetch_add(1, std::memory_order_relaxed);
+      // Over half of the parity went on this block: the next loss like it may be one too many.
+      // A repair within the margin is what the current level is for, it lets the level go down.
+      if (missing * 2 > parity) {
+        raise(session, "little FEC to spare"sv);
+      }
+    }
+
+    /**
+     * @brief Take in a key frame or reference invalidation request: a frame was lost whole.
+     */
+    void on_request(session_t &session, std::string_view reason) {
+      session.beam_fec.requests.fetch_add(1, std::memory_order_relaxed);
+      // The client asks for a key frame when the stream starts, that is no loss
+      if (session.beam_stats.frames.load(std::memory_order_relaxed) > 120) {
+        raise(session, reason);
+      }
+    }
+  }  // namespace beam_fec
+
+  /**
+   * @brief Beam: every few seconds, log what a session sent and what its client reported.
+   */
+  void log_beam_stats(session_t &session, std::chrono::steady_clock::time_point now) {
+    constexpr auto period = 5s;
+    auto &stats = session.beam_stats;
+    if (session.state.load(std::memory_order_relaxed) != session::state_e::RUNNING) {
+      return;
+    }
+    if (stats.last_log == std::chrono::steady_clock::time_point {}) {
+      stats.last_log = now;
+      return;
+    }
+    const auto elapsed = now - stats.last_log;
+    if (elapsed < period) {
+      return;
+    }
+
+    const auto frames = stats.frames.load(std::memory_order_relaxed);
+    const auto packets = stats.packets.load(std::memory_order_relaxed);
+    const auto bytes = stats.bytes.load(std::memory_order_relaxed);
+    const auto key_frames = stats.key_frames.load(std::memory_order_relaxed);
+    const auto largest_frame = stats.largest_frame.exchange(0, std::memory_order_relaxed);
+    const double seconds = std::chrono::duration<double>(elapsed).count();
+
+    // ENet's estimate for the control channel only; video and audio losses are the client's to see
+    std::string control = "no control peer";
+    if (session.control.peer) {
+      control = std::format(
+        "rtt {} ms, control loss {:.1f}%",
+        session.control.peer->roundTripTime,
+        session.control.peer->packetLoss * 100.0 / ENET_PEER_PACKET_LOSS_SCALE
+      );
+    }
+
+    auto &fec = session.beam_fec;
+    const auto repaired = fec.repaired.load(std::memory_order_relaxed);
+    const auto lost = fec.lost.load(std::memory_order_relaxed);
+    const auto requests = fec.requests.load(std::memory_order_relaxed);
+
+    BOOST_LOG(info) << std::format(
+      "Beam: stream to {}: {:.1f} fps, {:.2f} Mbit/s, {} packets, {} key frames, largest frame {:.1f} KB, {}; "
+      "client repaired {} frames, lost {}, {} recovery requests, FEC {}%",
+      session.device_name,
+      (frames - stats.frames_logged) / seconds,
+      (bytes - stats.bytes_logged) * 8 / seconds / 1e6,
+      packets - stats.packets_logged,
+      key_frames - stats.key_frames_logged,
+      largest_frame / 1024.0,
+      control,
+      repaired - fec.repaired_logged,
+      lost - fec.lost_logged,
+      requests - fec.requests_logged,
+      beam_fec::percent(fec.level.load(std::memory_order_relaxed), false)
+    );
+    fec.repaired_logged = repaired;
+    fec.lost_logged = lost;
+    fec.requests_logged = requests;
+
+    stats.last_log = now;
+    stats.frames_logged = frames;
+    stats.packets_logged = packets;
+    stats.bytes_logged = bytes;
+    stats.key_frames_logged = key_frames;
+  }
+
   void controlBroadcastThread(control_server_t *server) {
     server->map(packetTypes[IDX_PERIODIC_PING], [](session_t *session, const std::string_view &payload) {
       BOOST_LOG(verbose) << "type [IDX_PERIODIC_PING]"sv;
@@ -959,7 +1183,28 @@ namespace stream {
     server->map(packetTypes[IDX_REQUEST_IDR_FRAME], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_REQUEST_IDR_FRAME]"sv;
 
+      // Beam: the Beam client numbers its requests (other clients send 0) and sends each twice,
+      // unsequenced and reliable; act on the first copy, and never on a request older than one
+      // already done
+      if (payload.size() >= 2) {
+        const auto number = (std::uint16_t) ((std::uint8_t) payload[0] | (std::uint8_t) payload[1] << 8);
+        if (number != 0) {
+          auto &last = session->beam_fec.last_idr_request;
+          if ((std::int16_t) (number - last) <= 0 && last != 0) {
+            BOOST_LOG(debug) << "Beam: IDR request "sv << number << " already done"sv;
+            return;
+          }
+          last = number;
+        }
+      }
+
+      beam_fec::on_request(*session, "key frame requested"sv);
       session->video.idr_events->raise(true);
+    });
+
+    // Beam: the client's report on a frame it had to repair or lost (Sunshine protocol extension)
+    server->map(0x5502, [&](session_t *session, const std::string_view &payload) {
+      beam_fec::on_frame_status(*session, payload);
     });
 
     server->map(packetTypes[IDX_INVALIDATE_REF_FRAMES], [&](session_t *session, const std::string_view &payload) {
@@ -972,6 +1217,14 @@ namespace stream {
         << "firstFrame [" << firstFrame << ']' << std::endl
         << "lastFrame [" << lastFrame << ']';
 
+      // Beam: the Beam client sends each request twice, unsequenced and reliable
+      auto &last = session->beam_fec.last_rfi_request;
+      if (last.first == firstFrame && last.second == lastFrame) {
+        return;
+      }
+      last = {firstFrame, lastFrame};
+
+      beam_fec::on_request(*session, "frames lost"sv);
       session->video.invalidate_ref_frames_events->raise(std::make_pair(firstFrame, lastFrame));
     });
 
@@ -1183,6 +1436,8 @@ namespace stream {
 
               send_hdr_mode(session, std::move(hdr_info));
             }
+
+            log_beam_stats(*session, now);
           }
 
           ++pos;
@@ -1398,7 +1653,10 @@ namespace stream {
         frame_header.frame_processing_latency = 0;
       }
 
-      auto fecPercentage = config::stream.fec_percentage;
+      // Beam: more FEC while the client reports losses, and always for key frames
+      const int beam_fec_level = beam_fec::level(*session, std::chrono::steady_clock::now());
+      auto fecPercentage = beam_fec::percent(beam_fec_level, packet->is_idr());
+      const auto min_parity_shards = session->config.minRequiredFecPackets + beam_fec_level;
 
       // Insert space for packet headers
       auto blocksize = session->config.packetsize + MAX_RTP_HEADER_SIZE;
@@ -1425,10 +1683,33 @@ namespace stream {
 
       // If the number of FEC blocks needed exceeds the protocol limit, turn off FEC for this frame.
       // For normal FEC percentages, this should only happen for enormous frames (over 800 packets at 20%).
+      // Beam: first lower the percentage to what fits in the four blocks (a big key frame at 50%);
+      // the frame goes without FEC only if not even that is left.
       if (fec_blocks_needed > MAX_FEC_BLOCKS) {
-        BOOST_LOG(warning) << "Skipping FEC for abnormally large encoded frame (needed "sv << fec_blocks_needed << " FEC blocks)"sv;
-        fecPercentage = 0;
-        fec_blocks_needed = MAX_FEC_BLOCKS;
+        const auto shards_per_block = (payload.size() + MAX_FEC_BLOCKS * blocksize - 1) / (MAX_FEC_BLOCKS * blocksize);
+        // One below the limit, since the parity count is rounded up
+        const auto fitting = shards_per_block < (std::size_t) DATA_SHARDS_MAX ? (int) ((DATA_SHARDS_MAX * 100) / shards_per_block) - 101 : 0;
+        if (fitting >= 1) {
+          fecPercentage = std::min(fecPercentage, fitting);
+          max_data_shards_per_fec_block = (DATA_SHARDS_MAX * 100) / (100 + fecPercentage);
+          max_data_per_fec_block = max_data_shards_per_fec_block * blocksize;
+          fec_blocks_needed = (payload.size() + (max_data_per_fec_block - 1)) / max_data_per_fec_block;
+        }
+        if (fitting < 1 || fec_blocks_needed > MAX_FEC_BLOCKS) {
+          BOOST_LOG(warning) << "Skipping FEC for abnormally large encoded frame (needed "sv << fec_blocks_needed << " FEC blocks)"sv;
+          fecPercentage = 0;
+          fec_blocks_needed = MAX_FEC_BLOCKS;
+        }
+      }
+
+      // Beam: what goes out, for the log line
+      session->beam_stats.frames.fetch_add(1, std::memory_order_relaxed);
+      session->beam_stats.bytes.fetch_add(payload.size(), std::memory_order_relaxed);
+      if (packet->is_idr()) {
+        session->beam_stats.key_frames.fetch_add(1, std::memory_order_relaxed);
+      }
+      for (auto largest = session->beam_stats.largest_frame.load(std::memory_order_relaxed);
+           payload.size() > largest && !session->beam_stats.largest_frame.compare_exchange_weak(largest, payload.size(), std::memory_order_relaxed);) {
       }
 
       std::array<std::string_view, MAX_FEC_BLOCKS> fec_blocks;
@@ -1473,6 +1754,15 @@ namespace stream {
         // Generic Segmentation Offload on Linux can't do more than 64.
         send_batch_size = std::min<size_t>(64, send_batch_size);
 
+        // Beam: the unstable network (VPN) profile paces the frame at its own rate, in batches
+        // of about a millisecond, so that the tunnel gets an even flow instead of a burst
+        const auto beam_pace_kbps = session->beam_pacing_kbps.load(std::memory_order_relaxed);
+        if (beam_pace_kbps > 0) {
+          // Kbps is bits per millisecond
+          ratecontrol_packets_in_1ms = std::max<size_t>(1, (size_t) beam_pace_kbps / 8 / blocksize);
+          send_batch_size = std::min(send_batch_size, ratecontrol_packets_in_1ms);
+        }
+
         // Don't ignore the last ratecontrol group of the previous frame
         auto ratecontrol_frame_start = std::max(ratecontrol_next_frame_start, std::chrono::steady_clock::now());
 
@@ -1504,7 +1794,7 @@ namespace stream {
 
           frame_fec_latency_logger.first_point_now();
           // If video encryption is enabled, we allocate space for the encryption header before each shard
-          auto shards = fec::encode(current_payload, blocksize, fecPercentage, session->config.minRequiredFecPackets, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
+          auto shards = fec::encode(current_payload, blocksize, fecPercentage, min_parity_shards, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
           frame_fec_latency_logger.second_point_now_and_log();
 
           auto peer_address = session->video.peer.address();
@@ -1617,6 +1907,7 @@ namespace stream {
 
               ratecontrol_group_packets_sent += current_batch_size;
               ratecontrol_frame_packets_sent += current_batch_size;
+              session->beam_stats.packets.fetch_add(current_batch_size, std::memory_order_relaxed);
               next_shard_to_send = x + 1;
             }
           }
@@ -2155,6 +2446,13 @@ namespace stream {
       session->device_name = launch_session.device_name;
       session->device_uuid = launch_session.unique_id;
       session->permission = launch_session.perm;
+
+      // Beam: the unstable network (VPN) profile sends video at four times its bitrate, evenly
+      if (launch_session.beam_unstable_network) {
+        session->beam_pacing_kbps.store(std::max(20'000, config.monitor.bitrate * 4), std::memory_order_relaxed);
+        BOOST_LOG(info) << "Beam: unstable network profile for "sv << session->device_name
+                        << ": video paced at "sv << session->beam_pacing_kbps.load() / 1000 << " Mbit/s"sv;
+      }
 
       session->do_cmds = std::move(launch_session.client_do_cmds);
       session->undo_cmds = std::move(launch_session.client_undo_cmds);

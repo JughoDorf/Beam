@@ -1582,6 +1582,7 @@ namespace nvhttp {
         launch_session->perm = launch_session->perm & ~(PERM::_all_inputs | PERM::clipboard_set);
       }
       launch_session->virtual_display = beam_display->is_virtual;
+      launch_session->beam_unstable_network = get_arg(args, "beamnet", "0") == "1"sv;
       video::beam_request_display(beam_display->is_virtual ? std::string {} : beam_display->capture_name);
     }
 
