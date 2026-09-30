@@ -22,7 +22,8 @@ target_link_libraries(audio-info
 target_compile_options(audio-info PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
 add_executable(sunshinesvc sunshinesvc.cpp)
-set_target_properties(sunshinesvc PROPERTIES CXX_STANDARD 23)
+# Beam: the service helper is tools\beam-service.exe
+set_target_properties(sunshinesvc PROPERTIES CXX_STANDARD 23 OUTPUT_NAME "beam-service")
 target_link_libraries(sunshinesvc
         ${CMAKE_THREAD_LIBS_INIT}
         wtsapi32

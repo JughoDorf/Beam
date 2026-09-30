@@ -18,13 +18,13 @@ BEGIN
     BEGIN
         BLOCK "040904E4"
         BEGIN
-            VALUE "CompanyName",      TOSTRING(PROJECT_VENDOR)
-            VALUE "FileDescription",  TOSTRING(PROJECT_NAME)
+            VALUE "CompanyName",      "Beam"
+            VALUE "FileDescription",  "Beam Server"
             VALUE "FileVersion",      TOSTRING(PROJECT_VERSION)
-            VALUE "InternalName",     TOSTRING(PROJECT_NAME)
-            VALUE "ProductName",      TOSTRING(PROJECT_NAME)
+            VALUE "InternalName",     "beam-server"
+            VALUE "ProductName",      "Beam Server"
             VALUE "ProductVersion",   TOSTRING(PROJECT_VERSION)
-            VALUE "LegalCopyright",   "https://raw.githubusercontent.com/ClassicOldSong/Apollo/master/LICENSE"
+            VALUE "LegalCopyright",   "GPL-3.0. Based on Apollo and Sunshine"
         END
     END
 

@@ -4,8 +4,9 @@ cmake_minimum_required(VERSION 3.20)
 # `cmake_path(CONVERT ... TO_NATIVE_PATH_LIST ...)` requires 3.20
 # todo - set this conditionally
 
-project(Apollo VERSION 0.0.0
-        DESCRIPTION "Self-hosted game stream host for Artemis"
+# Beam: the Beam remote desktop server, built on Apollo (itself a fork of Sunshine)
+project(Beam VERSION 2.0.0
+        DESCRIPTION "Beam remote desktop server"
         HOMEPAGE_URL "https://github.com/ClassicOldSong/Apollo")
 
 set(PROJECT_LICENSE "GPL-3.0-only")

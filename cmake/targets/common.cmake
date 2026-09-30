@@ -2,6 +2,10 @@
 # this file will also load platform specific macros
 
 add_executable(sunshine ${SUNSHINE_TARGET_FILES})
+if(WIN32)
+    # Beam: the server binary is beam-server.exe, so it never collides with Sunshine or Apollo
+    set_target_properties(sunshine PROPERTIES OUTPUT_NAME "beam-server")
+endif()
 foreach(dep ${SUNSHINE_TARGET_DEPENDENCIES})
     add_dependencies(sunshine ${dep})  # compile these before sunshine
 endforeach()

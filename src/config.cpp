@@ -583,7 +583,7 @@ namespace config {
     true, // enable_pairing
     true, // enable_discovery
     false, // envvar_compatibility_mode
-    "en",  // locale
+    "ru",  // locale (Beam defaults to Russian)
     2,  // min_log_level
     0,  // flags
     {},  // User file
@@ -592,7 +592,7 @@ namespace config {
     {},  // Password Salt
     platf::appdata().string() + "/sunshine.conf",  // config file
     {},  // cmd args
-    47989,  // Base port number
+    49000,  // Base port number (Beam; Sunshine and Apollo use 47989)
     "ipv4",  // Address family
     platf::appdata().string() + "/sunshine.log",  // log file
     false,  // notify_pre_releases
