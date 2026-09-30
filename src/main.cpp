@@ -22,6 +22,7 @@
 #include "upnp.h"
 #include "uuid.h"
 #include "video.h"
+#include "src/beam/users.h"
 
 #ifdef _WIN32
   #include "platform/windows/misc.h"
@@ -52,6 +53,15 @@ void on_signal(int sig, FN &&fn) {
 std::map<std::string_view, std::function<int(const char *name, int argc, char **argv)>> cmd_to_func {
   {"creds"sv, [](const char *name, int argc, char **argv) {
      return args::creds(name, argc, argv);
+   }},
+  {"beam-user"sv, [](const char *name, int argc, char **argv) {
+     return args::beam_user(name, argc, argv);
+   }},
+  {"beam-setup"sv, [](const char *name, int argc, char **argv) {
+     return args::beam_setup(name, argc, argv);
+   }},
+  {"beam-defaults"sv, [](const char *name, int argc, char **argv) {
+     return args::beam_defaults(name, argc, argv);
    }},
   {"help"sv, [](const char *name, int argc, char **argv) {
      return args::help(name);
@@ -334,6 +344,9 @@ int main(int argc, char *argv[]) {
 #endif
 
   proc::refresh(config::stream.file_apps);
+
+  // Beam: user accounts before the devices logged in as them are loaded (their rights come from the users)
+  beam::users::load();
 
   // If any of the following fail, we log an error and continue event though sunshine will not function correctly.
   // This allows access to the UI to fix configuration problems or view the logs.

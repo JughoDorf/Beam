@@ -14,4 +14,4 @@ fi
 # Few jobs: with 16 GB RAM and a small page file more parallel compilers run out
 # of memory ("cc1plus.exe: out of memory"). BEAM_JOBS=8 on a bigger machine.
 ninja -C cmake-build-release -j "${BEAM_JOBS:-3}"
-echo "SERVER BUILD OK: cmake-build-release/sunshine.exe"
+echo "SERVER BUILD OK: cmake-build-release/beam-server.exe"

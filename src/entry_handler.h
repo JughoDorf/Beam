@@ -27,6 +27,23 @@ void launch_ui(const std::optional<std::string> &path = std::nullopt);
  */
 namespace args {
   /**
+   * @brief Beam: create or update a Beam user (`--beam-user <name> <password> [view]`).
+   */
+  int beam_user(const char *name, int argc, char *argv[]);
+
+  /**
+   * @brief Beam: the installer's first account from a file (user name and password on
+   *        two lines, wiped after reading): a Beam user with control and the web panel login.
+   */
+  int beam_setup(const char *name, int argc, char *argv[]);
+
+  /**
+   * @brief Beam: default accounts of a fresh install (`admin`/`admin` with control and the
+   *        web panel, `user`/`1111` view only); nothing when accounts exist.
+   */
+  int beam_defaults(const char *name, int argc, char *argv[]);
+
+  /**
    * @brief Reset the user credentials.
    * @param name The name of the program.
    * @param argc The number of arguments.

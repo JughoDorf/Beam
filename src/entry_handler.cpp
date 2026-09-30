@@ -3,10 +3,16 @@
  * @brief Definitions for entry handling functions.
  */
 // standard includes
+#include <algorithm>
 #include <csignal>
+#include <cstring>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <thread>
+#include <vector>
 
 // local includes
 #include "config.h"
@@ -17,6 +23,10 @@
 #include "logging.h"
 #include "network.h"
 #include "platform/common.h"
+#include "src/beam/users.h"
+#ifdef _WIN32
+  #include "platform/windows/misc.h"
+#endif
 
 extern "C" {
 #ifdef _WIN32
@@ -42,6 +52,154 @@ namespace args {
 
     http::save_user_creds(config::sunshine.credentials_file, argv[0], argv[1]);
 
+    return 0;
+  }
+
+  int beam_user(const char *name, int argc, char *argv[]) {
+    if (argc < 2 || argv[0] == "help"sv) {
+      std::cout << "Usage: "sv << name << " --beam-user <name> <password> [view]"sv << std::endl;
+      return 1;
+    }
+
+    beam::users::load();
+    beam::users::user_t user;
+    user.name = argv[0];
+    user.control = !(argc >= 3 && argv[2] == "view"sv);
+    const auto existing = beam::users::find(user.name);
+    if (existing) {
+      user.displays = existing->displays;
+      user.enabled = existing->enabled;
+      user.silent = existing->silent;
+    }
+
+    const auto error = beam::users::save(user, existing ? user.name : std::string {}, argv[1]);
+    if (!error.empty()) {
+      std::cout << error << std::endl;
+      return 1;
+    }
+    std::cout << "Beam user saved: "sv << user.name << (user.control ? " (control)"sv : " (view only)"sv) << std::endl;
+    return 0;
+  }
+
+  int beam_setup(const char *name, int argc, char *argv[]) {
+    if (argc < 1 || argv[0] == "help"sv) {
+      std::cout << "Usage: "sv << name << " --beam-setup <file>"sv << std::endl;
+      return 1;
+    }
+
+    // The installer passes the first account in a file, so the password never
+    // appears on a command line. Line 1 is the user name, line 2 the password,
+    // in UTF-16LE with a BOM (NSIS) or UTF-8. The file is wiped and deleted
+    // right after reading.
+    const std::filesystem::path path {argv[0]};
+    std::string bytes;
+    {
+      std::ifstream in(path, std::ios::binary);
+      bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    {
+      std::ofstream wipe(path, std::ios::binary | std::ios::in);
+      wipe << std::string(bytes.size(), '\0');
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    std::string text;
+    if (bytes.size() >= 2 && (unsigned char) bytes[0] == 0xFF && (unsigned char) bytes[1] == 0xFE) {
+#ifdef _WIN32
+      std::wstring wide((bytes.size() - 2) / 2, L'\0');
+      std::memcpy(wide.data(), bytes.data() + 2, wide.size() * sizeof(wchar_t));
+      text = platf::to_utf8(wide);
+      std::fill(wide.begin(), wide.end(), L'\0');
+#endif
+    } else if (bytes.starts_with("\xEF\xBB\xBF")) {
+      text = bytes.substr(3);
+    } else {
+      text = bytes;
+    }
+    std::fill(bytes.begin(), bytes.end(), '\0');
+
+    std::vector<std::string> lines;
+    std::string line;
+    for (const char c : text) {
+      if (c == '\n') {
+        lines.push_back(line);
+        line.clear();
+      } else if (c != '\r') {
+        line.push_back(c);
+      }
+    }
+    lines.push_back(line);
+    std::fill(text.begin(), text.end(), '\0');
+
+    if (lines.size() < 2 || lines[0].empty() || lines[1].empty()) {
+      std::cout << "Beam setup: the file must contain a user name and a password"sv << std::endl;
+      return 1;
+    }
+    const auto &user_name = lines[0];
+    auto &password = lines[1];
+
+    beam::users::load();
+    beam::users::user_t user;
+    user.name = user_name;
+    user.control = true;
+    const auto existing = beam::users::find(user.name);
+    if (existing) {
+      user.displays = existing->displays;
+      user.enabled = existing->enabled;
+      user.silent = existing->silent;
+    }
+    auto error = beam::users::save(user, existing ? user.name : std::string {}, password);
+    if (error.empty() && http::save_user_creds(config::sunshine.credentials_file, user_name, password) != 0) {
+      error = "Could not save the web panel login";
+    }
+    std::fill(password.begin(), password.end(), '\0');
+
+    if (!error.empty()) {
+      std::cout << "Beam setup: "sv << error << std::endl;
+      return 1;
+    }
+    std::cout << "Beam setup: user "sv << user.name << " can log in to Beam and to the web panel"sv << std::endl;
+    return 0;
+  }
+
+  int beam_defaults(const char *name, int argc, char *argv[]) {
+    if (argc >= 1 && argv[0] == "help"sv) {
+      std::cout << "Usage: "sv << name << " --beam-defaults"sv << std::endl;
+      return 1;
+    }
+
+    // Only a fresh install: an existing server keeps its accounts
+    beam::users::load();
+    if (!beam::users::list().empty()) {
+      std::cout << "Beam defaults: accounts exist, nothing changed"sv << std::endl;
+      return 0;
+    }
+
+    // admin/admin: control, silent, also the web panel login
+    beam::users::user_t admin;
+    admin.name = "admin";
+    admin.control = true;
+    admin.silent = true;
+    auto error = beam::users::save(admin, {}, "admin");
+    if (error.empty() && http::save_user_creds(config::sunshine.credentials_file, admin.name, "admin") != 0) {
+      error = "Could not save the web panel login";
+    }
+
+    // user/1111: view only, silent
+    if (error.empty()) {
+      beam::users::user_t viewer;
+      viewer.name = "user";
+      viewer.control = false;
+      viewer.silent = true;
+      error = beam::users::save(viewer, {}, "1111");
+    }
+
+    if (!error.empty()) {
+      std::cout << "Beam defaults: "sv << error << std::endl;
+      return 1;
+    }
+    std::cout << "Beam defaults: admin (control, silent, web panel) and user (view only, silent)"sv << std::endl;
     return 0;
   }
 
@@ -137,7 +295,7 @@ namespace service_ctrl {
         return;
       }
 
-      service_handle = OpenServiceA(scm_handle, "ApolloService", service_desired_access);
+      service_handle = OpenServiceA(scm_handle, "BeamServer", service_desired_access);
       if (!service_handle) {
         auto winerr = GetLastError();
         BOOST_LOG(error) << "OpenService() failed: "sv << winerr;

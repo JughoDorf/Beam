@@ -38,6 +38,7 @@
 #include "uuid.h"
 #include "video.h"
 #include "zwpad.h"
+#include "src/beam/users.h"
 
 #ifdef _WIN32
   #include "platform/windows/virtual_display.h"
@@ -174,6 +175,31 @@ namespace nvhttp {
   }
 
   // Helper function to extract command entries from a JSON object.
+  /**
+   * @brief Beam: what a device logged in as this user may do.
+   * @details With control: input and the shared clipboard; otherwise view only.
+   *          A disabled user may do nothing.
+   */
+  PERM beam_perm_for(const beam::users::user_t &user) {
+    if (!user.enabled) {
+      return PERM::_no;
+    }
+    auto perm = PERM::list | PERM::view | PERM::launch;
+    if (user.control) {
+      perm = perm | PERM::_all_inputs | PERM::clipboard_set | PERM::clipboard_read;
+    }
+    return perm;
+  }
+
+  /**
+   * @brief Beam: whether two certificates in PEM form are the same certificate.
+   */
+  bool beam_same_certificate(const std::string &a, const std::string &b) {
+    auto x = crypto::x509(a);
+    auto y = crypto::x509(b);
+    return x && y && crypto::pem(x) == crypto::pem(y);
+  }
+
   cmd_list_t extract_command_entries(const nlohmann::json& j, const std::string& key) {
     cmd_list_t commands;
 
@@ -252,6 +278,9 @@ namespace nvhttp {
         named_cert_node["enable_legacy_ordering"] = named_cert_p->enable_legacy_ordering;
         named_cert_node["allow_client_commands"] = named_cert_p->allow_client_commands;
         named_cert_node["always_use_virtual_display"] = named_cert_p->always_use_virtual_display;
+        if (!named_cert_p->beam_user.empty()) {
+          named_cert_node["beam_user"] = named_cert_p->beam_user;
+        }
 
         // Add "do" commands if available.
         if (!named_cert_p->do_cmds.empty()) {
@@ -349,6 +378,13 @@ namespace nvhttp {
         named_cert_p->enable_legacy_ordering = el.value("enable_legacy_ordering", true);
         named_cert_p->allow_client_commands = el.value("allow_client_commands", true);
         named_cert_p->always_use_virtual_display = el.value("always_use_virtual_display", false);
+        // Beam: a device logged in as a user has that user's rights (Beam 1.x kept the name in "user")
+        named_cert_p->beam_user = el.value("beam_user", el.value("user", ""));
+        if (!named_cert_p->beam_user.empty()) {
+          const auto user = beam::users::find(named_cert_p->beam_user);
+          named_cert_p->perm = user ? beam_perm_for(*user) : PERM::_no;
+          named_cert_p->always_use_virtual_display = false;
+        }
         // Load command entries for "do" and "undo" keys.
         named_cert_p->do_cmds = extract_command_entries(el, "do");
         named_cert_p->undo_cmds = extract_command_entries(el, "undo");
@@ -617,6 +653,13 @@ namespace nvhttp {
     if (same_hash && verify) {
       tree.put("root.paired", 1);
 
+      // Beam: this certificate logged in before (as the same or another user): that entry goes
+      if (!sess.beam_user.empty()) {
+        std::erase_if(client_root.named_devices, [&](const p_named_cert_t &named) {
+          return beam_same_certificate(named->cert, client.cert);
+        });
+      }
+
       auto named_cert_p = std::make_shared<crypto::named_cert_t>();
       named_cert_p->name = client.name;
       for (char& c : named_cert_p->name) {
@@ -636,13 +679,24 @@ namespace nvhttp {
       named_cert_p->allow_client_commands = true;
       named_cert_p->always_use_virtual_display = false;
 
-      auto it = map_id_sess.find(client.uniqueID);
-      map_id_sess.erase(it);
+      // Beam: logged in with a user name and password: the device has that user's rights
+      if (!sess.beam_user.empty()) {
+        const auto user = beam::users::find(sess.beam_user);
+        named_cert_p->beam_user = sess.beam_user;
+        named_cert_p->perm = user ? beam_perm_for(*user) : PERM::_no;
+        named_cert_p->allow_client_commands = false;
+        beam::users::attempt_succeeded(sess.beam_user, sess.beam_address);
+        BOOST_LOG(info) << "Beam: ["sv << sess.beam_user << "] logged in from ["sv << named_cert_p->name << "] ("sv << sess.beam_address << ')';
+      }
 
+      // (The session is removed below: removing it here too left `sess` dangling)
       add_authorized_client(named_cert_p);
     } else {
       tree.put("root.paired", 0);
       BOOST_LOG(warning) << "Pair attempt failed due to same_hash: " << same_hash << ", verify: " << verify;
+      if (!sess.beam_user.empty()) {
+        BOOST_LOG(warning) << "Beam: wrong password for ["sv << sess.beam_user << "] from "sv << sess.beam_address;
+      }
     }
 
     remove_session(sess);
@@ -700,6 +754,71 @@ namespace nvhttp {
     response->close_connection_after_response = true;
   }
 
+  /**
+   * @brief Beam: start a login with a user name and password (a `getservercert` over HTTPS).
+   * @details Runs the GameStream pairing handshake with the key derived from the password
+   *          in place of the PIN. An unknown user gets a believable salt and a key nobody
+   *          knows, so it looks exactly like a wrong password.
+   */
+  void beam_start_login(const req_https_t &request, const args_t &args, pt::ptree &tree, const std::string &unique_id) {
+    const auto address = net::addr_to_normalized_string(request->remote_endpoint().address());
+    const auto user_name = get_arg(args, "beamuser", "");
+
+    auto refuse = [&](int status, const std::string &message) {
+      tree.put("root.paired", 0);
+      tree.put("root.<xmlattr>.status_code", status);
+      tree.put("root.<xmlattr>.status_message", message);
+    };
+
+    if (user_name.empty()) {
+      refuse(400, "Не указано имя пользователя");
+      return;
+    }
+
+    auto client_cert = util::from_hex_vec(get_arg(args, "clientcert"), true);
+    if (!beam_same_certificate(client_cert, get_verified_cert(request)->cert)) {
+      refuse(400, "Сертификат в запросе не совпадает с сертификатом TLS");
+      return;
+    }
+
+    if (!beam::users::attempt_allowed(user_name, address)) {
+      BOOST_LOG(warning) << "Beam: login throttled for ["sv << user_name << "] from "sv << address;
+      refuse(429, "Слишком много попыток входа. Подождите несколько минут.");
+      return;
+    }
+    beam::users::attempt_started(user_name, address);
+
+    std::string pin;
+    std::string user_salt;
+    int iterations = beam::users::DEFAULT_ITERATIONS;
+    if (const auto user = beam::users::find(user_name); user && user->enabled) {
+      pin = user->key;
+      user_salt = user->salt;
+      iterations = user->iterations;
+    } else {
+      pin = crypto::rand_alphabet(64, "0123456789abcdef"sv);
+      user_salt = beam::users::decoy_salt(user_name);
+    }
+
+    pair_session_t sess;
+    sess.client.uniqueID = unique_id;
+    sess.client.cert = std::move(client_cert);
+    sess.client.name = get_arg(args, "devicename", "");
+    if (sess.client.name.empty() || sess.client.name == "roth"sv) {
+      sess.client.name = address;
+    }
+    sess.async_insert_pin.salt = get_arg(args, "salt");
+    sess.beam_user = user_name;
+    sess.beam_address = address;
+
+    // A new attempt from the same client replaces an unfinished one
+    map_id_sess.erase(unique_id);
+    auto &stored = map_id_sess.emplace(unique_id, std::move(sess)).first->second;
+    getservercert(stored, tree, pin);
+    tree.put("root.beamsalt", user_salt);
+    tree.put("root.beamiterations", iterations);
+  }
+
   template <class T>
   void pair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
     print_req<T>(request);
@@ -733,6 +852,13 @@ namespace nvhttp {
 
     args_t::const_iterator it;
     if (it = args.find("phrase"); it != std::end(args)) {
+      if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+        // Beam: the Beam client logs in over HTTPS with a user name and password
+        if (it->second == "getservercert"sv && args.find("beamuser") != std::end(args)) {
+          beam_start_login(request, args, tree, uniqID);
+          return;
+        }
+      }
       if (it->second == "getservercert"sv) {
         pair_session_t sess;
 
@@ -799,8 +925,13 @@ namespace nvhttp {
           return;
         }
       } else if (it->second == "pairchallenge"sv) {
-        tree.put("root.paired", 1);
-        tree.put("root.<xmlattr>.status_code", 200);
+        // Beam: over HTTPS an unknown certificate gets this far too; it is not paired
+        bool paired = true;
+        if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+          paired = !get_verified_cert(request)->beam_guest;
+        }
+        tree.put("root.paired", paired ? 1 : 0);
+        tree.put("root.<xmlattr>.status_code", paired ? 200 : 401);
         return;
       }
     }
@@ -811,6 +942,18 @@ namespace nvhttp {
       tree.put("root.<xmlattr>.status_message", "Invalid uniqueid");
 
       return;
+    }
+
+    // Beam: a login goes on over HTTPS with the certificate it started with
+    if (!sess_it->second.beam_user.empty()) {
+      bool same = false;
+      if constexpr (std::is_same_v<SunshineHTTPS, T>) {
+        same = beam_same_certificate(sess_it->second.client.cert, get_verified_cert(request)->cert);
+      }
+      if (!same) {
+        fail_pair(sess_it->second, tree, "Client certificate changed during login");
+        return;
+      }
     }
 
     if (it = args.find("clientchallenge"); it != std::end(args)) {
@@ -888,7 +1031,7 @@ namespace nvhttp {
       auto args = request->parse_query_string();
       auto clientID = args.find("uniqueid"s);
 
-      if (clientID != std::end(args)) {
+      if (clientID != std::end(args) && !get_verified_cert(request)->beam_guest) {
         pair_status = 1;
       }
     }
@@ -906,6 +1049,9 @@ namespace nvhttp {
     tree.put("root.HttpsPort", net::map_port(PORT_HTTPS));
     tree.put("root.ExternalPort", net::map_port(PORT_HTTP));
     tree.put("root.MaxLumaPixelsHEVC", video::active_hevc_mode > 1 ? "1869449984" : "0");
+
+    // Beam: the Beam client logs in here with a user name and password
+    tree.put("root.BeamServer", 1);
 
     // Only include the MAC address for requests sent from paired clients over HTTPS.
     // For HTTP requests, use a placeholder MAC address that Moonlight knows to ignore.
@@ -929,6 +1075,12 @@ namespace nvhttp {
       }
 
       tree.put("root.Permission", std::to_string((uint32_t)named_cert_p->perm));
+
+      // Beam: who the device is logged in as, and whether it may control this computer
+      if (!named_cert_p->beam_user.empty()) {
+        tree.put("root.BeamUser", named_cert_p->beam_user);
+      }
+      tree.put("root.BeamControl", !!(named_cert_p->perm & PERM::_all_inputs) ? 1 : 0);
 
     #ifdef _WIN32
       tree.put("root.VirtualDisplayCapable", true);
@@ -1064,6 +1216,30 @@ namespace nvhttp {
     }
 
     return named_cert_nodes;
+  }
+
+  /**
+   * @brief Beam: a request handler for logged-in devices only.
+   * @details The TLS layer lets a client that is not logged in through so it can log in;
+   *          it gets 401 here, as it got from the TLS layer before.
+   */
+  template<class F>
+  auto beam_paired_only(F handler) {
+    return [handler](resp_https_t response, req_https_t request) {
+      if (get_verified_cert(request)->beam_guest) {
+        print_req<SunshineHTTPS>(request);
+        pt::ptree tree;
+        tree.put("root.<xmlattr>.status_code"s, 401);
+        tree.put("root.<xmlattr>.query"s, request->path);
+        tree.put("root.<xmlattr>.status_message"s, "The client is not authorized. Certificate verification failed."s);
+        std::ostringstream data;
+        pt::write_xml(data, tree);
+        response->write(data.str());
+        response->close_connection_after_response = true;
+        return;
+      }
+      handler(response, request);
+    };
   }
 
   void applist(resp_https_t response, req_https_t request) {
@@ -1689,8 +1865,15 @@ namespace nvhttp {
 
       auto err_str = cert_chain.verify(x509.get(), named_cert_p);
       if (err_str) {
-        BOOST_LOG(warning) << "SSL Verification error :: "sv << err_str;
-        return verified;
+        // Beam: a client that is not logged in may log in (/pair with a user name and
+        // password) and ask /serverinfo; everything else refuses it (beam_paired_only)
+        BOOST_LOG(debug) << "SSL Verification :: "sv << err_str << " -- not logged in"sv;
+        auto guest = std::make_shared<crypto::named_cert_t>();
+        guest->cert = crypto::pem(x509);
+        guest->perm = PERM::_no;
+        guest->beam_guest = true;
+        req->userp = guest;
+        return true;
       }
 
       verified = true;
@@ -1717,17 +1900,17 @@ namespace nvhttp {
     https_server.default_resource["GET"] = not_found<SunshineHTTPS>;
     https_server.resource["^/serverinfo$"]["GET"] = serverinfo<SunshineHTTPS>;
     https_server.resource["^/pair$"]["GET"] = pair<SunshineHTTPS>;
-    https_server.resource["^/applist$"]["GET"] = applist;
-    https_server.resource["^/appasset$"]["GET"] = appasset;
-    https_server.resource["^/launch$"]["GET"] = [&host_audio](auto resp, auto req) {
+    https_server.resource["^/applist$"]["GET"] = beam_paired_only(applist);
+    https_server.resource["^/appasset$"]["GET"] = beam_paired_only(appasset);
+    https_server.resource["^/launch$"]["GET"] = beam_paired_only([&host_audio](resp_https_t resp, req_https_t req) {
       launch(host_audio, resp, req);
-    };
-    https_server.resource["^/resume$"]["GET"] = [&host_audio](auto resp, auto req) {
+    });
+    https_server.resource["^/resume$"]["GET"] = beam_paired_only([&host_audio](resp_https_t resp, req_https_t req) {
       resume(host_audio, resp, req);
-    };
-    https_server.resource["^/cancel$"]["GET"] = cancel;
-    https_server.resource["^/actions/clipboard$"]["GET"] = getClipboard;
-    https_server.resource["^/actions/clipboard$"]["POST"] = setClipboard;
+    });
+    https_server.resource["^/cancel$"]["GET"] = beam_paired_only(cancel);
+    https_server.resource["^/actions/clipboard$"]["GET"] = beam_paired_only(getClipboard);
+    https_server.resource["^/actions/clipboard$"]["POST"] = beam_paired_only(setClipboard);
 
     https_server.config.reuse_address = true;
     https_server.config.address = net::af_to_any_address_string(address_family);

@@ -125,6 +125,11 @@ namespace nvhttp {
      * @brief used as a security measure to prevent out of order calls
      */
     PAIR_PHASE last_phase = PAIR_PHASE::NONE;
+
+    // Beam: a login with a user name and password, over HTTPS. The key derived from the
+    // password takes the place of the PIN; the password itself never leaves the client.
+    std::string beam_user = {};
+    std::string beam_address = {};
   };
 
   /**

@@ -83,6 +83,17 @@ namespace crypto {
     return static_cast<uint32_t>(p) == 0;
   }
 
+  // Beam: permissions are built from a user's rights
+  inline constexpr PERM
+  operator|(PERM x, PERM y) {
+    return static_cast<PERM>(static_cast<uint32_t>(x) | static_cast<uint32_t>(y));
+  }
+
+  inline constexpr PERM
+  operator~(PERM p) {
+    return static_cast<PERM>(~static_cast<uint32_t>(p)) & PERM::_all;
+  }
+
   struct command_entry_t {
     std::string cmd;
     bool elevated;
@@ -107,6 +118,8 @@ namespace crypto {
     bool enable_legacy_ordering;
     bool allow_client_commands;
     bool always_use_virtual_display;
+    std::string beam_user;  ///< Beam: the account the device logged in as; empty when paired by PIN
+    bool beam_guest = false;  ///< Beam: a certificate not paired yet (it may only log in)
   };
 
   using p_named_cert_t = std::shared_ptr<named_cert_t>;
