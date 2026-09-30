@@ -101,12 +101,6 @@ public:
     QString gpuModel;
     bool isSupportedServerVersion;
     bool beamControl; // Beam: the logged-in user may control, not just view
-    QString beamStreaming; // Beam: users streaming from the host now ("a, b")
-    // Beam: measured by the poller for the server card
-    int beamPingMs = -1;        // TCP connect time to the host, -1 unknown
-    QString beamLink;           // "Wi-Fi", "Локальная сеть", "Radmin VPN", "Интернет"...
-    QString beamSnapshot;       // local file with a picture of the host's screen
-    int beamSnapshotVersion = 0;
 
     // Persisted traits
     NvAddress localAddress;

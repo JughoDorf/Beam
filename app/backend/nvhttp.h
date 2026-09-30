@@ -190,12 +190,9 @@ public:
              bool viewOnly = false,
              bool unstableNetwork = false);
 
-    // Beam: switch the captured display during a stream (appId from the app list).
-    // With a size, the stream changes to it in the same session; returns its first
-    // frame number, or -1 if the size did not change (older servers).
-    // virtualMode is the mode of the virtual screen, when that is the target.
-    int
-    beamSwitchDisplay(int appId, const BeamStreamSize* size = nullptr, const BeamStreamSize* virtualMode = nullptr);
+    // Beam: switch the captured display during a stream (appId from the app list)
+    void
+    beamSwitchDisplay(int appId);
 
     // Beam: turn control on or off for this client's streams
     void
@@ -214,11 +211,6 @@ public:
     // Beam: put text on the server's clipboard; returns its new sequence number
     quint32
     beamSetClipboard(const QString& text);
-
-    // Beam: a JPEG picture of what a screen of the server shows now (appId 0: the
-    // user's main screen), for the server card. Throws when there is none.
-    QByteArray
-    beamGetSnapshot(int appId);
 
     QVector<NvApp>
     getAppList();

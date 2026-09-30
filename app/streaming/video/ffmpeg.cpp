@@ -1862,9 +1862,7 @@ void FFmpegVideoDecoder::decoderThreadProc()
                 continue;
             }
 
-            // Beam: while the stream changes size, frames of the old size are dropped
-            Session* session = Session::get();
-            LiCompleteVideoFrame(handle, session == nullptr || session->beamAcceptFrame(du) ? submitDecodeUnit(du) : DR_OK);
+            LiCompleteVideoFrame(handle, submitDecodeUnit(du));
         }
 
         if (m_FramesIn != m_FramesOut) {
@@ -2051,9 +2049,7 @@ void FFmpegVideoDecoder::decoderThreadProc()
                     // while we're waiting for this to frame to come back.
                     if (LiPollNextVideoFrame(&handle, &du)) {
                         // FIXME: Handle EAGAIN on avcodec_send_packet() properly?
-                        // (Beam: frames of the old size are dropped while the stream changes size)
-                        Session* session = Session::get();
-                        LiCompleteVideoFrame(handle, session == nullptr || session->beamAcceptFrame(du) ? submitDecodeUnit(du) : DR_OK);
+                        LiCompleteVideoFrame(handle, submitDecodeUnit(du));
                     }
                     else {
                         // No output data or input data. Let's wait a little bit.

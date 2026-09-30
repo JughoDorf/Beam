@@ -109,9 +109,8 @@ CenteredGridView {
         return model
     }
 
-    // Beam: start streaming a screen. "All screens" comes as a wide picture that
-    // scrolls sideways; the host creates the virtual screen at the size and
-    // refresh rate chosen in its settings, and it is streamed at exactly that.
+    // Beam: start streaming a screen. The host creates the virtual screen at the size
+    // and refresh rate chosen in its settings, and it is streamed at exactly that.
     function launchApp(index, viewOnly)
     {
         var info = appModel.beamAppInfo(index)
@@ -121,16 +120,12 @@ CenteredGridView {
             // Beam: watch this display without sending any input
             session.setBeamViewOnly(true)
         }
-        if (info.all) {
-            session.setBeamPanorama(info.width, info.height)
-        }
-        else if (info.virtual) {
+        if (info.virtual) {
             session.setBeamStreamSize(StreamingPreferences.beamVirtualWidth, StreamingPreferences.beamVirtualHeight)
             session.setBeamFrameRate(StreamingPreferences.beamVirtualFps)
         }
 
-        var title = info.all ? qsTr("Все экраны")
-                  : info.virtual ? qsTr("Виртуальный экран")
+        var title = info.virtual ? qsTr("Виртуальный экран")
                   : info.number > 0 ? qsTr("Экран %1").arg(info.number)
                   : info.name
 
@@ -160,7 +155,6 @@ CenteredGridView {
         property bool emphasized: hovered || highlighted
 
         // The layout Repeater below has its own "model"; keep this card's values at hand
-        property bool cardAll: model.beamAll
         property bool cardVirtual: model.beamVirtual
         property int cardAppId: model.appid
 
@@ -265,7 +259,7 @@ CenteredGridView {
                         model: map.layout
 
                         Rectangle {
-                            property bool selected: card.cardAll || modelData.appid === card.cardAppId
+                            property bool selected: modelData.appid === card.cardAppId
 
                             x: map.offsetX + (modelData.x - map.minX) * map.ratio + 2
                             y: map.offsetY + (modelData.y - map.minY) * map.ratio + 2
@@ -313,8 +307,7 @@ CenteredGridView {
 
                     Label {
                         id: titleLabel
-                        text: model.beamAll ? qsTr("Все экраны")
-                                            : model.beamVirtual ? qsTr("Виртуальный экран")
+                        text: model.beamVirtual ? qsTr("Виртуальный экран")
                                             : (model.beamNumber > 0 ? qsTr("Экран %1").arg(model.beamNumber) : model.name)
                         color: beamStyle.text
                         font.pixelSize: 18
@@ -344,8 +337,7 @@ CenteredGridView {
 
                 Label {
                     width: parent.width
-                    text: model.beamAll ? qsTr("Мониторов: %1 · листается полосой внизу").arg(appGrid.displayLayout.length)
-                                        : model.beamVirtual ? qsTr("Для игр: основной на время сеанса")
+                    text: model.beamVirtual ? qsTr("Для игр: основной на время сеанса")
                                         : (model.beamModel !== "" ? model.beamModel : qsTr("Монитор"))
                     color: beamStyle.textSecondary
                     font.pixelSize: 13
@@ -356,7 +348,7 @@ CenteredGridView {
                     width: parent.width
                     visible: model.beamWidth > 0
                     text: model.beamVirtual ? StreamingPreferences.beamVirtualWidth + " × " + StreamingPreferences.beamVirtualHeight + "  ·  " + StreamingPreferences.beamVirtualFps + qsTr(" Гц")
-                                            : model.beamWidth + " × " + model.beamHeight + (model.beamRefresh > 0 && !model.beamAll ? "  ·  " + model.beamRefresh + qsTr(" Гц") : "")
+                                            : model.beamWidth + " × " + model.beamHeight + (model.beamRefresh > 0 ? "  ·  " + model.beamRefresh + qsTr(" Гц") : "")
                     color: beamStyle.textSecondary
                     font.pixelSize: 13
                     elide: Text.ElideRight
@@ -367,7 +359,7 @@ CenteredGridView {
         ToolTip.text: model.name
         ToolTip.delay: 1000
         ToolTip.timeout: 5000
-        ToolTip.visible: hovered && model.beamNumber === 0 && !model.beamAll && !model.beamVirtual
+        ToolTip.visible: hovered && model.beamNumber === 0 && !model.beamVirtual
 
         function launchOrResumeSelectedApp(quitExistingApp, viewOnly)
         {

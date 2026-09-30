@@ -887,17 +887,6 @@ void D3D11VARenderer::renderOverlay(Overlay::OverlayType type)
 
 void D3D11VARenderer::bindVideoVertexBuffer(bool frameChanged, AVFrame* frame)
 {
-    // Beam: "all screens" fills the window's height and scrolls sideways
-    Session* session = Session::get();
-    const bool panorama = session != nullptr && session->beamPanorama();
-    if (panorama) {
-        session->beamSetPanSupported(true);
-        if (session->beamPanVersion() != m_BeamPanVersion) {
-            m_BeamPanVersion = session->beamPanVersion();
-            frameChanged = true;
-        }
-    }
-
     if (frameChanged || !m_VideoVertexBuffer) {
         // Scale video to the window size while preserving aspect ratio
         SDL_Rect src, dst;
@@ -907,32 +896,21 @@ void D3D11VARenderer::bindVideoVertexBuffer(bool frameChanged, AVFrame* frame)
         dst.x = dst.y = 0;
         dst.w = m_DisplayWidth;
         dst.h = m_DisplayHeight;
-
-        // Don't sample from the alignment padding area
-        auto framesContext = (AVHWFramesContext*)frame->hw_frames_ctx->data;
-        float uMin = 0;
-        float uMax = (float)frame->width / framesContext->width;
-        float vMax = (float)frame->height / framesContext->height;
-
-        double visible, start;
-        if (panorama && session->beamPanGeometry(m_DisplayWidth, m_DisplayHeight, visible, start)) {
-            // The whole window shows the visible part of the picture
-            const float fullWidth = uMax;
-            uMin = (float)(start * fullWidth);
-            uMax = (float)((start + visible) * fullWidth);
-        }
-        else {
-            StreamUtils::scaleSourceToDestinationSurface(&src, &dst);
-        }
+        StreamUtils::scaleSourceToDestinationSurface(&src, &dst);
 
         // Convert screen space to normalized device coordinates
         SDL_FRect renderRect;
         StreamUtils::screenSpaceToNormalizedDeviceCoords(&dst, &renderRect, m_DisplayWidth, m_DisplayHeight);
 
+        // Don't sample from the alignment padding area
+        auto framesContext = (AVHWFramesContext*)frame->hw_frames_ctx->data;
+        float uMax = (float)frame->width / framesContext->width;
+        float vMax = (float)frame->height / framesContext->height;
+
         VERTEX verts[] =
         {
-            {renderRect.x, renderRect.y, uMin, vMax},
-            {renderRect.x, renderRect.y+renderRect.h, uMin, 0},
+            {renderRect.x, renderRect.y, 0, vMax},
+            {renderRect.x, renderRect.y+renderRect.h, 0, 0},
             {renderRect.x+renderRect.w, renderRect.y, uMax, vMax},
             {renderRect.x+renderRect.w, renderRect.y+renderRect.h, uMax, 0},
         };
@@ -1218,11 +1196,6 @@ bool D3D11VARenderer::createOverlayVertexBuffer(Overlay::OverlayType type, int w
         // Top center
         renderRect.x = (m_DisplayWidth - width) / 2;
         renderRect.y = m_DisplayHeight - height;
-    }
-    else if (type == Overlay::OverlayBeamScroll) {
-        // Bottom edge
-        renderRect.x = 0;
-        renderRect.y = 0;
     }
 
     renderRect.w = width;

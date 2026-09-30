@@ -134,8 +134,7 @@ public:
     // Beam: watch without sending input (call before start())
     Q_INVOKABLE void setBeamViewOnly(bool viewOnly);
 
-    // Beam: in-stream controls, bound to Ctrl+Alt+Shift hotkeys
-    // (number 1..9 is a display, 0 is "all screens")
+    // Beam: in-stream controls, bound to Ctrl+Alt+Shift hotkeys (number 1..9 is a display)
     void beamSwitchDisplay(int number);
     void beamToggleViewOnly();
     void beamShowMessage(const QString& text, int durationMs = 3000);
@@ -143,29 +142,10 @@ public:
     // Beam: the screen switcher over the video (Ctrl+Alt+Shift+B, or the pointer at the top edge)
     void beamToggleBar();
 
-    // Beam: "all screens" comes at the height of the window and scrolls sideways
-    // (call before start()): the host's desktop size
-    Q_INVOKABLE void setBeamPanorama(int desktopWidth, int desktopHeight);
     // Beam: fixed stream size, e.g. 1280x720 for the virtual screen (call before start())
     Q_INVOKABLE void setBeamStreamSize(int width, int height);
     // Beam: frame rate instead of the preference one, e.g. the virtual screen's refresh rate
     Q_INVOKABLE void setBeamFrameRate(int fps);
-
-    // Beam: panning of "all screens", shared with the renderer and the mouse code
-    bool beamPanorama() const { return m_BeamPanorama; }
-    float beamPanPosition() const { return m_BeamPan.load(); }
-    int beamPanVersion() const { return m_BeamPanVersion.load(); }
-    void beamSetPanSupported(bool supported);
-    // Visible part of the stream (fraction of its width) and where it starts; false when not panned
-    bool beamPanGeometry(int windowWidth, int windowHeight, double& visible, double& start);
-    // Window point to stream pixels while panned; false when not panned
-    bool beamWindowToStream(int x, int y, int windowWidth, int windowHeight, int& streamX, int& streamY);
-    // Scroll one window width left (-1) or right (+1)
-    void beamPanBy(int direction);
-
-    // Beam: whether a frame goes to the decoder; while the stream changes size,
-    // frames of the old size are dropped (called by the push and pull decoder paths)
-    bool beamAcceptFrame(const DECODE_UNIT* du);
 
 signals:
     void stageStarting(QString stage);
@@ -348,46 +328,19 @@ private:
     SDL_TimerID m_BeamBarDwellTimer;
     int m_BeamDisplayAppId;        // display streamed now
 
-    // Beam: "all screens" panning, stream size, reconnecting to another screen
-    void beamSetPan(double position);
-    void beamPanByPixels(int windowPixels);
-    void beamRenderScroll();
-    bool beamScrollHandleEvent(const SDL_Event& event);
-    bool beamScrollRect(SDL_Rect& track, SDL_Rect& thumb);
-    BeamStreamSize beamStreamSize(bool panorama, int panoramaWidth, int panoramaHeight,
-                                  int fixedWidth, int fixedHeight, int fixedFps) const;
-    BeamStreamSize beamStreamSizeFor(const NvApp& display) const;
+    // Beam: stream size, reconnecting to another screen
+    BeamStreamSize beamStreamSize(int fixedWidth, int fixedHeight, int fixedFps) const;
     void beamApplyStreamSize();
     void beamSetTarget(const NvApp& display);
-    // Another stream size in the same session (the server's encoder starts over)
-    void beamResize(const NvApp& display, const QString& label, const BeamStreamSize& size);
-    void beamResizeFinished(bool switched, int firstFrame);
-    // Another stream size by starting the stream again in this window (older servers,
-    // another frame rate)
+    // Another stream size (the virtual screen) by starting the stream again in this window
     void beamRestream(const NvApp& display, const QString& label);
     bool beamRestreamFinished(bool success);
     void beamStopRestream();
 
-    bool m_BeamPanorama;
-    int m_BeamPanoramaWidth;
-    int m_BeamPanoramaHeight;
     int m_BeamStreamWidth;         // 0 = from the preferences
     int m_BeamStreamHeight;
     int m_BeamStreamFps;           // 0 = from the preferences
-    std::atomic<float> m_BeamPan;  // 0 = left edge, 1 = right edge
-    std::atomic<int> m_BeamPanVersion;
-    std::atomic<bool> m_BeamPanSupported;  // the renderer draws the panned view
-    bool m_BeamScrollShown;
-    bool m_BeamScrollHover;
-    bool m_BeamScrollDragging;
-    int m_BeamScrollGrab;          // pointer offset inside the thumb while dragging
-    SDL_TimerID m_BeamEdgeTimer;
-    int m_BeamEdgeDirection;       // -1 / +1 while the pointer rests at a side edge
     QThread* m_BeamRestreamThread; // reconnecting with another stream size, in the same window
-    std::atomic<bool> m_BeamResizePending;   // waiting for the server to change the stream size
-    std::atomic<bool> m_BeamWaitIdr;         // the decoder waits for the IDR frame at the new size
-    std::atomic<int> m_BeamResizeFirstFrame; // first frame at the new size
-    NvApp m_BeamSwitchTarget;
     QString m_BeamSwitchLabel;
     // LiStartConnection() fills in missing callbacks in the structures it gets, so a
     // second start needs them as they were before the first

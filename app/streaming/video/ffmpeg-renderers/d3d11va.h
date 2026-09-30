@@ -89,7 +89,6 @@ private:
     DECODER_PARAMETERS m_DecoderParams;
     DXGI_FORMAT m_TextureFormat;
     int m_DisplayWidth;
-    int m_BeamPanVersion = -1;  // Beam: pan of "all screens" the video vertex buffer was built for
     int m_DisplayHeight;
     AVColorTransferCharacteristic m_LastColorTrc;
 

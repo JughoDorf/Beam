@@ -107,10 +107,7 @@ public:
                             session->setBeamViewOnly(true);
                         }
                         // Beam: same stream size as from the screens page
-                        if (app.beamAll) {
-                            session->setBeamPanorama(app.beamWidth, app.beamHeight);
-                        }
-                        else if (app.beamVirtual) {
+                        if (app.beamVirtual) {
                             session->setBeamStreamSize(m_Preferences->beamVirtualWidth, m_Preferences->beamVirtualHeight);
                             session->setBeamFrameRate(m_Preferences->beamVirtualFps);
                         }

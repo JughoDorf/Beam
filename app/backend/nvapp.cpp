@@ -7,7 +7,6 @@
 #define SER_HIDDEN "hidden"
 #define SER_DIRECTLAUNCH "directlaunch"
 #define SER_BEAMNUMBER "beamnumber"
-#define SER_BEAMALL "beamall"
 #define SER_BEAMMODEL "beammodel"
 #define SER_BEAMWIDTH "beamwidth"
 #define SER_BEAMHEIGHT "beamheight"
@@ -26,7 +25,6 @@ NvApp::NvApp(QSettings& settings)
     hidden = settings.value(SER_HIDDEN).toBool();
     directLaunch = settings.value(SER_DIRECTLAUNCH).toBool();
     beamNumber = settings.value(SER_BEAMNUMBER).toInt();
-    beamAll = settings.value(SER_BEAMALL).toBool();
     beamModel = settings.value(SER_BEAMMODEL).toString();
     beamWidth = settings.value(SER_BEAMWIDTH).toInt();
     beamHeight = settings.value(SER_BEAMHEIGHT).toInt();
@@ -46,7 +44,6 @@ void NvApp::serialize(QSettings& settings) const
     settings.setValue(SER_HIDDEN, hidden);
     settings.setValue(SER_DIRECTLAUNCH, directLaunch);
     settings.setValue(SER_BEAMNUMBER, beamNumber);
-    settings.setValue(SER_BEAMALL, beamAll);
     settings.setValue(SER_BEAMMODEL, beamModel);
     settings.setValue(SER_BEAMWIDTH, beamWidth);
     settings.setValue(SER_BEAMHEIGHT, beamHeight);

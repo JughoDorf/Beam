@@ -9,85 +9,28 @@ import StreamingPreferences 1.0
 import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
 
-CenteredGridView {
+// Beam: the servers as a plain list, one row each
+GridView {
     property ComputerModel computerModel : createModel()
 
     id: pcGrid
     focus: true
     activeFocusOnTab: true
-    topMargin: 24
+    topMargin: 20
     bottomMargin: 8
-    cellWidth: 356; cellHeight: 334;
+    cellWidth: Math.min(760, width - 32)
+    cellHeight: 80
+    leftMargin: (width - cellWidth) / 2
+    rightMargin: leftMargin
+    boundsBehavior: Flickable.OvershootBounds
     objectName: qsTr("Серверы")
+
+    // The view does not move its content when the margins change
+    onLeftMarginChanged: contentX = originX - leftMargin
 
     BeamStyle { id: beamStyle }
 
-    // Beam: the server streamed from last (ComputerModel.beamRecent), for "Продолжить"
-    property var recent: ({})
-
-    function refreshRecent()
-    {
-        recent = computerModel.beamRecent()
-    }
-
-    // "Wi-Fi · 3 мс", "Radmin VPN · 45 мс"
-    function linkText(link, ping)
-    {
-        var parts = []
-        if (link !== "") {
-            parts.push(link)
-        }
-        if (ping >= 0 && link !== qsTr("Этот компьютер")) {
-            parts.push(ping < 1 ? qsTr("<1 мс") : qsTr("%1 мс").arg(ping))
-        }
-        return parts.join(" · ")
-    }
-
-    // The screen the big button opens: the one streamed last, else the primary one
-    function mainDisplay(displays, lastApp)
-    {
-        var primary = 0, first = 0
-        for (var i = 0; i < displays.length; i++) {
-            var display = displays[i]
-            if (display.appid === lastApp) {
-                return lastApp
-            }
-            if (display.all || display.virtual) {
-                continue
-            }
-            if (first === 0) {
-                first = display.appid
-            }
-            if (display.primary && primary === 0) {
-                primary = display.appid
-            }
-        }
-        return primary !== 0 ? primary : first
-    }
-
-    // Small buttons on the card: up to three numbered screens, "Все", the virtual one
-    function displayChips(displays)
-    {
-        var chips = []
-        var numbered = 0
-        for (var i = 0; i < displays.length; i++) {
-            var display = displays[i]
-            if (display.all) {
-                chips.push({appid: display.appid, label: qsTr("Все"), tip: qsTr("Все экраны")})
-            }
-            else if (display.virtual) {
-                chips.push({appid: display.appid, label: qsTr("Вирт."), tip: qsTr("Виртуальный экран")})
-            }
-            else if (display.number > 0 && numbered < 3) {
-                numbered++
-                chips.push({appid: display.appid, label: String(display.number), tip: display.name})
-            }
-        }
-        // A single screen is what the big button opens anyway
-        return chips.length > 1 ? chips : []
-    }
-
-    // Beam: stream a screen straight from the start screen, as the screens page does
+    // Beam: stream a screen straight from the list, as the screens page does
     function quickLaunch(pcIndex, appId, pcName)
     {
         var info = computerModel.beamAppInfo(pcIndex, appId)
@@ -98,16 +41,12 @@ CenteredGridView {
             return
         }
         computerModel.beamRememberLaunch(pcIndex, appId)
-        if (info.all) {
-            session.setBeamPanorama(info.width, info.height)
-        }
-        else if (info.virtual) {
+        if (info.virtual) {
             session.setBeamStreamSize(StreamingPreferences.beamVirtualWidth, StreamingPreferences.beamVirtualHeight)
             session.setBeamFrameRate(StreamingPreferences.beamVirtualFps)
         }
 
-        var title = info.all ? qsTr("Все экраны")
-                  : info.virtual ? qsTr("Виртуальный экран")
+        var title = info.virtual ? qsTr("Виртуальный экран")
                   : info.number > 0 ? qsTr("Экран %1").arg(info.number)
                   : info.name
         var component = Qt.createComponent("StreamSegue.qml")
@@ -115,18 +54,17 @@ CenteredGridView {
         stackView.push(segue)
     }
 
-    // A compact button for the cards and the banner
+    // A compact button for the rows
     component BeamButton: AbstractButton {
         id: beamButton
         property bool primary: false
-        property bool current: false
         property string tip: ""
 
         // An inline component does not see the page's ids
         BeamStyle { id: buttonStyle }
 
         implicitHeight: 34
-        implicitWidth: Math.max(36, buttonLabel.implicitWidth + 24)
+        implicitWidth: Math.max(120, buttonLabel.implicitWidth + 28)
         hoverEnabled: true
 
         background: Rectangle {
@@ -134,18 +72,17 @@ CenteredGridView {
             color: beamButton.primary ? (beamButton.hovered ? buttonStyle.accentHover : buttonStyle.accent)
                                       : (beamButton.hovered ? buttonStyle.surfaceHover : buttonStyle.background)
             border.width: beamButton.primary ? 0 : 1
-            border.color: beamButton.current ? buttonStyle.accent : buttonStyle.border
+            border.color: buttonStyle.border
         }
 
         contentItem: Label {
             id: buttonLabel
             text: beamButton.text
-            color: beamButton.primary ? "white" : (beamButton.current ? buttonStyle.accentText : buttonStyle.text)
+            color: beamButton.primary ? "white" : buttonStyle.text
             font.pixelSize: 14
             font.bold: beamButton.primary
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
         }
 
         ToolTip.text: tip
@@ -153,123 +90,11 @@ CenteredGridView {
         ToolTip.visible: hovered && tip !== ""
     }
 
-    Connections {
-        target: computerModel
-        function onDataChanged() { pcGrid.refreshRecent() }
-        function onModelReset() { pcGrid.refreshRecent() }
-    }
-
-    // Beam: "Продолжить" — back to the screen streamed last, in one click
-    header: Item {
-        width: pcGrid.width - pcGrid.leftMargin - pcGrid.rightMargin
-        height: continueBanner.visible ? continueBanner.height + 20 : 0
-
-        // The view keeps the first card in place when the banner comes: scroll up to it
-        onHeightChanged: Qt.callLater(function() { pcGrid.contentY = pcGrid.originY - pcGrid.topMargin })
-
-        Rectangle {
-            id: continueBanner
-            // Only for a server that can be streamed from now
-            visible: pcGrid.recent.index !== undefined && pcGrid.recent.found === true &&
-                     pcGrid.recent.online === true && pcGrid.recent.paired === true
-            // Edge to edge with the cards under it (at least two cards wide)
-            width: Math.min(columns, Math.max(2, pcGrid.count)) * pcGrid.cellWidth - (pcGrid.cellWidth - 340)
-            property int columns: Math.max(1, Math.floor(parent.width / pcGrid.cellWidth))
-            height: 112
-            radius: beamStyle.radius
-            color: continueArea.containsMouse ? beamStyle.surfaceHover : beamStyle.surface
-            border.width: 1
-            border.color: beamStyle.accent
-
-            MouseArea {
-                id: continueArea
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: pcGrid.quickLaunch(pcGrid.recent.index, pcGrid.recent.appid, pcGrid.recent.name)
-            }
-
-            Rectangle {
-                id: continuePreview
-                visible: continueBanner.width >= 560
-                x: 12; y: 12
-                width: visible ? 157 : 0; height: 88
-                radius: beamStyle.smallRadius
-                color: beamStyle.monitor
-                border.width: 1
-                border.color: beamStyle.monitorBorder
-                clip: true
-
-                Image {
-                    id: continueImage
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    source: pcGrid.recent.beamSnapshot !== undefined ? pcGrid.recent.beamSnapshot : ""
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    cache: false
-                    visible: status === Image.Ready
-                }
-                Image {
-                    anchors.centerIn: parent
-                    source: "qrc:/res/desktop_windows-48px.svg"
-                    sourceSize.width: 32
-                    sourceSize.height: 32
-                    opacity: 0.5
-                    visible: continueImage.status !== Image.Ready
-                }
-            }
-
-            Column {
-                anchors.left: continuePreview.right
-                anchors.leftMargin: 18
-                anchors.right: continueButton.left
-                anchors.rightMargin: 18
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 3
-
-                Label {
-                    text: qsTr("Продолжить")
-                    color: beamStyle.accentText
-                    font.pixelSize: 13
-                    font.bold: true
-                }
-                Label {
-                    width: parent.width
-                    text: pcGrid.recent.name !== undefined ? pcGrid.recent.name + " · " + pcGrid.recent.title : ""
-                    color: beamStyle.text
-                    font.pixelSize: 20
-                    font.bold: true
-                    elide: Text.ElideRight
-                }
-                Label {
-                    width: parent.width
-                    text: pcGrid.recent.beamLink !== undefined ? pcGrid.linkText(pcGrid.recent.beamLink, pcGrid.recent.beamPing) : ""
-                    color: beamStyle.textSecondary
-                    font.pixelSize: 13
-                    elide: Text.ElideRight
-                }
-            }
-
-            BeamButton {
-                id: continueButton
-                anchors.right: parent.right
-                anchors.rightMargin: 18
-                anchors.verticalCenter: parent.verticalCenter
-                implicitHeight: 40
-                implicitWidth: 150
-                primary: true
-                text: qsTr("Подключиться")
-                onClicked: pcGrid.quickLaunch(pcGrid.recent.index, pcGrid.recent.appid, pcGrid.recent.name)
-            }
-        }
-    }
-
     Component.onCompleted: {
         // Don't show any highlighted item until interacting with them.
         // We do this here instead of onActivated to avoid losing the user's
         // selection when backing out of a different page of the app.
         currentIndex = -1
-        refreshRecent()
     }
 
     // Note: Any initialization done here that is critical for streaming must
@@ -278,9 +103,6 @@ CenteredGridView {
     StackView.onActivated: {
         // Setup signals on CM
         ComputerManager.computerAddCompleted.connect(addComplete)
-
-        // Back from a stream: it is the one to continue now
-        refreshRecent()
 
         // Highlight the first item if a gamepad is connected
         if (currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
@@ -437,7 +259,7 @@ CenteredGridView {
 
     delegate: NavigableItemDelegate {
         id: pcCard
-        width: 340; height: 318;
+        width: pcGrid.cellWidth; height: 72;
         grid: pcGrid
         padding: 0
 
@@ -445,20 +267,18 @@ CenteredGridView {
         property bool emphasized: hovered || highlighted
         property int pcIndex: index
         property string pcName: model.name
-
-        // Beam: streaming straight from the card needs a logged-in Beam server
-        property bool ready: model.online && model.paired && model.beamServer
-        property var displays: model.beamDisplays
-        property int mainApp: pcGrid.mainDisplay(displays, model.beamLastApp)
         property bool waking: false
 
-        // One line under the name: can the user connect, how the route goes, as whom
-        property string link: pcGrid.linkText(model.beamLink, model.beamPing)
+        // Streaming straight from the list needs a logged-in Beam server
+        property bool ready: model.online && model.paired && model.beamServer && model.beamMainApp !== 0
+
+        // Can the user connect, and as whom
         property string statusText: model.statusUnknown ? qsTr("Проверка…")
-                                  : !model.online ? qsTr("Не в сети")
+                                  : !model.online ? (waking ? qsTr("Будим… (до минуты)") : qsTr("Не в сети"))
                                   : !model.beamServer ? qsTr("Не сервер Beam")
                                   : !model.paired ? qsTr("Нужен вход")
-                                  : [link !== "" ? link : qsTr("В сети"), model.beamUser].filter(function(part) { return part !== "" }).join(" · ")
+                                  : model.beamUser !== "" ? qsTr("В сети · %1").arg(model.beamUser)
+                                  : qsTr("В сети")
         property color statusColor: model.statusUnknown || !model.online ? beamStyle.offline
                                   : (!model.beamServer || !model.paired) ? beamStyle.warning
                                   : beamStyle.online
@@ -471,163 +291,76 @@ CenteredGridView {
         }
 
         contentItem: Item {
-            // What the server's screen shows (a fresh picture about every 20 s)
             Rectangle {
-                id: preview
-                x: 12; y: 12
-                width: parent.width - 24
-                height: 176
-                radius: beamStyle.smallRadius
-                color: beamStyle.monitor
-                border.width: 1
-                border.color: beamStyle.monitorBorder
-                clip: true
-
-                Image {
-                    id: snapshotImage
-                    anchors.fill: parent
-                    anchors.margins: 1
-                    source: model.beamSnapshot
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    cache: false
-                    smooth: true
-                    visible: status === Image.Ready
-                    // An offline server shows its last picture, dimmed
-                    opacity: model.online ? 1.0 : 0.35
-                }
-
-                Image {
-                    anchors.centerIn: parent
-                    source: "qrc:/res/desktop_windows-48px.svg"
-                    sourceSize.width: 44
-                    sourceSize.height: 44
-                    opacity: 0.45
-                    visible: snapshotImage.status !== Image.Ready
-                }
-
-                // Who streams from this server now
-                Rectangle {
-                    visible: model.beamStreaming !== undefined && model.beamStreaming !== ""
-                    x: 8; y: 8
-                    height: 24
-                    width: Math.min(streamingRow.implicitWidth + 20, preview.width - 16)
-                    radius: 12
-                    color: "#D90F1115"
-
-                    Row {
-                        id: streamingRow
-                        anchors.centerIn: parent
-                        spacing: 6
-
-                        Rectangle {
-                            width: 8; height: 8
-                            radius: 4
-                            color: beamStyle.online
-                            anchors.verticalCenter: parent.verticalCenter
-                        }
-                        Label {
-                            text: qsTr("Сейчас: %1").arg(model.beamStreaming)
-                            color: beamStyle.text
-                            font.pixelSize: 12
-                        }
-                    }
-                }
+                id: statusDot
+                x: 20
+                anchors.verticalCenter: parent.verticalCenter
+                width: 10; height: 10
+                radius: 5
+                color: pcCard.statusColor
+                visible: !model.statusUnknown
             }
 
-            Label {
-                id: pcNameText
-                anchors.top: preview.bottom
-                anchors.topMargin: 12
-                x: 16
-                width: parent.width - 32
-                text: model.name
-                color: beamStyle.text
-                font.pixelSize: 18
-                font.bold: true
-                elide: Text.ElideRight
+            BusyIndicator {
+                x: 13
+                anchors.verticalCenter: parent.verticalCenter
+                width: 24; height: 24
+                visible: model.statusUnknown
+                running: visible
             }
 
-            Row {
-                id: statusRow
-                anchors.top: pcNameText.bottom
-                anchors.topMargin: 3
-                x: 16
-                width: parent.width - 32
-                spacing: 8
+            Column {
+                anchors.left: statusDot.right
+                anchors.leftMargin: 16
+                anchors.right: actionButton.left
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
 
-                BusyIndicator {
-                    width: 16; height: 16
-                    visible: model.statusUnknown
-                    running: visible
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Rectangle {
-                    width: 9; height: 9
-                    radius: 4.5
-                    color: pcCard.statusColor
-                    visible: !model.statusUnknown
-                    anchors.verticalCenter: parent.verticalCenter
+                Label {
+                    width: parent.width
+                    text: model.name
+                    color: beamStyle.text
+                    font.pixelSize: 17
+                    font.bold: true
+                    elide: Text.ElideRight
                 }
 
                 Label {
-                    width: parent.width - 20
-                    text: pcCard.statusText
+                    width: parent.width
+                    text: pcCard.statusText + (model.address !== "" ? "  ·  " + model.address : "")
                     color: beamStyle.textSecondary
                     font.pixelSize: 13
                     elide: Text.ElideRight
-                    anchors.verticalCenter: parent.verticalCenter
                 }
             }
 
-            RowLayout {
-                x: 16
-                width: parent.width - 32
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 14
-                spacing: 6
-
-                // The screen streamed last from here, or the primary one
-                BeamButton {
-                    visible: pcCard.ready && pcCard.mainApp !== 0
-                    Layout.fillWidth: true
-                    primary: true
-                    text: qsTr("Подключиться")
-                    onClicked: pcGrid.quickLaunch(pcCard.pcIndex, pcCard.mainApp, pcCard.pcName)
-                }
-
-                Repeater {
-                    model: pcCard.ready ? pcGrid.displayChips(pcCard.displays) : []
-                    delegate: BeamButton {
-                        text: modelData.label
-                        tip: modelData.tip
-                        current: modelData.appid === pcCard.mainApp
-                        onClicked: pcGrid.quickLaunch(pcCard.pcIndex, modelData.appid, pcCard.pcName)
+            // One action for the row: connect, log in or wake the computer up
+            BeamButton {
+                id: actionButton
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                visible: pcCard.ready || (model.online && model.beamServer && !model.paired) ||
+                         (!model.online && !model.statusUnknown && model.wakeable && !pcCard.waking)
+                primary: model.online
+                text: pcCard.ready ? qsTr("Подключиться")
+                    : model.online ? qsTr("Войти")
+                    : qsTr("Разбудить")
+                tip: !model.online ? qsTr("Включить компьютер по сети (Wake-on-LAN)") : ""
+                onClicked: {
+                    if (pcCard.ready) {
+                        pcGrid.quickLaunch(pcCard.pcIndex, model.beamMainApp, pcCard.pcName)
                     }
-                }
-
-                BeamButton {
-                    visible: !model.online && !model.statusUnknown && model.wakeable
-                    Layout.fillWidth: true
-                    text: pcCard.waking ? qsTr("Будим… (до минуты)") : qsTr("Разбудить")
-                    tip: qsTr("Включить компьютер по сети (Wake-on-LAN)")
-                    onClicked: {
-                        computerModel.wakeComputer(pcCard.pcIndex)
-                        pcCard.waking = true
-                        wakeTimer.restart()
-                    }
-                }
-
-                BeamButton {
-                    visible: model.online && model.beamServer && !model.paired
-                    Layout.fillWidth: true
-                    primary: true
-                    text: qsTr("Войти")
-                    onClicked: {
+                    else if (model.online) {
                         loginDialog.pcIndex = pcCard.pcIndex
                         loginDialog.pcName = pcCard.pcName
                         loginDialog.open()
+                    }
+                    else {
+                        computerModel.wakeComputer(pcCard.pcIndex)
+                        pcCard.waking = true
+                        wakeTimer.restart()
                     }
                 }
             }

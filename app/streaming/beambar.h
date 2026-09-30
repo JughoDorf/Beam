@@ -37,10 +37,6 @@ public:
     // Index of the button at a point relative to the bar, or -1
     static int hitTest(const QVector<Button>& buttons, int x, int y);
 
-    // Scroll bar of "all screens": a track with the visible part as the thumb.
-    // Returns an ARGB8888 surface the caller owns, or nullptr on failure.
-    SDL_Surface* renderScrollbar(int width, int height, int thumbX, int thumbWidth, bool active);
-
 private:
     TTF_Font* fontFor(float scale);
 

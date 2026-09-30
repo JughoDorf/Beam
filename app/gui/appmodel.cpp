@@ -96,8 +96,6 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
         return app.isAppCollectorGame;
     case BeamNumberRole:
         return app.beamNumber;
-    case BeamAllRole:
-        return app.beamAll;
     case BeamModelRole:
         return app.beamModel;
     case BeamWidthRole:
@@ -125,7 +123,6 @@ QVariantMap AppModel::beamAppInfo(int appIndex)
     const NvApp& app = m_VisibleApps[appIndex];
     info["name"] = app.name;
     info["number"] = app.beamNumber;
-    info["all"] = app.beamAll;
     info["virtual"] = app.beamVirtual;
     info["width"] = app.beamWidth;
     info["height"] = app.beamHeight;
@@ -159,7 +156,7 @@ QVariantList AppModel::beamLayout()
 {
     QVariantList layout;
     for (const NvApp& app : m_AllApps) {
-        if (app.beamAll || app.beamVirtual || app.beamWidth <= 0 || app.beamHeight <= 0) {
+        if (app.beamVirtual || app.beamWidth <= 0 || app.beamHeight <= 0) {
             continue;
         }
 
@@ -187,7 +184,6 @@ QHash<int, QByteArray> AppModel::roleNames() const
     names[DirectLaunchRole] = "directLaunch";
     names[AppCollectorGameRole] = "appCollectorGame";
     names[BeamNumberRole] = "beamNumber";
-    names[BeamAllRole] = "beamAll";
     names[BeamModelRole] = "beamModel";
     names[BeamWidthRole] = "beamWidth";
     names[BeamHeightRole] = "beamHeight";

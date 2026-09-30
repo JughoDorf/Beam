@@ -193,31 +193,6 @@ SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float sca
     return surface;
 }
 
-SDL_Surface* BeamBar::renderScrollbar(int width, int height, int thumbX, int thumbWidth, bool active)
-{
-    if (width <= 0 || height <= 0) {
-        return nullptr;
-    }
-
-    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (surface == nullptr) {
-        return nullptr;
-    }
-    SDL_FillRect(surface, nullptr, 0);
-
-    // Thin until the pointer comes near, like the scroll bars of a remote desktop viewer
-    const int barHeight = active ? height : qMax(4, height / 2);
-    const int y = height - barHeight;
-    fillRoundedRect(surface, {0, y, width, barHeight}, 0, {0x00, 0x00, 0x00, (Uint8)(active ? 0xA0 : 0x70)});
-
-    const int margin = qMax(1, barHeight / 5);
-    const Rgba thumbColor = active ? Rgba{0xE8, 0xEA, 0xEE, 0xE0} : Rgba{0xE8, 0xEA, 0xEE, 0x90};
-    fillRoundedRect(surface, {thumbX + margin, y + margin, qMax(4, thumbWidth - 2 * margin), barHeight - 2 * margin},
-                    (barHeight - 2 * margin) / 2, thumbColor);
-
-    return surface;
-}
-
 int BeamBar::hitTest(const QVector<Button>& buttons, int x, int y)
 {
     for (int i = 0; i < buttons.size(); i++) {

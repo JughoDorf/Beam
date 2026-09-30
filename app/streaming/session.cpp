@@ -31,9 +31,7 @@
 #define SDL_CODE_BEAM_DISPLAY_CHANGED 200
 #define SDL_CODE_BEAM_BAR_DWELL 201
 #define SDL_CODE_BEAM_HINT 202
-#define SDL_CODE_BEAM_EDGE_PAN 203
 #define SDL_CODE_BEAM_RESTREAM_DONE 204
-#define SDL_CODE_BEAM_RESIZE_DONE 205
 #define SDL_CODE_BEAM_CLIPBOARD 206
 
 // Beam: how long the pointer rests at the top edge before the screen switcher opens
@@ -381,8 +379,7 @@ int Session::drSubmitDecodeUnit(PDECODE_UNIT du)
 
     if (SDL_TryLockMutex(s_ActiveSession->m_DecoderLock) == 0) {
         IVideoDecoder* decoder = s_ActiveSession->m_VideoDecoder;
-        // Beam: while the stream changes size, frames of the old size are dropped
-        if (decoder != nullptr && s_ActiveSession->beamAcceptFrame(du)) {
+        if (decoder != nullptr) {
             int ret = decoder->submitDecodeUnit(du);
             SDL_UnlockMutex(s_ActiveSession->m_DecoderLock);
             return ret;
@@ -608,35 +605,13 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamBarHover(-1),
       m_BeamBarDwellTimer(0),
       m_BeamDisplayAppId(app.id),
-      m_BeamPanorama(false),
-      m_BeamPanoramaWidth(0),
-      m_BeamPanoramaHeight(0),
       m_BeamStreamWidth(0),
       m_BeamStreamHeight(0),
       m_BeamStreamFps(0),
-      m_BeamPan(0.0f),
-      m_BeamPanVersion(0),
-      m_BeamPanSupported(false),
-      m_BeamScrollShown(false),
-      m_BeamScrollHover(false),
-      m_BeamScrollDragging(false),
-      m_BeamScrollGrab(0),
-      m_BeamEdgeTimer(0),
-      m_BeamEdgeDirection(0),
       m_BeamRestreamThread(nullptr),
-      m_BeamResizePending(false),
-      m_BeamWaitIdr(false),
-      m_BeamResizeFirstFrame(0),
       m_BeamUnstableNetwork(false),
       m_BeamClipboardHostSeq(0)
 {
-}
-
-void Session::setBeamPanorama(int desktopWidth, int desktopHeight)
-{
-    m_BeamPanorama = desktopWidth > 0 && desktopHeight > 0;
-    m_BeamPanoramaWidth = desktopWidth;
-    m_BeamPanoramaHeight = desktopHeight;
 }
 
 void Session::setBeamStreamSize(int width, int height)
@@ -650,246 +625,12 @@ void Session::setBeamFrameRate(int fps)
     m_BeamStreamFps = fps;
 }
 
-void Session::beamSetPanSupported(bool supported)
-{
-    m_BeamPanSupported = supported;
-}
-
-bool Session::beamPanGeometry(int windowWidth, int windowHeight, double& visible, double& start)
-{
-    if (!m_BeamPanorama || !m_BeamPanSupported || windowWidth <= 0 || windowHeight <= 0 ||
-            m_StreamConfig.width <= 0 || m_StreamConfig.height <= 0) {
-        return false;
-    }
-
-    // The picture fills the window's height; wider than the window, it scrolls
-    const double scaledWidth = (double)m_StreamConfig.width * windowHeight / m_StreamConfig.height;
-    if (scaledWidth <= windowWidth + 0.5) {
-        return false;
-    }
-
-    visible = windowWidth / scaledWidth;
-    start = m_BeamPan.load() * (1.0 - visible);
-    return true;
-}
-
-bool Session::beamWindowToStream(int x, int y, int windowWidth, int windowHeight, int& streamX, int& streamY)
-{
-    double visible, start;
-    if (!beamPanGeometry(windowWidth, windowHeight, visible, start)) {
-        return false;
-    }
-
-    streamX = (int)((start + visible * qBound(0, x, windowWidth) / windowWidth) * m_StreamConfig.width);
-    streamY = (int)((double)qBound(0, y, windowHeight) * m_StreamConfig.height / windowHeight);
-    return true;
-}
-
-void Session::beamSetPan(double position)
-{
-    const float clamped = (float)qBound(0.0, position, 1.0);
-    if (clamped == m_BeamPan.load()) {
-        return;
-    }
-    m_BeamPan = clamped;
-    m_BeamPanVersion++;
-    beamRenderScroll();
-}
-
-void Session::beamPanByPixels(int windowPixels)
-{
-    int windowWidth, windowHeight;
-    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
-
-    double visible, start;
-    if (!beamPanGeometry(windowWidth, windowHeight, visible, start)) {
-        return;
-    }
-
-    // Scrollable distance in window pixels
-    const double scaledWidth = windowWidth / visible;
-    const double range = scaledWidth - windowWidth;
-    beamSetPan(m_BeamPan.load() + windowPixels / range);
-}
-
-void Session::beamPanBy(int direction)
-{
-    int windowWidth, windowHeight;
-    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
-    beamPanByPixels(direction * windowWidth);
-}
-
-bool Session::beamScrollRect(SDL_Rect& track, SDL_Rect& thumb)
-{
-    int windowWidth, windowHeight;
-    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
-
-    double visible, start;
-    if (!beamPanGeometry(windowWidth, windowHeight, visible, start)) {
-        return false;
-    }
-
-    const int height = (int)(16 * beamUiScale());
-    track = {0, windowHeight - height, windowWidth, height};
-    const int thumbWidth = qMax((int)(visible * windowWidth), height * 3);
-    thumb = {(int)(m_BeamPan.load() * (windowWidth - thumbWidth)), track.y, thumbWidth, height};
-    return true;
-}
-
-void Session::beamRenderScroll()
-{
-    SDL_Rect track, thumb;
-    if (!beamScrollRect(track, thumb)) {
-        if (m_BeamScrollShown) {
-            m_BeamScrollShown = false;
-            m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, nullptr);
-        }
-        return;
-    }
-
-    if (m_BeamBar == nullptr) {
-        m_BeamBar = new BeamBar();
-    }
-    SDL_Surface* surface = m_BeamBar->renderScrollbar(track.w, track.h, thumb.x, thumb.w,
-                                                      m_BeamScrollHover || m_BeamScrollDragging);
-    if (surface != nullptr) {
-        m_BeamScrollShown = true;
-        m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, surface);
-    }
-}
-
-bool Session::beamScrollHandleEvent(const SDL_Event& event)
-{
-    if (!m_BeamPanorama) {
-        return false;
-    }
-
-    SDL_Rect track, thumb;
-    const bool pannable = beamScrollRect(track, thumb);
-    auto inRect = [](const SDL_Rect& r, int x, int y) {
-        return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-    };
-
-    switch (event.type) {
-    case SDL_MOUSEBUTTONDOWN:
-        if (!pannable || event.button.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode() ||
-                event.button.button != SDL_BUTTON_LEFT || !inRect(track, event.button.x, event.button.y)) {
-            return false;
-        }
-        if (inRect(thumb, event.button.x, event.button.y)) {
-            m_BeamScrollDragging = true;
-            m_BeamScrollGrab = event.button.x - thumb.x;
-        }
-        else {
-            // A click on the track brings that part into view
-            beamSetPan((double)(event.button.x - thumb.w / 2) / qMax(1, track.w - thumb.w));
-        }
-        beamRenderScroll();
-        return true;
-
-    case SDL_MOUSEBUTTONUP:
-        if (m_BeamScrollDragging && event.button.button == SDL_BUTTON_LEFT) {
-            m_BeamScrollDragging = false;
-            beamRenderScroll();
-            return true;
-        }
-        return pannable && event.button.which != SDL_TOUCH_MOUSEID && !SDL_GetRelativeMouseMode() &&
-               inRect(track, event.button.x, event.button.y);
-
-    case SDL_MOUSEMOTION:
-    {
-        if (!pannable || event.motion.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode()) {
-            return false;
-        }
-        if (m_BeamScrollDragging) {
-            beamSetPan((double)(event.motion.x - m_BeamScrollGrab) / qMax(1, track.w - thumb.w));
-            return true;
-        }
-
-        const bool hover = inRect(track, event.motion.x, event.motion.y);
-        if (hover != m_BeamScrollHover) {
-            m_BeamScrollHover = hover;
-            beamRenderScroll();
-        }
-
-        // Resting at a side edge scrolls that way, so the pointer can reach everything
-        const int direction = event.motion.x <= 1 ? -1 : (event.motion.x >= track.w - 2 ? 1 : 0);
-        if (direction != m_BeamEdgeDirection) {
-            m_BeamEdgeDirection = direction;
-            if (m_BeamEdgeTimer != 0) {
-                SDL_RemoveTimer(m_BeamEdgeTimer);
-                m_BeamEdgeTimer = 0;
-            }
-            if (direction != 0) {
-                m_BeamEdgeTimer = SDL_AddTimer(16, [](Uint32 interval, void*) -> Uint32 {
-                    SDL_Event pan = {};
-                    pan.type = SDL_USEREVENT;
-                    pan.user.code = SDL_CODE_BEAM_EDGE_PAN;
-                    SDL_PushEvent(&pan);
-                    return interval;
-                }, nullptr);
-            }
-        }
-
-        if (hover) {
-            // The pointer is on the scroll bar, not on the host's screen
-            SDL_ShowCursor(SDL_ENABLE);
-            return true;
-        }
-        return false;
-    }
-
-    case SDL_MOUSEWHEEL:
-    {
-        if (!pannable || SDL_GetRelativeMouseMode()) {
-            return false;
-        }
-        int x, y;
-        SDL_GetMouseState(&x, &y);
-        if (!inRect(track, x, y)) {
-            return false;
-        }
-        const int steps = event.wheel.y != 0 ? -event.wheel.y : event.wheel.x;
-        beamPanByPixels(steps * track.w / 8);
-        return true;
-    }
-
-    case SDL_WINDOWEVENT:
-        if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
-            beamRenderScroll();
-        }
-        else if (event.window.event == SDL_WINDOWEVENT_LEAVE || event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-            m_BeamEdgeDirection = 0;
-            if (m_BeamEdgeTimer != 0) {
-                SDL_RemoveTimer(m_BeamEdgeTimer);
-                m_BeamEdgeTimer = 0;
-            }
-        }
-        return false;
-    }
-
-    return false;
-}
-
-// Beam: stream size, frame rate and bitrate for a screen. "All screens" comes at the
-// window's height and as wide as the host's desktop (it scrolls sideways); the virtual
-// screen is streamed at its own size and refresh rate; other screens as in the settings.
-BeamStreamSize Session::beamStreamSize(bool panorama, int panoramaWidth, int panoramaHeight,
-                                       int fixedWidth, int fixedHeight, int fixedFps) const
+// Beam: stream size, frame rate and bitrate for a screen. The virtual screen is streamed
+// at its own size and refresh rate; other screens as in the settings.
+BeamStreamSize Session::beamStreamSize(int fixedWidth, int fixedHeight, int fixedFps) const
 {
     BeamStreamSize size = {m_Preferences->width, m_Preferences->height, m_Preferences->fps, m_Preferences->bitrateKbps};
 
-    if (panorama && panoramaWidth > 0 && panoramaHeight > 0) {
-        int height = qMin(m_Preferences->height, panoramaHeight);
-        int width = (int)qRound((double)panoramaWidth * height / panoramaHeight);
-        if (width > 4096) {
-            // The widest picture every H.264 decoder takes
-            height = (int)qRound((double)panoramaHeight * 4096 / panoramaWidth);
-            width = 4096;
-        }
-        fixedWidth = width & ~1;
-        fixedHeight = height & ~1;
-    }
     if (fixedWidth > 0 && fixedHeight > 0) {
         size.width = fixedWidth;
         size.height = fixedHeight;
@@ -914,19 +655,9 @@ BeamStreamSize Session::beamStreamSize(bool panorama, int panoramaWidth, int pan
     return size;
 }
 
-BeamStreamSize Session::beamStreamSizeFor(const NvApp& display) const
-{
-    if (display.beamVirtual) {
-        return beamStreamSize(false, 0, 0, m_Preferences->beamVirtualWidth, m_Preferences->beamVirtualHeight,
-                              m_Preferences->beamVirtualFps);
-    }
-    return beamStreamSize(display.beamAll, display.beamWidth, display.beamHeight, 0, 0, 0);
-}
-
 void Session::beamApplyStreamSize()
 {
-    const BeamStreamSize size = beamStreamSize(m_BeamPanorama, m_BeamPanoramaWidth, m_BeamPanoramaHeight,
-                                               m_BeamStreamWidth, m_BeamStreamHeight, m_BeamStreamFps);
+    const BeamStreamSize size = beamStreamSize(m_BeamStreamWidth, m_BeamStreamHeight, m_BeamStreamFps);
     m_StreamConfig.width = size.width;
     m_StreamConfig.height = size.height;
     m_StreamConfig.fps = size.fps;
@@ -941,33 +672,15 @@ void Session::beamSetTarget(const NvApp& display)
     m_App = display;
     m_BeamDisplayAppId = display.id;
 
-    m_BeamPanorama = display.beamAll && display.beamWidth > 0 && display.beamHeight > 0;
-    m_BeamPanoramaWidth = display.beamWidth;
-    m_BeamPanoramaHeight = display.beamHeight;
     m_BeamStreamWidth = display.beamVirtual ? m_Preferences->beamVirtualWidth : 0;
     m_BeamStreamHeight = display.beamVirtual ? m_Preferences->beamVirtualHeight : 0;
     m_BeamStreamFps = display.beamVirtual ? m_Preferences->beamVirtualFps : 0;
     beamApplyStreamSize();
 
-    // Scrolling starts over at the left edge, and only if the new picture scrolls
-    m_BeamPan = 0.0f;
-    m_BeamPanVersion++;
-    m_BeamPanSupported = false;
-    m_BeamScrollHover = false;
-    m_BeamScrollDragging = false;
-    m_BeamEdgeDirection = 0;
-    if (m_BeamEdgeTimer != 0) {
-        SDL_RemoveTimer(m_BeamEdgeTimer);
-        m_BeamEdgeTimer = 0;
-    }
-    m_BeamScrollShown = false;
-    m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, nullptr);
-
     m_InputHandler->setStreamSize(m_StreamConfig.width, m_StreamConfig.height);
-    m_InputHandler->setAbsoluteMouseMode(m_BeamPanorama || m_Preferences->absoluteMouseMode);
 }
 
-// Beam: "Экран 2" / the scroll hint once the picture of another screen is up
+// Beam: "Экран 2" once the picture of another screen is up
 static void pushBeamSwitchHint()
 {
     SDL_AddTimer(1000, [](Uint32, void*) -> Uint32 {
@@ -1011,9 +724,8 @@ public:
 
 void Session::beamRestream(const NvApp& display, const QString& label)
 {
-    // The other screen needs another frame rate, or the server cannot change the stream
-    // size in the session (older versions). The window stays: only the stream is
-    // started again, like after a lost render device.
+    // The other screen streams at another size or frame rate (the virtual screen). The
+    // window stays: only the stream is started again, like after a lost render device.
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: reconnecting for %s", label.toUtf8().constData());
 
     // Nothing stays held on the host from the old stream
@@ -1050,59 +762,6 @@ bool Session::beamRestreamFinished(bool success)
     SDL_PushEvent(&reset);
 
     pushBeamSwitchHint();
-    return true;
-}
-
-void Session::beamResizeFinished(bool switched, int firstFrame)
-{
-    if (!switched) {
-        m_BeamResizePending = false;
-        LiRequestIdrFrame();
-        return;
-    }
-
-    if (firstFrame < 0) {
-        // An older server switched the screen but kept the stream size: start the stream
-        // again at the new size (in this window)
-        m_BeamResizePending = false;
-        beamRestream(m_BeamSwitchTarget, m_BeamSwitchLabel);
-        return;
-    }
-
-    // Frames of the old size must not reach the decoder of the new one: from here on
-    // the decoder takes frames from the first IDR frame at the new size
-    SDL_LockMutex(m_DecoderLock);
-    delete m_VideoDecoder;
-    m_VideoDecoder = nullptr;
-    m_BeamResizeFirstFrame = firstFrame;
-    m_BeamWaitIdr = true;
-    m_BeamResizePending = false;
-    SDL_UnlockMutex(m_DecoderLock);
-
-    // No decoder exists until the reset below, so the renderer reads none of this meanwhile
-    beamSetTarget(m_BeamSwitchTarget);
-    m_ActiveVideoWidth = m_StreamConfig.width;
-    m_ActiveVideoHeight = m_StreamConfig.height;
-
-    // Create the decoder at the new size; it asks for an IDR frame
-    SDL_Event reset = {};
-    reset.type = SDL_RENDER_DEVICE_RESET;
-    SDL_PushEvent(&reset);
-
-    pushBeamSwitchHint();
-}
-
-bool Session::beamAcceptFrame(const DECODE_UNIT* du)
-{
-    if (m_BeamResizePending) {
-        return false;
-    }
-    if (m_BeamWaitIdr) {
-        if ((int)(du->frameNumber - m_BeamResizeFirstFrame) < 0 || du->frameType != FRAME_TYPE_IDR) {
-            return false;
-        }
-        m_BeamWaitIdr = false;
-    }
     return true;
 }
 
@@ -1163,37 +822,6 @@ private:
     QString m_SuccessText;
     bool m_Quiet;
 };
-
-void Session::beamResize(const NvApp& display, const QString& label, const BeamStreamSize& size)
-{
-    // The server switches the screen and starts its encoder over at the new size, in
-    // this session. Meanwhile the decoder gets nothing, so the last picture stays.
-    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: %s at %dx%d in this session",
-                label.toUtf8().constData(), size.width, size.height);
-    m_BeamResizePending = true;
-    m_BeamSwitchTarget = display;
-    m_BeamSwitchLabel = label;
-
-    const int appId = display.id;
-    const bool isVirtual = display.beamVirtual;
-    const BeamStreamSize virtualMode = {m_Preferences->beamVirtualWidth, m_Preferences->beamVirtualHeight,
-                                        m_Preferences->beamVirtualFps, 0};
-    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [appId, size, isVirtual, virtualMode](NvHTTP& http) {
-        SDL_Event done = {};
-        done.type = SDL_USEREVENT;
-        done.user.code = SDL_CODE_BEAM_RESIZE_DONE;
-        try {
-            const int firstFrame = http.beamSwitchDisplay(appId, &size, isVirtual ? &virtualMode : nullptr);
-            done.user.data1 = (void*)(intptr_t)firstFrame;
-            done.user.data2 = (void*)1;
-            SDL_PushEvent(&done);
-        } catch (...) {
-            // Refused: the stream goes on as it was; the reason is shown over the video
-            SDL_PushEvent(&done);
-            throw;
-        }
-    }, QString()));
-}
 
 bool Session::beamClipboardEnabled() const
 {
@@ -1346,49 +974,40 @@ void Session::beamSwitchDisplay(int number)
 
     for (int i = 0; i < displays.size(); i++) {
         const NvApp& display = displays.at(i);
-        // Servers before "all screens" sent no numbers: fall back to the list order
+        // Servers that send no numbers: the list order
         const int displayNumber = display.beamNumber > 0 ? display.beamNumber : i + 1;
-        if (number == 0 ? display.beamAll : (!display.beamAll && displayNumber == number)) {
-            beamSwitchToApp(display.id, display.beamAll ? QString("Все экраны") : QString("Экран %1").arg(number));
+        if (!display.beamVirtual && displayNumber == number) {
+            beamSwitchToApp(display.id, QString("Экран %1").arg(number));
             return;
         }
     }
 
-    beamShowMessage(number == 0 ? QString("Режим «Все экраны» доступен при двух и более экранах")
-                                : QString("Экрана %1 нет").arg(number));
+    beamShowMessage(QString("Экрана %1 нет").arg(number));
 }
 
 void Session::beamSwitchToApp(int appId, const QString& label)
 {
-    if (m_BeamRestreamThread != nullptr || m_BeamResizePending) {
+    if (m_BeamRestreamThread != nullptr) {
         // Still busy with the previous choice
         return;
     }
 
-    // "All screens" and the virtual screen have their own stream size: going to or from
-    // them changes the stream size in the session (the server's encoder starts over).
-    // Between ordinary screens the capture just switches.
+    // The virtual screen streams at its own size and refresh rate: going to or from it
+    // starts the stream again in this window. Between ordinary screens the capture just
+    // switches (a screen of another size is scaled into the stream).
     const QVector<NvApp> displays = beamDisplays();
     const NvApp* target = nullptr;
-    bool currentSpecial = false;
+    bool currentVirtual = false;
     for (const NvApp& app : displays) {
         if (app.id == appId) {
             target = &app;
         }
         if (app.id == m_BeamDisplayAppId) {
-            currentSpecial = app.beamAll || app.beamVirtual;
+            currentVirtual = app.beamVirtual;
         }
     }
-    if (target != nullptr && appId != m_BeamDisplayAppId &&
-            (target->beamAll || target->beamVirtual || currentSpecial || m_BeamPanorama)) {
-        const BeamStreamSize size = beamStreamSizeFor(*target);
-        if (size.fps != m_StreamConfig.fps) {
-            // The frame rate is fixed for a session (a virtual screen at another rate)
-            beamRestream(*target, label);
-        }
-        else {
-            beamResize(*target, label, size);
-        }
+    if (target != nullptr && appId != m_BeamDisplayAppId && (target->beamVirtual || currentVirtual)) {
+        beamRestream(*target, label);
         return;
     }
 
@@ -1484,8 +1103,7 @@ void Session::beamRenderBar()
         const NvApp& display = displays.at(i);
         BeamBar::Button button;
         button.action = display.id;
-        button.label = display.beamAll ? QString("Все экраны")
-                     : display.beamVirtual ? QString("Виртуальный %1").arg(m_Preferences->beamVirtualHeight >= 2160 ? QString("4K") : QString("%1p").arg(m_Preferences->beamVirtualHeight))
+        button.label = display.beamVirtual ? QString("Виртуальный %1").arg(m_Preferences->beamVirtualHeight >= 2160 ? QString("4K") : QString("%1p").arg(m_Preferences->beamVirtualHeight))
                      : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
         button.active = display.id == m_BeamDisplayAppId;
         buttons.append(button);
@@ -1615,16 +1233,16 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
             return false;
         }
 
-        // While the bar is open from the hotkey: 1..9 pick a screen, 0 all screens, Esc closes
+        // While the bar is open from the hotkey: 1..9 pick a screen, Esc closes
         const SDL_Scancode scancode = event.key.keysym.scancode;
-        const bool digit = scancode >= SDL_SCANCODE_1 && scancode <= SDL_SCANCODE_0;
+        const bool digit = scancode >= SDL_SCANCODE_1 && scancode <= SDL_SCANCODE_9;
         if (scancode != SDL_SCANCODE_ESCAPE && !digit) {
             return false;
         }
         if (event.type == SDL_KEYDOWN && !event.key.repeat) {
             beamHideBar();
             if (digit) {
-                beamSwitchDisplay(scancode == SDL_SCANCODE_0 ? 0 : scancode - SDL_SCANCODE_1 + 1);
+                beamSwitchDisplay(scancode - SDL_SCANCODE_1 + 1);
             }
         }
         return true;
@@ -2432,9 +2050,8 @@ void Session::getWindowDimensions(int& x, int& y,
         }
     }
 
-    // Beam: a wide "all screens" picture scrolls inside a window of the usual size
-    const int baseWidth = m_BeamPanorama ? m_Preferences->width : m_StreamConfig.width;
-    const int baseHeight = m_BeamPanorama ? m_Preferences->height : m_StreamConfig.height;
+    const int baseWidth = m_StreamConfig.width;
+    const int baseHeight = m_StreamConfig.height;
 
     SDL_Rect usableBounds;
     if (SDL_GetDisplayUsableBounds(displayIndex, &usableBounds) == 0) {
@@ -2892,10 +2509,6 @@ void Session::start()
     // NB: m_InputHandler must be initialize before starting the connection.
     m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height);
     m_InputHandler->setViewOnly(m_BeamViewOnly);
-    if (m_BeamPanorama) {
-        // Beam: a panned picture needs the pointer to map to it directly
-        m_InputHandler->setAbsoluteMouseMode(true);
-    }
 
     // Beam: as they are before LiStartConnection() fills them in, for starting the
     // stream again in this window (another screen)
@@ -3175,9 +2788,8 @@ void Session::exec()
             }
         }
 
-        // Beam: the scroll bar of "all screens" and the screen switcher take the
-        // mouse and a few keys while they are in use
-        if (beamScrollHandleEvent(event) || beamBarHandleEvent(event)) {
+        // Beam: the screen switcher takes the mouse and a few keys while it is open
+        if (beamBarHandleEvent(event)) {
             continue;
         }
 
@@ -3212,17 +2824,13 @@ void Session::exec()
                 }
                 break;
             case SDL_CODE_BEAM_HINT:
-                if (m_BeamPanorama && m_BeamPanSupported) {
-                    beamShowMessage("Все экраны: полоса прокрутки внизу, край окна или Ctrl+Alt+Shift+← →", 6000);
-                }
-                else if (event.user.data1 != nullptr) {
+                if (event.user.data1 != nullptr) {
                     // After going to a screen of another stream size
                     beamShowMessage(m_BeamSwitchLabel);
                 }
                 else {
                     beamShowMessage("Экраны и управление: Ctrl+Alt+Shift+B", 5000);
                 }
-                beamRenderScroll();
                 break;
             case SDL_CODE_BEAM_RESTREAM_DONE:
                 // (A late event of an earlier session has nothing to finish)
@@ -3230,18 +2838,8 @@ void Session::exec()
                     goto DispatchDeferredCleanup;
                 }
                 break;
-            case SDL_CODE_BEAM_RESIZE_DONE:
-                if (m_BeamResizePending) {
-                    beamResizeFinished(event.user.data2 != nullptr, (int)(intptr_t)event.user.data1);
-                }
-                break;
             case SDL_CODE_BEAM_CLIPBOARD:
                 beamClipboardArrived((QString*)event.user.data1, (quint32)(uintptr_t)event.user.data2);
-                break;
-            case SDL_CODE_BEAM_EDGE_PAN:
-                if (m_BeamEdgeDirection != 0) {
-                    beamPanByPixels(m_BeamEdgeDirection * qMax(8, (int)(14 * beamUiScale())));
-                }
                 break;
             case SDL_CODE_GAMECONTROLLER_RUMBLE:
                 m_InputHandler->rumble((uint16_t)(uintptr_t)event.user.data1,
@@ -3580,13 +3178,8 @@ DispatchDeferredCleanup:
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 
-    // Beam: close the screen switcher and the scroll bar
+    // Beam: close the screen switcher
     beamHideBar(false);
-    if (m_BeamEdgeTimer != 0) {
-        SDL_RemoveTimer(m_BeamEdgeTimer);
-        m_BeamEdgeTimer = 0;
-    }
-    m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamScroll, nullptr);
     delete m_BeamBar;
     m_BeamBar = nullptr;
 

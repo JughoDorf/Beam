@@ -188,9 +188,6 @@ public:
     // only the client's own hotkeys work.
     void setViewOnly(bool viewOnly);
 
-    // Beam: map the pointer onto the picture directly (used while "all screens" is panned)
-    void setAbsoluteMouseMode(bool enabled);
-
     // Beam: the stream was started again with another size (another screen)
     void setStreamSize(int width, int height);
 

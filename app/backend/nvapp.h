@@ -17,7 +17,6 @@ public:
                 hidden == other.hidden &&
                 directLaunch == other.directLaunch &&
                 beamNumber == other.beamNumber &&
-                beamAll == other.beamAll &&
                 beamModel == other.beamModel &&
                 beamWidth == other.beamWidth &&
                 beamHeight == other.beamHeight &&
@@ -51,8 +50,7 @@ public:
     bool directLaunch = false;
 
     // Beam: the "app" is a host display
-    int beamNumber = 0;     // 1-based, left to right; 0 for "all screens"
-    bool beamAll = false;   // every display composed into one picture
+    int beamNumber = 0;     // 1-based, left to right; 0 for the virtual screen
     QString beamModel;      // monitor model, e.g. "VG259QM" or "Встроенный экран"
     int beamWidth = 0;      // pixels
     int beamHeight = 0;
@@ -60,7 +58,7 @@ public:
     bool beamPrimary = false;
     int beamX = 0;          // position on the host's desktop
     int beamY = 0;
-    bool beamVirtual = false;  // 1280x720 virtual screen, created for the stream
+    bool beamVirtual = false;  // virtual screen, created for the stream
 };
 
 Q_DECLARE_METATYPE(NvApp)

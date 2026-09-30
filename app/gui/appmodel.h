@@ -20,7 +20,6 @@ class AppModel : public QAbstractListModel
         DirectLaunchRole,
         AppCollectorGameRole,
         BeamNumberRole,
-        BeamAllRole,
         BeamModelRole,
         BeamWidthRole,
         BeamHeightRole,

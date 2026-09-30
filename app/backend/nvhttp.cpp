@@ -260,29 +260,17 @@ NvHTTP::startApp(QString verb,
     rtspSessionUrl = getXmlString(response, "sessionUrl0");
 }
 
-int
-NvHTTP::beamSwitchDisplay(int appId, const BeamStreamSize* size, const BeamStreamSize* virtualMode)
+void
+NvHTTP::beamSwitchDisplay(int appId)
 {
-    QString args = "appid=" + QString::number(appId);
-    if (virtualMode != nullptr) {
-        args += QString("&width=%1&height=%2&fps=%3").arg(virtualMode->width).arg(virtualMode->height).arg(virtualMode->fps);
-    }
-    if (size != nullptr) {
-        args += QString("&streamwidth=%1&streamheight=%2&bitrate=%3").arg(size->width).arg(size->height).arg(size->bitrate);
-    }
-
     QString response =
             openConnectionToString(m_BaseUrlHttps,
                                    "beam/switch",
-                                   args,
+                                   "appid=" + QString::number(appId),
                                    REQUEST_TIMEOUT_MS);
 
     // Throws if the request failed
     verifyResponseStatus(response);
-
-    // Servers that change the stream size in the session name its first frame
-    const QString firstFrame = getXmlString(response, "beamframe");
-    return firstFrame.isEmpty() ? -1 : firstFrame.toInt();
 }
 
 void
@@ -327,19 +315,6 @@ NvHTTP::beamGetClipboard(QString& text, quint32& sequence)
     sequence = getXmlString(response, "seq").toUInt();
     text = QString::fromUtf8(QByteArray::fromBase64(getXmlString(response, "text64").toLatin1()));
     return !text.isEmpty();
-}
-
-QByteArray
-NvHTTP::beamGetSnapshot(int appId)
-{
-    QNetworkReply* reply = openConnection(m_BaseUrlHttps,
-                                          "beam/snapshot",
-                                          "appid=" + QString::number(appId),
-                                          REQUEST_TIMEOUT_MS,
-                                          NvLogLevel::NVLL_NONE);
-    const QByteArray jpeg = reply->readAll();
-    delete reply;
-    return jpeg;
 }
 
 quint32
@@ -424,6 +399,7 @@ NvHTTP::getAppList()
 
     QXmlStreamReader xmlReader(appxml);
     QVector<NvApp> apps;
+    QVector<int> allScreens;  // Beam: "all screens" of servers before 2.0, left out
     while (!xmlReader.atEnd()) {
         while (xmlReader.readNextStartElement()) {
             auto name = xmlReader.name();
@@ -461,7 +437,9 @@ NvHTTP::getAppList()
                     apps.last().beamNumber = xmlReader.readElementText().toInt();
                 }
                 else if (XML_NAME_EQUALS(name, "BeamAll")) {
-                    apps.last().beamAll = xmlReader.readElementText() == "1";
+                    if (xmlReader.readElementText() == "1") {
+                        allScreens.append(apps.size() - 1);
+                    }
                 }
                 else if (XML_NAME_EQUALS(name, "BeamName")) {
                     apps.last().beamModel = xmlReader.readElementText();
@@ -491,6 +469,9 @@ NvHTTP::getAppList()
         }
     }
 
+    for (int i = allScreens.size() - 1; i >= 0; i--) {
+        apps.removeAt(allScreens[i]);
+    }
     return apps;
 }
 
