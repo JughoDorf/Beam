@@ -8,6 +8,7 @@
 // standard includes
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
 #include <utility>
 #include <string>
@@ -38,6 +39,7 @@
 #include "uuid.h"
 #include "video.h"
 #include "zwpad.h"
+#include "src/beam/displays.h"
 #include "src/beam/users.h"
 
 #ifdef _WIN32
@@ -190,6 +192,8 @@ namespace nvhttp {
     }
     return perm;
   }
+
+  int beam_current_display_app_id();
 
   /**
    * @brief Beam: whether two certificates in PEM form are the same certificate.
@@ -1143,14 +1147,14 @@ namespace nvhttp {
     tree.put("root.PairStatus", pair_status);
 
     if constexpr (std::is_same_v<SunshineHTTPS, T>) {
-      int current_appid = proc::proc.running();
-      // When input only mode is enabled, the only resume method should be launching the same app again.
-      if (config::input.enable_input_only_mode && current_appid != proc::input_only_app_id) {
-        current_appid = 0;
+      // Beam: every connection starts or joins the desktop stream with a launch request,
+      // so the client never asks to resume or quit an application
+      tree.put("root.currentgame", 0);
+      tree.put("root.currentgameuuid", "");
+      tree.put("root.state", "SUNSHINE_SERVER_FREE");
+      if (!get_verified_cert(request)->beam_guest) {
+        tree.put("root.BeamDisplay", beam_current_display_app_id());
       }
-      tree.put("root.currentgame", current_appid);
-      tree.put("root.currentgameuuid", proc::proc.get_running_app_uuid());
-      tree.put("root.state", current_appid > 0 ? "SUNSHINE_SERVER_BUSY" : "SUNSHINE_SERVER_FREE");
     } else {
       tree.put("root.currentgame", 0);
       tree.put("root.currentgameuuid", "");
@@ -1242,6 +1246,93 @@ namespace nvhttp {
     };
   }
 
+
+  /**
+   * @brief Beam: the account whose rights a device has.
+   * @details A device logged in as a Beam user has that user's rights and allowed screens.
+   *          One paired by PIN (Moonlight) is treated as a user with its device permissions
+   *          and every screen.
+   */
+  beam::users::user_t beam_user_of(const crypto::named_cert_t &named_cert) {
+    if (!named_cert.beam_user.empty()) {
+      if (auto user = beam::users::find(named_cert.beam_user)) {
+        return *user;
+      }
+    }
+    beam::users::user_t user;
+    user.name = named_cert.name;
+    user.control = !!(named_cert.perm & PERM::_all_inputs);
+    user.enabled = !!(named_cert.perm & PERM::_allow_view);
+    return user;
+  }
+
+  /**
+   * @brief Beam: the one "application" behind every screen: the desktop, no program.
+   * @details It ends with the last stream (terminate on pause), which also removes a
+   *          virtual screen and restores the display settings.
+   *
+   * @param virtual_screen Whether Apollo creates a virtual screen for it.
+   */
+  proc::ctx_t beam_desktop_ctx(bool virtual_screen) {
+    proc::ctx_t ctx;
+    ctx.idx = "0";
+    ctx.uuid = virtual_screen ? "BEAM-VIRTUAL-SCREEN" : "BEAM-DESKTOP";
+    ctx.name = virtual_screen ? "Виртуальный экран" : "Рабочий стол";
+    ctx.id = std::to_string(beam::displays::app_id_of(ctx.uuid));
+    ctx.virtual_display = virtual_screen;
+    ctx.virtual_display_primary = true;
+    ctx.scale_factor = 100;
+    ctx.use_app_identity = false;
+    ctx.per_client_app_identity = false;
+    ctx.allow_client_commands = false;
+    ctx.terminate_on_pause = true;
+    ctx.elevated = false;
+    ctx.auto_detach = true;
+    ctx.wait_all = false;
+    ctx.exit_timeout = 5s;
+    return ctx;
+  }
+
+  /**
+   * @brief Beam: why switching the shared capture to a screen is not allowed, or empty.
+   * @details All streams share one capture, so a switch changes the picture for everyone
+   *          connected: it is refused when another connected user may not see that screen.
+   */
+  std::string beam_display_change_error(const beam::displays::display_t &display, const crypto::named_cert_t &requester) {
+    if (video::beam_current_display() == display.capture_name) {
+      return {};
+    }
+    for (const auto &uuid : rtsp_stream::get_all_session_uuids()) {
+      if (uuid == requester.uuid) {
+        continue;
+      }
+      for (const auto &named_cert_p : client_root.named_devices) {
+        if (named_cert_p->uuid == uuid && !beam::displays::allowed(beam_user_of(*named_cert_p), display)) {
+          return "Этот экран недоступен другому подключённому пользователю ("s + named_cert_p->name + ")";
+        }
+      }
+    }
+    return {};
+  }
+
+  /**
+   * @brief Beam: the app ID of the screen streamed now, 0 when nothing is streamed.
+   */
+  int beam_current_display_app_id() {
+    if (proc::proc.running() <= 0) {
+      return 0;
+    }
+    if (proc::proc.virtual_display) {
+      return beam::displays::app_id_of(beam::displays::VIRTUAL_ID);
+    }
+    if (const auto current = video::beam_current_display(); !current.empty()) {
+      if (const auto display = beam::displays::find_capture(current)) {
+        return display->app_id;
+      }
+    }
+    return 0;
+  }
+
   void applist(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
@@ -1261,6 +1352,33 @@ namespace nvhttp {
 
     auto named_cert_p = get_verified_cert(request);
     if (!!(named_cert_p->perm & PERM::_all_actions)) {
+      // Beam: the screens the device's user may see, instead of the applications
+      const auto user = beam_user_of(*named_cert_p);
+      for (const auto &display : beam::displays::list_for(user)) {
+        pt::ptree app;
+        app.put("IsHdrSupported"s, video::active_hevc_mode >= 3 ? 1 : 0);
+        if (display.is_virtual) {
+          // Created at the resolution and frame rate the client asks for
+          app.put("AppTitle"s, display.name);
+          app.put("BeamVirtual", 1);
+        } else {
+          app.put("AppTitle"s, std::format("{}. {} ({}×{}){}", display.number, display.name, display.width, display.height, display.primary ? ", основной" : ""));
+        }
+        app.put("ID", display.app_id);
+        app.put("UUID", "");
+        app.put("IDX", display.number);
+        app.put("BeamNumber", display.number);
+        app.put("BeamName", display.name);
+        app.put("BeamWidth", display.width);
+        app.put("BeamHeight", display.height);
+        app.put("BeamRefresh", display.refresh);
+        app.put("BeamPrimary", display.primary ? 1 : 0);
+        app.put("BeamX", display.x);
+        app.put("BeamY", display.y);
+        apps.push_back(std::make_pair("App", std::move(app)));
+      }
+      return;
+
       auto current_appid = proc::proc.running();
       auto should_hide_inactive_apps = config::input.enable_input_only_mode && current_appid > 0 && current_appid != proc::input_only_app_id;
 
@@ -1340,12 +1458,53 @@ namespace nvhttp {
 
     auto appid_str = get_arg(args, "appid", "0");
     auto appuuid_str = get_arg(args, "appuuid", "");
+    auto named_cert_p = get_verified_cert(request);
+
+    // Beam: the client launches a screen; behind every screen runs one "application",
+    // the desktop (with a virtual screen for that one)
+    std::optional<proc::ctx_t> beam_ctx;
+    std::optional<beam::displays::display_t> beam_display;
+    if (auto display = beam::displays::find_app((int) util::from_view(appid_str))) {
+      if (!beam::displays::allowed(beam_user_of(*named_cert_p), *display)) {
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 403);
+        tree.put("root.<xmlattr>.status_message", "Нет доступа к этому экрану");
+        return;
+      }
+      if (!display->is_virtual) {
+        if (const auto error = beam_display_change_error(*display, *named_cert_p); !error.empty()) {
+          tree.put("root.resume", 0);
+          tree.put("root.<xmlattr>.status_code", 409);
+          tree.put("root.<xmlattr>.status_message", error);
+          return;
+        }
+      }
+      beam_ctx = beam_desktop_ctx(display->is_virtual);
+      beam_display = display;
+      appid_str = beam_ctx->id;
+      appuuid_str = beam_ctx->uuid;
+
+      // The other kind of screen may still be up from a stream that just ended: it goes
+      const auto running = proc::proc.running();
+      if (running > 0 && std::to_string(running) != beam_ctx->id && proc::proc.get_running_app_uuid().starts_with("BEAM-")) {
+        if (rtsp_stream::session_count() == 0) {
+          proc::proc.terminate();
+        } else {
+          tree.put("root.resume", 0);
+          tree.put("root.<xmlattr>.status_code", 409);
+          tree.put("root.<xmlattr>.status_message",
+                   display->is_virtual ? "Виртуальный экран недоступен, пока идёт трансляция мониторов"
+                                       : "Мониторы недоступны, пока идёт трансляция виртуального экрана");
+          return;
+        }
+      }
+    }
+
     auto appid = util::from_view(appid_str);
     auto current_appid = proc::proc.running();
     auto current_app_uuid = proc::proc.get_running_app_uuid();
     bool is_input_only = config::input.enable_input_only_mode && (appid == proc::input_only_app_id || (appuuid_str == REMOTE_INPUT_UUID));
 
-    auto named_cert_p = get_verified_cert(request);
     auto perm = PERM::launch;
 
     BOOST_LOG(verbose) << "Launching app [" << appid_str << "] with UUID [" << appuuid_str << "]";
@@ -1416,6 +1575,15 @@ namespace nvhttp {
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, is_input_only, args, named_cert_p);
 
+    if (beam_ctx) {
+      // Beam: "only watch" chosen in the client: no input and nothing into the clipboard
+      if (get_arg(args, "beamview", "0") == "1"sv) {
+        launch_session->perm = launch_session->perm & ~(PERM::_all_inputs | PERM::clipboard_set);
+      }
+      launch_session->virtual_display = beam_display->is_virtual;
+      video::beam_request_display(beam_display->is_virtual ? std::string {} : beam_display->capture_name);
+    }
+
     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
     if (!launch_session->rtsp_cipher && encryption_mode == config::ENCRYPTION_MODE_MANDATORY) {
       BOOST_LOG(error) << "Rejecting client that cannot comply with mandatory encryption requirement"sv;
@@ -1467,6 +1635,22 @@ namespace nvhttp {
 
             return;
           }
+        }
+      } else if (beam_ctx) {
+        launch_session->client_do_cmds.clear();
+        launch_session->client_undo_cmds.clear();
+
+        auto err = proc::proc.execute(*beam_ctx, launch_session);
+        if (err) {
+          tree.put("root.<xmlattr>.status_code", err);
+          tree.put(
+            "root.<xmlattr>.status_message",
+            err == 503
+            ? "Не удалось начать захват экрана или кодирование видео. Подключён и включён ли монитор?"
+            : "Не удалось открыть экран");
+          tree.put("root.gamesession", 0);
+
+          return;
         }
       } else {
         const auto& apps = proc::proc.get_apps();
@@ -1658,15 +1842,100 @@ namespace nvhttp {
     tree.put("root.cancel", 1);
     tree.put("root.<xmlattr>.status_code", 200);
 
-    rtsp_stream::terminate_sessions();
+    // Beam: only this device's stream ends; the desktop ends with the last one
+    find_and_stop_session(named_cert_p->uuid, true);
+  }
 
-    if (proc::proc.running() > 0) {
-      proc::proc.terminate();
+  /**
+   * @brief Beam: write a status-only XML reply.
+   */
+  void beam_reply(resp_https_t response, int status, const std::string &message = {}) {
+    pt::ptree tree;
+    tree.put("root.<xmlattr>.status_code", status);
+    if (!message.empty()) {
+      tree.put("root.<xmlattr>.status_message", message);
+    }
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+    response->write(data.str());
+    response->close_connection_after_response = true;
+  }
+
+  /**
+   * @brief Beam: switch the shared capture to another monitor during a stream (`appid`).
+   * @details The virtual screen is not switched to here: the client starts the stream
+   *          again for it (and back from it).
+   */
+  void beam_switch(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    const auto user = beam_user_of(*named_cert_p);
+    auto args = request->parse_query_string();
+    const auto display = beam::displays::find_app((int) util::from_view(get_arg(args, "appid", "0")));
+    if (!display) {
+      beam_reply(response, 404, "Экран не найден");
+      return;
+    }
+    if (!beam::displays::allowed(user, *display)) {
+      beam_reply(response, 403, "Нет доступа к этому экрану");
+      return;
+    }
+    if (display->is_virtual || proc::proc.virtual_display) {
+      beam_reply(response, 409, "Виртуальный экран открывается новым подключением");
+      return;
+    }
+    if (const auto error = beam_display_change_error(*display, *named_cert_p); !error.empty()) {
+      beam_reply(response, 409, error);
+      return;
     }
 
-    // The config needs to be reverted regardless of whether "proc::proc.terminate()" was called or not.
-    display_device::revert_configuration();
+    video::beam_request_display(display->capture_name);
+    BOOST_LOG(info) << "Beam: ["sv << user.name << "] switched to "sv << display->capture_name;
+
+    pt::ptree tree;
+    tree.put("root.<xmlattr>.status_code", 200);
+    tree.put("root.display", display->app_id);
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+    response->write(data.str());
+    response->close_connection_after_response = true;
   }
+
+  /**
+   * @brief Beam: turn control on or off for this device's stream (`view=0|1`).
+   */
+  void beam_mode(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    auto named_cert_p = get_verified_cert(request);
+    auto args = request->parse_query_string();
+    const bool view = get_arg(args, "view", "1") == "1"sv;
+    if (!view && !(named_cert_p->perm & PERM::_all_inputs)) {
+      beam_reply(response, 403, "Нет права управления этим компьютером");
+      return;
+    }
+
+    auto perm = named_cert_p->perm;
+    if (view) {
+      perm = perm & ~(PERM::_all_inputs | PERM::clipboard_set);
+    }
+    find_and_udpate_session_info(named_cert_p->uuid, named_cert_p->name, perm);
+    BOOST_LOG(info) << "Beam: ["sv << named_cert_p->name << "] input "sv << (view ? "off"sv : "on"sv);
+    beam_reply(response, 200);
+  }
+
+  /**
+   * @brief Beam: forget this device (log out); its stream ends.
+   */
+  void beam_logout(resp_https_t response, req_https_t request) {
+    print_req<SunshineHTTPS>(request);
+
+    const auto uuid = get_verified_cert(request)->uuid;
+    beam_reply(response, 200);
+    unpair_client(uuid);
+  }
+
 
   void appasset(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
@@ -1911,6 +2180,9 @@ namespace nvhttp {
     https_server.resource["^/cancel$"]["GET"] = beam_paired_only(cancel);
     https_server.resource["^/actions/clipboard$"]["GET"] = beam_paired_only(getClipboard);
     https_server.resource["^/actions/clipboard$"]["POST"] = beam_paired_only(setClipboard);
+    https_server.resource["^/beam/switch$"]["GET"] = beam_paired_only(beam_switch);
+    https_server.resource["^/beam/mode$"]["GET"] = beam_paired_only(beam_mode);
+    https_server.resource["^/beam/logout$"]["GET"] = beam_paired_only(beam_logout);
 
     https_server.config.reuse_address = true;
     https_server.config.address = net::af_to_any_address_string(address_family);

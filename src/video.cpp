@@ -3,9 +3,11 @@
  * @brief Definitions for video.
  */
 // standard includes
+#include <algorithm>
 #include <atomic>
 #include <bitset>
 #include <list>
+#include <mutex>
 #include <thread>
 
 // lib includes
@@ -1082,6 +1084,58 @@ namespace video {
    * @param display_names The list of display names to repopulate.
    * @param current_display_index The current display index or -1 if not yet known.
    */
+  namespace {
+    std::mutex beam_display_mutex;
+    std::string beam_requested_display;  ///< Screen the Beam client asked for (capture name).
+    std::string beam_active_display;  ///< Screen captured now, empty while capture is idle.
+
+    std::string beam_requested() {
+      std::lock_guard lock {beam_display_mutex};
+      return beam_requested_display;
+    }
+
+    void beam_set_active(const std::string &name) {
+      std::lock_guard lock {beam_display_mutex};
+      beam_active_display = name;
+    }
+
+    /**
+     * @brief Resolve a value of the switch_display event to a display index.
+     * @details Non-negative values are indices (Ctrl+Alt+Shift+F-keys in Moonlight);
+     *          a negative one means "the screen the Beam client asked for".
+     */
+    int beam_switch_index(int value, const std::vector<std::string> &display_names, int current) {
+      if (value >= 0) {
+        return std::clamp(value, 0, (int) display_names.size() - 1);
+      }
+      const auto requested = beam_requested();
+      for (int x = 0; x < (int) display_names.size(); ++x) {
+        if (display_names[x] == requested) {
+          return x;
+        }
+      }
+      BOOST_LOG(warning) << "Beam: requested display ["sv << requested << "] is not available"sv;
+      return std::clamp(current, 0, (int) display_names.size() - 1);
+    }
+  }  // namespace
+
+  void beam_request_display(const std::string &capture_name) {
+    bool switch_running;
+    {
+      std::lock_guard lock {beam_display_mutex};
+      beam_requested_display = capture_name;
+      switch_running = !capture_name.empty() && !beam_active_display.empty() && beam_active_display != capture_name;
+    }
+    if (switch_running) {
+      mail::man->event<int>(mail::switch_display)->raise(-1);
+    }
+  }
+
+  std::string beam_current_display() {
+    std::lock_guard lock {beam_display_mutex};
+    return beam_active_display;
+  }
+
   void refresh_displays(platf::mem_type_e dev_type, std::vector<std::string> &display_names, int &current_display_index, std::string &preferred_display_name) {
     // It is possible that the output name may be empty even if it wasn't before (device disconnected) or vice-versa
     const auto output_name { display_device::map_output_name(config::video.output_name) };
@@ -1170,6 +1224,10 @@ namespace video {
     std::vector<std::string> display_names;
     int display_p = -1;
     std::shared_ptr<platf::display_t> disp;
+    // Beam: the screen the client asked for, unless Apollo created a virtual screen for the stream
+    if (const auto requested = beam_requested(); !requested.empty() && !proc::proc.virtual_display) {
+      proc::proc.display_name = requested;
+    }
     if (!proc::proc.display_name.empty()) {
       disp = platf::display(encoder.platform_formats->dev_type, proc::proc.display_name, capture_ctxs.front().config);
     }
@@ -1186,6 +1244,10 @@ namespace video {
     }
 
     display_wp = disp;
+    beam_set_active(proc::proc.display_name);
+    auto beam_idle_guard = util::fail_guard([]() {
+      beam_set_active({});
+    });
 
     constexpr auto capture_buffer_size = 12;
     std::list<std::shared_ptr<platf::img_t>> imgs(capture_buffer_size);
@@ -1373,13 +1435,14 @@ namespace video {
 
               // Process any pending display switch with the new list of displays
               if (switch_display_event->peek()) {
-                display_p = std::clamp(*switch_display_event->pop(), 0, (int) display_names.size() - 1);
+                display_p = beam_switch_index(*switch_display_event->pop(), display_names, display_p);
               }
 
               // reset_display() will sleep between retries
               reset_display(disp, encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
               if (disp) {
                 proc::proc.display_name = display_names[display_p];
+                beam_set_active(display_names[display_p]);
                 break;
               }
             }
@@ -2204,7 +2267,7 @@ namespace video {
 
       // Process any pending display switch with the new list of displays
       if (switch_display_event->peek()) {
-        display_p = std::clamp(*switch_display_event->pop(), 0, (int) display_names.size() - 1);
+        display_p = beam_switch_index(*switch_display_event->pop(), display_names, display_p);
       }
 
       // reset_display() will sleep between retries

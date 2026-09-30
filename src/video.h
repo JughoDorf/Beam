@@ -350,6 +350,17 @@ namespace video {
   bool validate_encoder(encoder_t &encoder, bool expect_failure);
 
   /**
+   * @brief Beam: capture this screen (capture name) from now on; switches a running capture.
+   * @param capture_name Capture selector of the screen; empty lets Apollo choose.
+   */
+  void beam_request_display(const std::string &capture_name);
+
+  /**
+   * @brief Beam: the screen captured now, empty while capture is idle.
+   */
+  std::string beam_current_display();
+
+  /**
    * @brief Check if we can allow probing for the encoders.
    * @return True if there should be no issues with the probing, false if we should prevent it.
    */
