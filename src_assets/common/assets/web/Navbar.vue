@@ -1,9 +1,7 @@
 <template>
   <nav class="navbar navbar-light navbar-expand-lg navbar-background header">
     <div class="container">
-      <a class="navbar-brand" href="./" title="Apollo">
-        <img src="/images/logo-apollo-45.png" height="45" alt="Apollo">
-      </a>
+      <a class="navbar-brand text-white fw-bold" href="./" title="Beam">Beam</a>
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarSupportedContent"
               aria-controls="navbarSupportedContent" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
@@ -17,7 +15,7 @@
             <a class="nav-link" href="./pin"><i class="fas fa-fw fa-unlock"></i> {{ $t('navbar.pin') }}</a>
           </li>
           <li class="nav-item">
-            <a class="nav-link" href="./apps"><i class="fas fa-fw fa-stream"></i> {{ $t('navbar.applications') }}</a>
+            <a class="nav-link" href="./users"><i class="fas fa-fw fa-users"></i> Пользователи</a>
           </li>
           <li class="nav-item">
             <a class="nav-link" href="./config"><i class="fas fa-fw fa-cog"></i> {{ $t('navbar.configuration') }}</a>
@@ -53,21 +51,22 @@ export default {
 </script>
 
 <style>
+/* Beam: the client's blue */
 .navbar-background {
-  background-color: #ffc400
+  background-color: #2563eb
 }
 
 .header .nav-link {
-  color: rgba(0, 0, 0, .65) !important;
+  color: rgba(255, 255, 255, .75) !important;
 }
 
 .header .nav-link.active {
-  color: rgb(0, 0, 0) !important;
+  color: rgb(255, 255, 255) !important;
   font-weight: 500;
 }
 
 .header .nav-link:hover {
-  color: rgb(0, 0, 0) !important;
+  color: rgb(255, 255, 255) !important;
   font-weight: 500;
 }
 

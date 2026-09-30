@@ -1182,6 +1182,7 @@ namespace nvhttp {
       named_cert_node["enable_legacy_ordering"] = named_cert->enable_legacy_ordering;
       named_cert_node["allow_client_commands"] = named_cert->allow_client_commands;
       named_cert_node["always_use_virtual_display"] = named_cert->always_use_virtual_display;
+      named_cert_node["beam_user"] = named_cert->beam_user;
 
       // Add "do" commands if available
       if (!named_cert->do_cmds.empty()) {
@@ -2309,6 +2310,54 @@ namespace nvhttp {
     }
 
     return false;
+  }
+
+
+  void beam_logout_user(const std::string &name) {
+    std::vector<std::string> uuids;
+    for (const auto &named_cert_p : client_root.named_devices) {
+      if (named_cert_p->beam_user == name) {
+        uuids.push_back(named_cert_p->uuid);
+      }
+    }
+    for (const auto &uuid : uuids) {
+      unpair_client(uuid);
+    }
+    if (!uuids.empty()) {
+      BOOST_LOG(info) << "Beam: ["sv << name << "] logged out on "sv << uuids.size() << " device(s)"sv;
+    }
+  }
+
+  void beam_apply_user(const std::string &name) {
+    const auto user = beam::users::find(name);
+    if (!user || !user->enabled) {
+      beam_logout_user(name);
+      return;
+    }
+
+    const auto perm = beam_perm_for(*user);
+    const auto current = video::beam_current_display();
+    for (const auto &named_cert_p : client_root.named_devices) {
+      if (named_cert_p->beam_user != name) {
+        continue;
+      }
+      named_cert_p->perm = perm;
+
+      // A stream goes on with the new rights, unless its screen is no longer allowed
+      bool allowed = true;
+      if (proc::proc.virtual_display) {
+        allowed = user->control;
+      } else if (const auto display = beam::displays::find_capture(current)) {
+        allowed = beam::displays::allowed(*user, *display);
+      }
+      if (!allowed) {
+        find_and_stop_session(named_cert_p->uuid, true);
+      } else {
+        find_and_udpate_session_info(named_cert_p->uuid, named_cert_p->name, perm);
+      }
+    }
+    save_state();
+    load_state();
   }
 
   bool unpair_client(const std::string_view uuid) {

@@ -221,6 +221,20 @@ namespace nvhttp {
   nlohmann::json get_all_clients();
 
   /**
+   * @brief Beam: a user's rights changed: the rights of the devices logged in as that user
+   *        and of their streams follow (a stream on a screen no longer allowed ends; a
+   *        disabled user is logged out).
+   * @param name User name.
+   */
+  void beam_apply_user(const std::string &name);
+
+  /**
+   * @brief Beam: log out every device logged in as this user (new password, deleted user).
+   * @param name User name.
+   */
+  void beam_logout_user(const std::string &name);
+
+  /**
    * @brief Remove all paired clients.
    * @examples
    * nvhttp::erase_all_clients();

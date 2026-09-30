@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -39,6 +40,8 @@
 #include "process.h"
 #include "utility.h"
 #include "uuid.h"
+#include "src/beam/displays.h"
+#include "src/beam/users.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
@@ -894,6 +897,164 @@ namespace confighttp {
    * }
    * @endcode
    */
+
+  /**
+   * @brief Beam: the users page.
+   */
+  void getUsersPage(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request, true)) {
+      return;
+    }
+
+    print_req(request);
+
+    std::string content = file_handler::read_file(WEB_DIR "users.html");
+    SimpleWeb::CaseInsensitiveMultimap headers;
+    headers.emplace("Content-Type", "text/html; charset=utf-8");
+    headers.emplace("X-Frame-Options", "DENY");
+    headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
+    response->write(content, headers);
+  }
+
+  /**
+   * @brief Beam: users, the host's screens (for the allowed screens) and how many devices
+   *        each user is logged in on.
+   *
+   * @api_examples{/api/beam/users| GET| null}
+   */
+  void getBeamUsers(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    std::map<std::string, int> devices;
+    for (const auto &client : nvhttp::get_all_clients()) {
+      const auto user = client.value("beam_user", ""s);
+      if (!user.empty()) {
+        devices[user]++;
+      }
+    }
+
+    nlohmann::json output_tree;
+    output_tree["users"] = nlohmann::json::array();
+    for (const auto &user : beam::users::list()) {
+      output_tree["users"].push_back({
+        {"name", user.name},
+        {"control", user.control},
+        {"displays", user.displays},
+        {"enabled", user.enabled},
+        {"silent", user.silent},
+        {"devices", devices[user.name]},
+      });
+    }
+    output_tree["displays"] = nlohmann::json::array();
+    for (const auto &display : beam::displays::list()) {
+      output_tree["displays"].push_back({
+        {"id", display.id},
+        {"name", display.name},
+        {"number", display.number},
+        {"width", display.width},
+        {"height", display.height},
+        {"primary", display.primary},
+      });
+    }
+    output_tree["status"] = true;
+    send_response(response, output_tree);
+  }
+
+  /**
+   * @brief Beam: create or change a user.
+   * @details `old_name` is empty for a new user. An empty `password` keeps the current one;
+   *          a new password, or a disabled user, logs the user's devices out.
+   *
+   * @api_examples{/api/beam/users| POST| {"name":"ivan","password":"secret","control":true,"displays":[],"enabled":true}}
+   */
+  void saveBeamUser(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    try {
+      const nlohmann::json input_tree = nlohmann::json::parse(ss.str());
+      beam::users::user_t user;
+      user.name = input_tree.value("name", "");
+      user.control = input_tree.value("control", true);
+      user.displays = input_tree.value("displays", std::vector<std::string> {});
+      user.enabled = input_tree.value("enabled", true);
+      user.silent = input_tree.value("silent", false);
+      const std::string old_name = input_tree.value("old_name", "");
+      std::string password = input_tree.value("password", "");
+
+      nlohmann::json output_tree;
+      if (!old_name.empty() && old_name != user.name) {
+        output_tree["status"] = false;
+        output_tree["error"] = "Переименование не поддерживается: создайте нового пользователя";
+        send_response(response, output_tree);
+        return;
+      }
+
+      const auto error = beam::users::save(user, old_name, password);
+      const bool password_changed = !password.empty();
+      std::fill(password.begin(), password.end(), '\0');
+      if (!error.empty()) {
+        output_tree["status"] = false;
+        output_tree["error"] = error;
+        send_response(response, output_tree);
+        return;
+      }
+
+      if (!old_name.empty()) {
+        if (password_changed || !user.enabled) {
+          nvhttp::beam_logout_user(user.name);
+        } else {
+          nvhttp::beam_apply_user(user.name);
+        }
+      }
+
+      BOOST_LOG(info) << "Beam: user ["sv << user.name << "] saved"sv;
+      output_tree["status"] = true;
+      send_response(response, output_tree);
+    } catch (std::exception &e) {
+      BOOST_LOG(warning) << "SaveBeamUser: "sv << e.what();
+      bad_request(response, request, e.what());
+    }
+  }
+
+  /**
+   * @brief Beam: delete a user; the user's devices are logged out.
+   *
+   * @api_examples{/api/beam/users/delete| POST| {"name":"ivan"}}
+   */
+  void deleteBeamUser(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+
+    print_req(request);
+
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    try {
+      const nlohmann::json input_tree = nlohmann::json::parse(ss.str());
+      const std::string name = input_tree.value("name", "");
+
+      nlohmann::json output_tree;
+      output_tree["status"] = beam::users::remove(name);
+      nvhttp::beam_logout_user(name);
+      BOOST_LOG(info) << "Beam: user ["sv << name << "] deleted"sv;
+      send_response(response, output_tree);
+    } catch (std::exception &e) {
+      BOOST_LOG(warning) << "DeleteBeamUser: "sv << e.what();
+      bad_request(response, request, e.what());
+    }
+  }
+
   void updateClient(resp_https_t response, req_https_t request) {
     if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
       return;
@@ -1527,6 +1688,10 @@ namespace confighttp {
     server.resource["^/apps/?$"]["GET"] = getAppsPage;
     server.resource["^/config/?$"]["GET"] = getConfigPage;
     server.resource["^/password/?$"]["GET"] = getPasswordPage;
+    server.resource["^/users/?$"]["GET"] = getUsersPage;
+    server.resource["^/api/beam/users$"]["GET"] = getBeamUsers;
+    server.resource["^/api/beam/users$"]["POST"] = saveBeamUser;
+    server.resource["^/api/beam/users/delete$"]["POST"] = deleteBeamUser;
     server.resource["^/welcome/?$"]["GET"] = getWelcomePage;
     server.resource["^/login/?$"]["GET"] = getLoginPage;
     server.resource["^/troubleshooting/?$"]["GET"] = getTroubleshootingPage;
