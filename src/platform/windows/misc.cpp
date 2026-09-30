@@ -1883,8 +1883,23 @@ static std::string ensureCrLf(const std::string& utf8Str) {
     return result;
 }
 
+/**
+ * @brief Beam: open the clipboard, waiting up to 1 s while another program holds it.
+ * @details Clipboard viewers (Windows clipboard history, Office, password managers)
+ *          open the clipboard for a moment after every change.
+ */
+static bool openClipboardPatiently() {
+  for (int attempt = 0; attempt < 50; ++attempt) {
+    if (OpenClipboard(nullptr)) {
+      return true;
+    }
+    Sleep(20);
+  }
+  return false;
+}
+
 static std::wstring getClipboardData() {
-  if (!OpenClipboard(nullptr)) {
+  if (!openClipboardPatiently()) {
     BOOST_LOG(warning) << "Failed to open clipboard.";
     return L"";
   }
@@ -1912,7 +1927,7 @@ static std::wstring getClipboardData() {
 }
 
 static int setClipboardData(const std::wstring& utf16Str) {
-  if (!OpenClipboard(nullptr)) {
+  if (!openClipboardPatiently()) {
     BOOST_LOG(warning) << "Failed to open clipboard.";
     return 1;
   }
