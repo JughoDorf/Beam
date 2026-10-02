@@ -1,0 +1,26 @@
+"""Stage public client runtime files and compile the standalone NSIS installer."""
+from pathlib import Path
+import argparse, os, re, shutil, subprocess
+
+repo=Path(__file__).resolve().parents[2]
+version=(repo/'app/version.txt').read_text(encoding='utf-8-sig').strip()
+assert re.fullmatch(r'\d+\.\d+\.\d+',version)
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--makensis',default=os.environ.get('MAKENSIS') or shutil.which('makensis') or str(Path.home()/'msys64/ucrt64/bin/makensis.exe'))
+args=parser.parse_args()
+deploy=repo/'build/deploy-x64-release'
+assert (deploy/'Beam.exe').is_file(), 'Run scripts/beam/build.bat first'
+build=(repo/'build').resolve()
+stage=(build/'client-installer-stage').resolve()
+# Verify the final absolute target before recursively replacing our staging copy.
+assert stage.parent==build and stage.name=='client-installer-stage'
+if stage.exists(): shutil.rmtree(stage)
+shutil.copytree(deploy,stage/'client',ignore=shutil.ignore_patterns('Beam','Moonlight Game Streaming Project','cache','boxart','portable.dat','*.log','*.ini','*.pem','*.key'))
+for path in (stage/'client').rglob('*'):
+    assert path.name not in ['Beam.ini','portable.dat']
+licenses=stage/'client/licenses';licenses.mkdir(exist_ok=True)
+shutil.copyfile(repo/'LICENSE',licenses/'Beam-Moonlight-GPL.txt')
+shutil.copyfile(repo/'app/moonlight.ico',stage/'beam.ico')
+out=build/f'BeamClientSetup-{version}.exe'
+subprocess.run([args.makensis,'-V2','-INPUTCHARSET','UTF8',f'-DVERSION={version}',f'-DSTAGE={stage}',f'-DOUTFILE={out}',str(repo/'scripts/beam/installer/client.nsi')],check=True)
+print('INSTALLER OK:',out,flush=True)

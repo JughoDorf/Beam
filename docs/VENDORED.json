@@ -1,0 +1,14 @@
+[
+  {
+    "path": "server/third-party/tray",
+    "url": "https://github.com/LizardByte/tray.git",
+    "commit": "0309a7cb84aad25079b60c40d1eae0bacd05b26d",
+    "changes": "src/tray_windows.c | 110 +++++++++++++++++++++++++++++++++++------------------\n 1 file changed, 73 insertions(+), 37 deletions(-)"
+  },
+  {
+    "path": "client/moonlight-common-c/moonlight-common-c",
+    "url": "https://github.com/moonlight-stream/moonlight-common-c.git",
+    "commit": "1c52d6285d8fc95dc4cf224f8571a657f0d53133",
+    "changes": "src/ControlStream.c     | 43 +------------------------------------------\n src/Limelight.h         |  5 -----\n src/VideoDepacketizer.c | 10 +---------\n 3 files changed, 2 insertions(+), 56 deletions(-)"
+  }
+]

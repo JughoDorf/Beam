@@ -1,0 +1,49 @@
+{
+  "files": [
+    {
+      "path": "moonlight-common-c/moonlight-common-c/src/ControlStream.c",
+      "ref": "945a3cc",
+      "sha256": "214c7b6652727a9f1657e37a8296967e628053ec399c55812f5e6f6850278bab"
+    },
+    {
+      "path": "moonlight-common-c/moonlight-common-c/src/VideoDepacketizer.c",
+      "ref": "945a3cc",
+      "sha256": "2f1b8f3236866853621170d2b03e7622b8a60b8de4b6b401b3dbde578c6db61f"
+    },
+    {
+      "path": "app/streaming/audio/renderers/renderer.h",
+      "ref": "2a7f8c73^",
+      "sha256": "4bc481993b8ce47d53c07aaffab4fda029985e340b6d541ba51c8634538fc15b"
+    },
+    {
+      "path": "app/streaming/audio/renderers/sdl.h",
+      "ref": "2a7f8c73^",
+      "sha256": "f0874dbc239f86b897c052f453c8dfc3a90a7253d54c96ee3bbf7a1d3918438a"
+    },
+    {
+      "path": "app/streaming/audio/renderers/sdlaud.cpp",
+      "ref": "2a7f8c73^",
+      "sha256": "f18f9c3aa7edac382fe09a4439481360869062ec1ec0be53b7069f82bb3cebbd"
+    }
+  ],
+  "server_regions": [
+    {
+      "start": "    server->map(packetTypes[IDX_REQUEST_IDR_FRAME]",
+      "end": "    server->map(packetTypes[IDX_INPUT_DATA]",
+      "ref": "8ecfc752",
+      "sha256": "ef7e79ccd805b52b2a25f96abe5f7e46034eb594c09beef39ee4fe629052b77f"
+    },
+    {
+      "start": "        // Use around 80% of 1Gbps",
+      "end": "        // Don't ignore the last ratecontrol group",
+      "ref": "8ecfc752",
+      "sha256": "bc0ab8aecbe2dde91e12d7b0746498fa9b047c4bdf0e1fc84b551c2306ccc914"
+    },
+    {
+      "start": "      // If the number of FEC blocks needed exceeds the protocol limit",
+      "end": "      // Beam: what goes out, for the log line",
+      "ref": "8ecfc752",
+      "sha256": "d91943cbbeaede4a45395d5c4a1b8cb736cd0d6802047e2bea62d0d01ea40b00"
+    }
+  ]
+}

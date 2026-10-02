@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Build Beam server 2.0 in MSYS2 UCRT64, release, no docs/tests.
+set -euo pipefail
+export BRANCH=beam2
+export BUILD_VERSION=2.0.5
+cd "$(dirname "$0")/../.."
+# npm runs package install scripts with plain "node" (esbuild): Node.js must be on PATH
+export PATH="/c/Program Files/nodejs:$PATH"
+  cmake -B cmake-build-release -G Ninja -S . \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_DOCS=OFF \
+    -DBUILD_TESTS=OFF \
+    -DSUNSHINE_PUBLISHER_NAME=Beam \
+    -DSUNSHINE_PUBLISHER_WEBSITE= \
+    -DSUNSHINE_PUBLISHER_ISSUE_URL= \
+    -DNPM="C:/Program Files/nodejs/npm.cmd"
+# Few jobs: with 16 GB RAM and a small page file more parallel compilers run out
+# of memory ("cc1plus.exe: out of memory"). BEAM_JOBS=8 on a bigger machine.
+ninja -C cmake-build-release -j "${BEAM_JOBS:-3}"
+echo "SERVER BUILD OK: cmake-build-release/beam-server.exe"

@@ -1,0 +1,7 @@
+Beam is licensed under GPL-3.0.
+Derived from Apollo (ClassicOldSong), Sunshine (LizardByte), and their contributors.
+Upstream source: https://github.com/ClassicOldSong/Apollo
+
+©2018 Valve Corporation. Steam and the Steam logo are trademarks and/or
+registered trademarks of Valve Corporation in the U.S. and/or other countries. All
+rights reserved.

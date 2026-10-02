@@ -1,0 +1,1 @@
+<template><div class="card card-body"><h2 class="h4">Клиент Beam</h2><p>Установите BeamClientSetup на компьютере, с которого будете подключаться.</p><a href="./users#pin">Сопряжение клиентов по PIN</a></div></template>

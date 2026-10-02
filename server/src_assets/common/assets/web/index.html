@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="auto">
+<head><%- header %></head>
+<body id="app" v-cloak>
+  <Navbar></Navbar>
+  <main class="container pb-5">
+    <div class="d-flex align-items-center gap-3 my-4">
+      <img src="/images/beam.ico" width="64" height="64" alt="">
+      <div><h1 class="mb-1">Сервер Beam</h1><div class="text-body-secondary">Удалённый рабочий стол · версия {{ version || '…' }}</div></div>
+    </div>
+    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <div v-if="fatalLogs.length" class="alert alert-danger">
+      <h2 class="h5">Сервер обнаружил ошибки при запуске</h2>
+      <ul><li v-for="line in fatalLogs" :key="line">{{ line }}</li></ul>
+      <a class="btn btn-outline-danger btn-sm" href="./troubleshooting#logs">Открыть журнал</a>
+    </div>
+    <div class="row g-4 mb-4">
+      <div class="col-lg-4"><section class="card card-body h-100">
+        <i class="fas fa-desktop text-primary fs-3 mb-3" aria-hidden="true"></i><h2 class="h4">Экраны</h2>
+        <p class="text-body-secondary">{{ screenCount }} физических · виртуальный экран {{ virtualReady ? 'готов' : 'не готов' }}</p>
+        <p>Расположение экранов, состояние драйвера и настройки виртуального сеанса.</p>
+        <a class="btn btn-primary mt-auto" href="./screens">Открыть экраны</a>
+      </section></div>
+      <div class="col-lg-4"><section class="card card-body h-100">
+        <i class="fas fa-users text-primary fs-3 mb-3" aria-hidden="true"></i><h2 class="h4">Пользователи</h2>
+        <p class="text-body-secondary">Учётных записей: {{ userCount }}</p>
+        <p>Пароли, права просмотра и управления, разрешённые экраны, PIN и уведомления.</p>
+        <a class="btn btn-primary mt-auto" href="./users">Открыть пользователей</a>
+      </section></div>
+      <div class="col-lg-4"><section class="card card-body h-100">
+        <i class="fas fa-sliders text-primary fs-3 mb-3" aria-hidden="true"></i><h2 class="h4">Настройки</h2>
+        <p class="text-body-secondary">Видео, звук, сеть и ввод</p>
+        <p>Параметры качества потока и доступа к серверу для вашей сети и компьютера.</p>
+        <a class="btn btn-primary mt-auto" href="./config">Открыть настройки</a>
+      </section></div>
+    </div>
+    <section class="card card-body mb-4">
+      <h2 class="h4">Как подключиться</h2>
+      <ol class="mb-0"><li>Установите клиент Beam на другом компьютере.</li><li>Добавьте имя или IP-адрес этого компьютера.</li><li>Войдите по имени и паролю из вкладки «Пользователи» и выберите экран.</li></ol>
+      <p class="mt-3 mb-0">Для клиента Moonlight используйте <a href="./users#pin">сопряжение по PIN</a>.</p>
+    </section>
+    <footer class="d-flex flex-wrap gap-3 text-body-secondary small">
+      <a href="./troubleshooting">Диагностика</a><a href="./assets/licenses/Beam-GPL.txt" target="_blank">Лицензия</a>
+      <a href="./assets/licenses/THIRD-PARTY-NOTICES.txt" target="_blank">Сведения об авторах и компонентах</a>
+    </footer>
+  </main>
+</body>
+<script type="module">
+import { createApp } from 'vue'
+import { initApp } from './init'
+import Navbar from './Navbar.vue'
+const app = createApp({
+  components: { Navbar },
+  data: () => ({ version: '', screenCount: '…', userCount: '…', virtualReady: false, fatalLogs: [], error: '' }),
+  async created() {
+    try {
+      const [config, screens, users] = await Promise.all(['config', 'beam/screens', 'beam/users'].map(async path => {
+        const response = await fetch('./api/' + path, { credentials: 'include' })
+        if (!response.ok) throw new Error('Не удалось загрузить состояние сервера')
+        return response.json()
+      }))
+      this.version = config.version; this.screenCount = screens.displays.length
+      this.virtualReady = screens.virtual.ready; this.userCount = users.users.length
+      const logs = await fetch('./api/logs', { credentials: 'include' })
+      if (logs.ok) this.fatalLogs = (await logs.text()).split('\n').filter(line => line.includes('Fatal:')).slice(-8)
+    } catch (e) { this.error = e.message }
+  }
+})
+initApp(app)
+</script>
+</html>

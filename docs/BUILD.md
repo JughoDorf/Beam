@@ -1,0 +1,75 @@
+# Сборка Beam под Windows x64
+
+Исходники находятся в `server/` и `client/`. Клонируйте весь репозиторий
+с подмодулями в ASCII-путь, например `C:\Beam`. Обе части собираются отдельно;
+готовые программы упаковываются из каталога сервера.
+
+## Клиент
+
+Нужны Visual Studio 2022 Build Tools с C++ x64, Qt 6.11.2 MSVC2022 x64 и Python.
+Скрипт по умолчанию ожидает Qt в `%USERPROFILE%\Qt\6.11.2\msvc2022_64`;
+для другого расположения задайте `QTDIR`. Установка Qt описана также в
+`client/scripts/beam/fetch-qt.py`.
+
+В свежем клоне скачайте закреплённые публичные библиотеки Moonlight (v17):
+
+```powershell
+cd client
+powershell -NoProfile -ExecutionPolicy Bypass -File setup-deps.ps1
+cmd /c scripts\beam\build.bat
+```
+
+`setup-deps.ps1` заменяет содержимое `client/libs/windows`; запускайте его
+в свежем клоне или после сохранения собственных изменений зависимостей.
+Результат: `client/build/deploy-x64-release/Beam.exe`.
+`BEAM_JOBS` управляет числом заданий сборки (по умолчанию 2).
+
+## Сервер
+
+Нужны MSYS2 UCRT64, CMake, Ninja, GCC, Node.js/npm и NSIS для установщиков.
+Пакеты и зависимости перечислены в [server/docs/building.md](../server/docs/building.md)
+и `server/cmake/dependencies/`. Скрипт ожидает Node.js в `C:\Program Files\nodejs`.
+В терминале **MSYS2 UCRT64** из корня репозитория:
+
+```bash
+cd server
+bash scripts/beam/build.sh
+```
+
+Результат: `server/cmake-build-release/beam-server.exe`.
+`BEAM_JOBS` управляет числом заданий (по умолчанию 3).
+
+## Установщики
+
+После сборки обеих частей, в MSYS2 UCRT64 из каталога `server`:
+
+```bash
+bash scripts/beam/package.sh
+```
+
+Пакеты создаются в `server/cmake-build-release/`. Скрипт автоматически читает
+клиент из `../client/build/deploy-x64-release`; переменная `CLIENT` позволяет
+задать другой каталог. Сервер остаётся версии 2.0.5, клиент — 2.0.6.
+Очистка выполняется только в фиксированном временном staging-каталоге.
+
+## Проверки
+
+Без сборки и запуска приложения:
+
+```powershell
+python client/tests/network/baseline_transport.py
+```
+
+Она проверяет исходные транспортные файлы, FEC/pacing сервера и сохранение
+ограничения ввода для клиентов с правами просмотра. Эта же проверка выполняется
+в GitHub Actions.
+
+Qt-тесты находятся в `client/tests/network` и `client/tests/overlay`;
+unit-тесты сервера — в `server/tests/unit`. Интеграционные скрипты
+`server/tests/integration/beam_access.py` и `beam_fps_solo.py` требуют Python,
+Pillow, cryptography и **подготовленных отдельных** копий runtime в
+`BEAM_TEST_ROOT/server` и `BEAM_TEST_ROOT/client`. Для offscreen используйте
+`QTDIR` или положите `qoffscreen.dll` в тестовый `client/platforms`.
+Порты тестов — 47000/46995/47001, ввод и mDNS отключены,
+`dd_configuration_option=disabled`. Готовые пакеты уже проходили эти проверки;
+новый клон целиком пока не пересобран.

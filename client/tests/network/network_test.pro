@@ -1,0 +1,9 @@
+QT = core gui qml
+CONFIG += console c++17
+CONFIG -= app_bundle
+TARGET = beam-network-test
+CLIENT = $$clean_path($$PWD/../..)
+INCLUDEPATH += $$CLIENT/app
+SOURCES += network_test.cpp $$CLIENT/app/settings/streamingpreferences.cpp
+HEADERS += $$CLIENT/app/settings/streamingpreferences.h
+QMAKE_CXXFLAGS += -utf-8

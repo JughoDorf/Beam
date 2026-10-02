@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="auto">
+<head><%- header %>
+  <style>
+    .screen-map { width: 100%; height: 260px; background: var(--bs-tertiary-bg); border-radius: 12px; }
+    .screen-map rect { fill: #2563eb; stroke: #93c5fd; }
+    .screen-map text { fill: white; font-weight: 600; }
+  </style>
+</head>
+<body id="app" v-cloak>
+  <Navbar></Navbar>
+  <main class="container pb-5">
+    <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center my-4">
+      <div><h1>Экраны</h1><p class="text-body-secondary mb-0">Физические экраны и виртуальный экран Beam</p></div>
+      <button class="btn btn-outline-primary" @click="load" :disabled="loading || busy">Обновить</button>
+    </div>
+    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <div v-if="saved" class="alert alert-success" role="status">Настройки сохранены. Они начнут действовать после перезапуска сервера.</div>
+    <div v-if="loading && !loaded" role="status" class="text-body-secondary">Получение экранов…</div>
+    <template v-if="loaded">
+      <section class="card card-body mb-4">
+        <h2 class="h4">Подключённые экраны</h2>
+        <p class="text-body-secondary">Нумерация слева направо по расположению на рабочем столе. Выбор экрана для подключения выполняется в клиенте Beam.</p>
+        <svg v-if="displays.length" class="screen-map mb-3" :view-box.camel="mapViewBox" role="img" aria-label="Расположение подключённых экранов">
+          <g v-for="display in displays" :key="display.id">
+            <rect :x="display.x + 8" :y="display.y + 8" :width="Math.max(1, display.width - 16)" :height="Math.max(1, display.height - 16)" rx="24" stroke-width="10"></rect>
+            <text :x="display.x + display.width / 2" :y="display.y + display.height / 2" text-anchor="middle" dominant-baseline="middle" :font-size="Math.min(display.width, display.height) / 6">{{ display.number }}</text>
+          </g>
+        </svg>
+        <p v-else class="text-body-secondary">Активные физические экраны не найдены. Для подключения без монитора используйте виртуальный экран.</p>
+        <div class="row g-3">
+          <div v-for="display in displays" :key="display.id" class="col-md-6 col-xl-4">
+            <div class="border rounded p-3 h-100">
+              <div class="d-flex justify-content-between gap-2"><h3 class="h5">{{ display.name }}</h3>
+                <span v-if="display.primary" class="badge text-bg-primary align-self-start">Основной</span></div>
+              <div>{{ display.width }} × {{ display.height }} · {{ display.refresh }} Гц</div>
+              <div v-if="activeDisplay === display.capture_name" class="text-success mt-2">Используется в сеансе</div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="card card-body mb-4" aria-labelledby="virtualTitle">
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-2">
+          <h2 id="virtualTitle" class="h4 mb-0">Виртуальный экран</h2>
+          <span class="badge" :class="virtual.ready ? 'text-bg-success' : 'text-bg-warning'">{{ virtual.status_text }}</span>
+        </div>
+        <p class="text-body-secondary mt-3">Создаётся для сеанса в разрешении и частоте, выбранных в клиенте. После завершения сеанса экран удаляется. Доступен пользователям с правом управления.</p>
+        <p v-if="virtual.active" class="text-success">Виртуальный экран сейчас используется.</p>
+        <p v-if="!virtual.ready" class="alert alert-warning">Установите компонент «Виртуальный экран» из установщика сервера и проверьте, что драйвер включён в Windows.</p>
+        <form @submit.prevent="save">
+          <div class="row g-3 mb-3">
+            <div class="col-md-4"><label for="virtualWidth" class="form-label">Резервная ширина</label><input id="virtualWidth" type="number" min="320" max="16384" step="1" class="form-control" v-model.number="width" required></div>
+            <div class="col-md-4"><label for="virtualHeight" class="form-label">Резервная высота</label><input id="virtualHeight" type="number" min="200" max="16384" step="1" class="form-control" v-model.number="height" required></div>
+            <div class="col-md-4"><label for="virtualFps" class="form-label">Резервная частота, Гц</label><input id="virtualFps" type="number" min="1" max="1000" step="1" class="form-control" v-model.number="fps" required></div>
+          </div>
+          <p class="form-text mb-3">Резервный режим используется, если клиент не передал размер или частоту. Обычно Beam создаёт экран точно по настройкам клиента.</p>
+          <div class="form-check form-switch mb-2"><input id="headlessMode" v-model="headless" type="checkbox" class="form-check-input"><label for="headlessMode" class="form-check-label">Использовать виртуальный экран для клиентов с управлением, даже если выбран физический</label></div>
+          <div class="form-check form-switch mb-2"><input id="isolatedMode" v-model="isolated" type="checkbox" class="form-check-input"><label for="isolatedMode" class="form-check-label">Изолировать виртуальный экран от физических</label></div>
+          <p class="form-text mb-4">По умолчанию оба режима выключены. Изоляция размещает виртуальный экран отдельно, справа внизу от остальных экранов, чтобы курсор оставался в сеансе.</p>
+          <button class="btn btn-primary" :disabled="busy || loading">Сохранить настройки экранов</button>
+        </form>
+      </section>
+      <section class="card card-body">
+        <h2 class="h4">Доступ к экранам</h2>
+        <p class="mb-3">Разрешённые экраны задаются отдельно для каждого пользователя. Пользователи с правом «Только просмотр» видят разрешённые физические экраны.</p>
+        <div><a class="btn btn-outline-primary" href="./users">Настроить права пользователей</a>
+          <a class="btn btn-outline-secondary ms-2" href="./config#av">Дополнительные настройки захвата</a></div>
+      </section>
+    </template>
+  </main>
+</body>
+<script type="module">
+import { createApp } from 'vue'
+import { initApp } from './init'
+import Navbar from './Navbar.vue'
+const app = createApp({
+  components: { Navbar },
+  data: () => ({ displays: [], virtual: {}, activeDisplay: '', width: 1920, height: 1080, fps: 60,
+    headless: false, isolated: false, loading: false, loaded: false, busy: false, saved: false, error: '' }),
+  created() { this.load() },
+  computed: {
+    mapViewBox() {
+      if (!this.displays.length) return '0 0 1920 1080'
+      const left = Math.min(...this.displays.map(d => d.x)), top = Math.min(...this.displays.map(d => d.y))
+      const right = Math.max(...this.displays.map(d => d.x + d.width)), bottom = Math.max(...this.displays.map(d => d.y + d.height))
+      return `${left - 80} ${top - 80} ${right - left + 160} ${bottom - top + 160}`
+    }
+  },
+  methods: {
+    async load() {
+      this.loading = true; this.error = ''
+      try {
+        const response = await fetch('./api/beam/screens', { credentials: 'include' })
+        const result = await response.json()
+        if (!response.ok || !result.status) throw new Error('Не удалось получить экраны')
+        this.displays = result.displays; this.virtual = result.virtual; this.activeDisplay = result.active_display
+        ;[this.width, this.height, this.fps] = result.settings.fallback_mode.split('x').map(Number)
+        this.headless = result.settings.headless_mode; this.isolated = result.settings.isolated_virtual_display_option
+        this.loaded = true
+      } catch (e) { this.error = e.message } finally { this.loading = false }
+    },
+    async save() {
+      this.busy = true; this.saved = false; this.error = ''
+      try {
+        const response = await fetch('./api/beam/screens', { credentials: 'include', method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+            fallback_mode: `${this.width}x${this.height}x${this.fps}`, headless_mode: this.headless,
+            isolated_virtual_display_option: this.isolated
+          }) })
+        const result = await response.json()
+        if (!response.ok || !result.status) throw new Error(result.error || 'Не удалось сохранить настройки')
+        this.saved = true
+      } catch (e) { this.error = e.message } finally { this.busy = false }
+    }
+  }
+})
+initApp(app)
+</script>
+</html>

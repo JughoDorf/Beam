@@ -1,0 +1,749 @@
+import QtQuick 2.9
+import QtQuick.Controls 2.5
+import QtQuick.Layouts 1.3
+
+import ComputerModel 1.0
+
+import ComputerManager 1.0
+import StreamingPreferences 1.0
+import SystemProperties 1.0
+import SdlGamepadKeyNavigation 1.0
+
+// Beam: compact computer cards with status and idle-only previews
+GridView {
+    property ComputerModel computerModel : createModel()
+
+    id: pcGrid
+    property bool previewsActive: StackView.status === StackView.Active && Qt.application.state === Qt.ApplicationActive
+    onPreviewsActiveChanged: ComputerManager.setBeamPreviewEnabled(previewsActive)
+
+    focus: true
+    activeFocusOnTab: true
+    topMargin: 20
+    bottomMargin: 8
+    cellWidth: Math.min(900, width - 32)
+    cellHeight: 120
+    leftMargin: (width - cellWidth) / 2
+    rightMargin: leftMargin
+    boundsBehavior: Flickable.OvershootBounds
+    objectName: qsTr("Серверы")
+
+    // The view does not move its content when the margins change
+    onLeftMarginChanged: contentX = originX - leftMargin
+
+    BeamStyle { id: beamStyle }
+
+    // Beam: stream a screen straight from the list, as the screens page does
+    function quickLaunch(pcIndex, appId, pcName)
+    {
+        var info = computerModel.beamAppInfo(pcIndex, appId)
+        var session = computerModel.createBeamSession(pcIndex, appId)
+        if (session === null || info.name === undefined) {
+            // The screen is gone (the list changed): choose on the screens page
+            openDisplays(pcIndex, pcName)
+            return
+        }
+        computerModel.beamRememberLaunch(pcIndex, appId)
+
+        var title = info.virtual ? qsTr("Виртуальный экран")
+                  : info.number > 0 ? qsTr("Экран %1").arg(info.number)
+                  : info.name
+        var component = Qt.createComponent("StreamSegue.qml")
+        var segue = component.createObject(stackView, {"appName": title, "session": session})
+        stackView.push(segue)
+    }
+
+    // A compact button for the rows
+    component BeamButton: AbstractButton {
+        id: beamButton
+        property bool primary: false
+        property string tip: ""
+
+        // An inline component does not see the page's ids
+        BeamStyle { id: buttonStyle }
+
+        implicitHeight: 34
+        implicitWidth: Math.max(100, buttonLabel.implicitWidth + 28)
+        hoverEnabled: true
+
+        background: Rectangle {
+            radius: buttonStyle.smallRadius
+            color: beamButton.primary ? (beamButton.hovered ? buttonStyle.accentHover : buttonStyle.accent)
+                                      : (beamButton.hovered ? buttonStyle.surfaceHover : buttonStyle.background)
+            border.width: beamButton.primary ? 0 : 1
+            border.color: buttonStyle.border
+        }
+
+        contentItem: Label {
+            id: buttonLabel
+            text: beamButton.text
+            color: beamButton.primary ? "white" : buttonStyle.text
+            font.pixelSize: 14
+            font.bold: beamButton.primary
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        ToolTip.text: tip
+        ToolTip.delay: 600
+        ToolTip.visible: hovered && tip !== ""
+    }
+
+    Component.onCompleted: {
+        // Don't show any highlighted item until interacting with them.
+        // We do this here instead of onActivated to avoid losing the user's
+        // selection when backing out of a different page of the app.
+        currentIndex = -1
+    }
+
+    // Note: Any initialization done here that is critical for streaming must
+    // also be done in CliStartStreamSegue.qml, since this code does not run
+    // for command-line initiated streams.
+    StackView.onActivated: {
+        // Setup signals on CM
+        ComputerManager.computerAddCompleted.connect(addComplete)
+
+        // Highlight the first item if a gamepad is connected
+        if (currentIndex === -1 && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
+            currentIndex = 0
+        }
+    }
+
+    StackView.onDeactivating: {
+        discoveryDialog.close()
+        ComputerManager.discovery.cancel()
+        ComputerManager.computerAddCompleted.disconnect(addComplete)
+    }
+
+    function pairingComplete(error, computerIndex)
+    {
+        // Close the login progress dialog
+        loggingInDialog.close()
+
+        // Display a failed dialog if we got an error
+        if (error !== undefined) {
+            errorDialog.text = error
+            errorDialog.helpText = ""
+            errorDialog.open()
+        }
+        else if (computerIndex >= 0) {
+            // Logged in: go straight to the host's displays
+            openDisplays(computerIndex, computerModel.computerName(computerIndex))
+        }
+    }
+
+    // Beam: add a server by address and log in, from the start screen or the "+" button
+    function connectTo(address, user, password)
+    {
+        loginDialog.pcName = address
+        loggingInDialog.open()
+        ComputerManager.addNewHostAndLogin(address, user, password)
+    }
+
+    function openDiscoveryDialog() { discoveryDialog.open() }
+
+    BeamDiscoveryDialog { id: discoveryDialog; parent: Overlay.overlay }
+
+    function openConnectDialog()
+    {
+        connectDialog.open()
+    }
+
+    function openDisplays(pcIndex, pcName)
+    {
+        var component = Qt.createComponent("AppView.qml")
+        var appView = component.createObject(stackView, {"computerIndex": pcIndex, "objectName": pcName})
+        stackView.push(appView)
+    }
+
+    function addComplete(success, detectedPortBlocking)
+    {
+        if (!success) {
+            loggingInDialog.close()
+            errorDialog.text = qsTr("Не удалось связаться с сервером по этому адресу. Проверьте адрес и что сервер Beam запущен.")
+
+            if (detectedPortBlocking) {
+                errorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
+            }
+            else {
+                errorDialog.helpText = qsTr("Click the Help button for possible solutions.")
+            }
+
+            errorDialog.open()
+        }
+    }
+
+    function createModel()
+    {
+        var model = Qt.createQmlObject('import ComputerModel 1.0; ComputerModel {}', parent, '')
+        model.initialize(ComputerManager)
+        model.pairingCompleted.connect(pairingComplete)
+        model.connectionTestCompleted.connect(testConnectionDialog.connectionTestComplete)
+        return model
+    }
+
+    // Beam: the start screen is the connection form; servers found on the
+    // local network appear in the grid instead once there are any.
+    Column {
+        anchors.centerIn: parent
+        spacing: 18
+        visible: pcGrid.count === 0
+
+        Rectangle {
+            width: 420
+            height: startColumn.implicitHeight + 64
+            radius: 16
+            color: beamStyle.surface
+            border.width: 1
+            border.color: beamStyle.border
+
+            ColumnLayout {
+                id: startColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 32
+                spacing: 6
+
+                Image {
+                    source: "qrc:/res/moonlight.svg"
+                    sourceSize.width: 56
+                    sourceSize.height: 56
+                    Layout.alignment: Qt.AlignHCenter
+                }
+
+                Label {
+                    text: "Beam"
+                    color: beamStyle.text
+                    font.pixelSize: 26
+                    font.bold: true
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: 4
+                }
+
+                Label {
+                    text: qsTr("Подключение к удалённому компьютеру")
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 14
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: 14
+                }
+
+                BeamConnectForm {
+                    id: startForm
+                    Layout.fillWidth: true
+                    onSubmitted: function(address, user, password) {
+                        connectTo(address, user, password)
+                    }
+                }
+            }
+        }
+
+        Row {
+            spacing: 8
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: StreamingPreferences.enableMdns
+
+            BusyIndicator {
+                id: searchSpinner
+                width: 22
+                height: 22
+                running: parent.visible
+            }
+
+            Label {
+                height: searchSpinner.height
+                text: qsTr("Серверы Beam в локальной сети появятся здесь сами")
+                color: beamStyle.textSecondary
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+    }
+
+    model: computerModel
+
+    delegate: NavigableItemDelegate {
+        id: pcCard
+        width: pcGrid.cellWidth; height: 108;
+        grid: pcGrid
+        padding: 0
+
+        property alias pcContextMenu : pcContextMenuLoader.item
+        property bool emphasized: hovered || highlighted
+        property int pcIndex: index
+        property string pcName: model.name
+        property bool waking: false
+        property var targetScreen: model.beamTarget
+
+        // Streaming straight from the list needs a logged-in Beam server
+        property bool ready: model.online && model.paired && model.beamServer && model.beamMainApp !== 0
+
+        // Can the user connect, and as whom
+        property string statusText: model.statusUnknown ? qsTr("Проверка…")
+                                  : !model.online ? (waking ? qsTr("Будим… (до минуты)") : qsTr("Не в сети"))
+                                  : !model.beamServer ? qsTr("Не сервер Beam")
+                                  : !model.paired ? qsTr("Нужен вход")
+                                  : model.beamUser !== "" ? qsTr("В сети · %1").arg(model.beamUser)
+                                  : qsTr("В сети")
+        property color statusColor: model.statusUnknown || !model.online ? beamStyle.offline
+                                  : (!model.beamServer || !model.paired) ? beamStyle.warning
+                                  : beamStyle.online
+
+        background: Rectangle {
+            radius: beamStyle.radius
+            color: pcCard.emphasized ? beamStyle.surfaceHover : beamStyle.surface
+            border.width: 1
+            border.color: pcCard.emphasized ? beamStyle.accent : beamStyle.border
+        }
+
+        contentItem: Item {
+            Rectangle {
+                id: previewTile
+                x: 14
+                width: pcCard.width < 600 ? 104 : 144
+                height: 80
+                anchors.verticalCenter: parent.verticalCenter
+                radius: 8
+                color: beamStyle.background
+                clip: true
+                Image {
+                    anchors.fill: parent
+                    source: model.beamPreview
+                    fillMode: Image.PreserveAspectFit
+                    cache: false
+                    visible: model.online && model.paired && source.toString() !== ""
+                }
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 5
+                    visible: model.beamPreview === ""
+                    Image {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        source: "qrc:/res/desktop_windows-48px.svg"
+                        sourceSize.width: 32; sourceSize.height: 32
+                        opacity: 0.4
+                    }
+                    Label {
+                        width: previewTile.width - 10
+                        text: !model.online ? qsTr("Не в сети") : !model.paired ? qsTr("Нужен вход")
+                              : model.busy ? qsTr("Идёт сеанс") : qsTr("Превью экрана")
+                        color: beamStyle.textSecondary
+                        font.pixelSize: 10
+                        horizontalAlignment: Text.AlignHCenter
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+
+            Column {
+                anchors.left: previewTile.right
+                anchors.leftMargin: 16
+                anchors.right: actionButton.left
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 5
+
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Rectangle {
+                        width: 9; height: 9; radius: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: pcCard.statusColor
+                    }
+                    Label {
+                        width: parent.width - 17
+                        text: model.name
+                        color: beamStyle.text
+                        font.pixelSize: 17
+                        font.bold: true
+                        elide: Text.ElideRight
+                    }
+                }
+                Label {
+                    width: parent.width
+                    text: pcCard.statusText + (model.address !== "" ? "  ·  " + model.address : "")
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                Label {
+                    width: parent.width
+                    text: (model.online && model.beamPingMs >= 0 ? qsTr("Пинг: %1 мс").arg(model.beamPingMs) : qsTr("Пинг: —"))
+                          + (model.online && model.paired ? "  ·  " + (model.busy ? qsTr("Сеанс активен") : qsTr("Готов к подключению")) : "")
+                    color: model.online && model.beamPingMs >= 150 ? beamStyle.warning : beamStyle.textSecondary
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+                Label {
+                    width: parent.width
+                    visible: model.online && model.paired
+                    text: (model.beamControl ? qsTr("Управление") : qsTr("Только просмотр")) + "  ·  " + qsTr("Экранов: %1").arg(model.beamScreenCount)
+                          + (pcCard.targetScreen.refresh > 0 ? "  ·  " + pcCard.targetScreen.refresh + qsTr(" Гц") : "")
+                    color: beamStyle.textSecondary
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                }
+            }
+
+            // One action for the row: connect, log in or wake the computer up
+            BeamButton {
+                id: actionButton
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                anchors.verticalCenter: parent.verticalCenter
+                visible: pcCard.ready || (model.online && model.beamServer && !model.paired) ||
+                         (!model.online && !model.statusUnknown && model.wakeable && !pcCard.waking)
+                primary: model.online
+                text: pcCard.ready ? qsTr("Подключиться")
+                    : model.online ? qsTr("Войти")
+                    : qsTr("Разбудить")
+                tip: !model.online ? qsTr("Отправить Wake-on-LAN. Через WireGuard/Tailscale нужен включённый роутер или помощник в домашней сети.") : ""
+                onClicked: {
+                    if (pcCard.ready) {
+                        pcGrid.quickLaunch(pcCard.pcIndex, model.beamMainApp, pcCard.pcName)
+                    }
+                    else if (model.online) {
+                        loginDialog.pcIndex = pcCard.pcIndex
+                        loginDialog.pcName = pcCard.pcName
+                        loginDialog.open()
+                    }
+                    else {
+                        computerModel.wakeComputer(pcCard.pcIndex)
+                        pcCard.waking = true
+                        wakeTimer.restart()
+                    }
+                }
+            }
+
+            Timer {
+                id: wakeTimer
+                interval: 60000
+                onTriggered: pcCard.waking = false
+            }
+        }
+
+        Loader {
+            id: pcContextMenuLoader
+            asynchronous: true
+            sourceComponent: NavigableMenu {
+                id: pcContextMenu
+                initiator: pcContextMenuLoader.parent
+                MenuItem {
+                    text: qsTr("PC Status: %1").arg(model.online ? qsTr("Online") : qsTr("Offline"))
+                    font.bold: true
+                    enabled: false
+                }
+                MenuItem {
+                    text: qsTr("Пользователь: %1").arg(model.beamUser)
+                    enabled: false
+                    visible: model.paired && model.beamUser !== ""
+                }
+                NavigableMenuItem {
+                    text: qsTr("Выйти")
+                    onTriggered: computerModel.logoutComputer(index)
+                    visible: model.online && model.paired
+                }
+                NavigableMenuItem {
+                    text: qsTr("Экраны сервера")
+                    onTriggered: {
+                        var component = Qt.createComponent("AppView.qml")
+                        var appView = component.createObject(stackView, {"computerIndex": index, "objectName": model.name, "showHiddenGames": true})
+                        stackView.push(appView)
+                    }
+                    visible: model.online && model.paired
+                }
+                NavigableMenuItem {
+                    text: qsTr("Wake PC")
+                    onTriggered: computerModel.wakeComputer(index)
+                    visible: !model.online && model.wakeable
+                }
+                NavigableMenuItem {
+                    text: qsTr("Test Network")
+                    onTriggered: {
+                        computerModel.testConnectionForComputer(index)
+                        testConnectionDialog.open()
+                    }
+                }
+
+                NavigableMenuItem {
+                    text: qsTr("Rename PC")
+                    onTriggered: {
+                        renamePcDialog.pcIndex = index
+                        renamePcDialog.originalName = model.name
+                        renamePcDialog.open()
+                    }
+                }
+                NavigableMenuItem {
+                    text: qsTr("Delete PC")
+                    onTriggered: {
+                        deletePcDialog.pcIndex = index
+                        deletePcDialog.pcName = model.name
+                        deletePcDialog.open()
+                    }
+                }
+                NavigableMenuItem {
+                    text: qsTr("View Details")
+                    onTriggered: {
+                        showPcDetailsDialog.pcDetails = model.details
+                        showPcDetailsDialog.open()
+                    }
+                }
+            }
+        }
+
+        onClicked: {
+            if (model.online) {
+                if (!model.serverSupported) {
+                    errorDialog.text = qsTr("The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.").arg(model.name)
+                    errorDialog.helpText = ""
+                    errorDialog.open()
+                }
+                else if (model.paired) {
+                    // go to the host's displays
+                    openDisplays(index, model.name)
+                }
+                else if (!model.beamServer) {
+                    errorDialog.text = qsTr("%1 не является сервером Beam. Клиент Beam подключается только к серверу Beam.").arg(model.name)
+                    errorDialog.helpText = ""
+                    errorDialog.open()
+                }
+                else {
+                    loginDialog.pcIndex = index
+                    loginDialog.pcName = model.name
+                    loginDialog.open()
+                }
+            } else if (!model.online) {
+                // Using open() here because it may be activated by keyboard
+                pcContextMenu.open()
+            }
+        }
+
+        onPressAndHold: {
+            // popup() ensures the menu appears under the mouse cursor
+            if (pcContextMenu.popup) {
+                pcContextMenu.popup()
+            }
+            else {
+                // Qt 5.9 doesn't have popup()
+                pcContextMenu.open()
+            }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.RightButton;
+            onClicked: {
+                parent.pressAndHold()
+            }
+        }
+
+        Keys.onMenuPressed: {
+            // We must use open() here so the menu is positioned on
+            // the ItemDelegate and not where the mouse cursor is
+            pcContextMenu.open()
+        }
+
+        Keys.onDeletePressed: {
+            deletePcDialog.pcIndex = index
+            deletePcDialog.pcName = model.name
+            deletePcDialog.open()
+        }
+    }
+
+    ErrorMessageDialog {
+        id: errorDialog
+
+        // Using Setup-Guide here instead of Troubleshooting because it's likely that users
+        // will arrive here by forgetting to enable GameStream or not forwarding ports.
+        helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide"
+    }
+
+    NavigableDialog {
+        id: loginDialog
+        property int pcIndex : -1
+        property string pcName : ""
+
+        title: qsTr("Вход на %1").arg(pcName)
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: {
+            // Start typing right away; the user name is remembered between logins
+            if (loginUser.text) {
+                loginPassword.forceActiveFocus()
+            }
+            else {
+                loginUser.forceActiveFocus()
+            }
+        }
+
+        onClosed: {
+            loginPassword.clear()
+        }
+
+        onAccepted: {
+            if (loginUser.text && loginPassword.text) {
+                computerModel.loginComputer(pcIndex, loginUser.text, loginPassword.text)
+                loggingInDialog.open()
+            }
+        }
+
+        ColumnLayout {
+            Label {
+                text: qsTr("Имя пользователя")
+                font.bold: true
+            }
+
+            TextField {
+                id: loginUser
+                Layout.fillWidth: true
+                Layout.minimumWidth: 300
+
+                Keys.onReturnPressed: loginPassword.forceActiveFocus()
+                Keys.onEnterPressed: loginPassword.forceActiveFocus()
+            }
+
+            Label {
+                text: qsTr("Пароль")
+                font.bold: true
+            }
+
+            TextField {
+                id: loginPassword
+                Layout.fillWidth: true
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+
+                Keys.onReturnPressed: loginDialog.accept()
+                Keys.onEnterPressed: loginDialog.accept()
+            }
+        }
+    }
+
+    NavigableDialog {
+        id: connectDialog
+        title: qsTr("Подключение к серверу Beam")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: connectForm.focusFirst()
+        onClosed: connectForm.clearPassword()
+        onAccepted: connectForm.submit()
+
+        BeamConnectForm {
+            id: connectForm
+            showButton: false
+            onSubmitted: function(address, user, password) {
+                connectDialog.close()
+                connectTo(address, user, password)
+            }
+        }
+    }
+
+    NavigableMessageDialog {
+        id: loggingInDialog
+        closePolicy: Popup.NoAutoClose
+        showSpinner: true
+        text: qsTr("Вход на %1…").arg(loginDialog.pcName)
+        standardButtons: Dialog.NoButton
+    }
+
+    NavigableMessageDialog {
+        id: deletePcDialog
+        // don't allow edits to the rest of the window while open
+        property int pcIndex : -1
+        property string pcName : ""
+        text: qsTr("Are you sure you want to remove '%1'?").arg(pcName)
+        standardButtons: Dialog.Yes | Dialog.No
+
+        onAccepted: {
+            computerModel.deleteComputer(pcIndex)
+        }
+    }
+
+    NavigableMessageDialog {
+        id: testConnectionDialog
+        closePolicy: Popup.CloseOnEscape
+        standardButtons: Dialog.Ok
+
+        onAboutToShow: {
+            testConnectionDialog.text = qsTr("Moonlight is testing your network connection to determine if any required ports are blocked.") + "\n\n" + qsTr("This may take a few seconds…")
+            showSpinner = true
+        }
+
+        function connectionTestComplete(result, blockedPorts)
+        {
+            if (result === -1) {
+                text = qsTr("The network test could not be performed because none of Moonlight's connection testing servers were reachable from this PC. Check your Internet connection or try again later.")
+                imageSrc = "qrc:/res/baseline-warning-24px.svg"
+            }
+            else if (result === 0) {
+                text = qsTr("This network does not appear to be blocking Moonlight. If you still have trouble connecting, check your PC's firewall settings.") + "\n\n" + qsTr("If you are trying to stream over the Internet, install the Moonlight Internet Hosting Tool on your gaming PC and run the included Internet Streaming Tester to check your gaming PC's Internet connection.")
+                imageSrc = "qrc:/res/baseline-check_circle_outline-24px.svg"
+            }
+            else {
+                text = qsTr("Your PC's current network connection seems to be blocking Moonlight. Streaming over the Internet may not work while connected to this network.") + "\n\n" + qsTr("The following network ports were blocked:") + "\n"
+                text += blockedPorts
+                imageSrc = "qrc:/res/baseline-error_outline-24px.svg"
+            }
+
+            // Stop showing the spinner and show the image instead
+            showSpinner = false
+        }
+    }
+
+    NavigableDialog {
+        id: renamePcDialog
+        property string label: qsTr("Enter the new name for this PC:")
+        property string originalName
+        property int pcIndex : -1;
+
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: {
+            // Force keyboard focus on the textbox so keyboard navigation works
+            editText.forceActiveFocus()
+        }
+
+        onClosed: {
+            editText.clear()
+        }
+
+        onAccepted: {
+            if (editText.text) {
+                computerModel.renameComputer(pcIndex, editText.text)
+            }
+        }
+
+        ColumnLayout {
+            Label {
+                text: renamePcDialog.label
+                font.bold: true
+            }
+
+            TextField {
+                id: editText
+                placeholderText: renamePcDialog.originalName
+                Layout.fillWidth: true
+                focus: true
+
+                Keys.onReturnPressed: {
+                    renamePcDialog.accept()
+                }
+
+                Keys.onEnterPressed: {
+                    renamePcDialog.accept()
+                }
+            }
+        }
+    }
+
+    NavigableMessageDialog {
+        id: showPcDetailsDialog
+        property string pcDetails : "";
+        text: showPcDetailsDialog.pcDetails
+        imageSrc: "qrc:/res/baseline-help_outline-24px.svg"
+        standardButtons: Dialog.Ok
+    }
+
+    ScrollBar.vertical: ScrollBar {}
+}

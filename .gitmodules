@@ -1,68 +1,106 @@
-[submodule "packaging/linux/flatpak/deps/flatpak-builder-tools"]
-	path = packaging/linux/flatpak/deps/flatpak-builder-tools
-	url = https://github.com/flatpak/flatpak-builder-tools.git
-	branch = master
-[submodule "packaging/linux/flatpak/deps/shared-modules"]
-	path = packaging/linux/flatpak/deps/shared-modules
-	url = https://github.com/flathub/shared-modules.git
-	branch = master
-[submodule "third-party/build-deps"]
-	path = third-party/build-deps
-	url = https://github.com/LizardByte/build-deps.git
-	branch = dist
-[submodule "third-party/doxyconfig"]
-	path = third-party/doxyconfig
-	url = https://github.com/LizardByte/doxyconfig.git
-	branch = master
-[submodule "third-party/googletest"]
-	path = third-party/googletest
-	url = https://github.com/google/googletest.git
-	branch = main
-[submodule "third-party/inputtino"]
-	path = third-party/inputtino
-	url = https://github.com/games-on-whales/inputtino.git
-	branch = stable
-[submodule "third-party/libdisplaydevice"]
-	path = third-party/libdisplaydevice
-	url = https://github.com/LizardByte/libdisplaydevice.git
-	branch = master
-[submodule "third-party/nanors"]
-	path = third-party/nanors
-	url = https://github.com/sleepybishop/nanors.git
-	branch = master
-[submodule "third-party/nv-codec-headers"]
-	path = third-party/nv-codec-headers
-	url = https://github.com/FFmpeg/nv-codec-headers.git
-	branch = sdk/12.0
-[submodule "third-party/nvapi-open-source-sdk"]
-	path = third-party/nvapi-open-source-sdk
-	url = https://github.com/LizardByte/nvapi-open-source-sdk.git
-	branch = sdk
-[submodule "third-party/Simple-Web-Server"]
-	path = third-party/Simple-Web-Server
-	url = https://github.com/ClassicOldSong/Simple-Web-Server
-	branch = master
-[submodule "third-party/TPCircularBuffer"]
-	path = third-party/TPCircularBuffer
-	url = https://github.com/michaeltyson/TPCircularBuffer.git
-	branch = master
-[submodule "third-party/tray"]
-	path = third-party/tray
-	url = https://github.com/LizardByte/tray.git
-	branch = master
-[submodule "third-party/ViGEmClient"]
-	path = third-party/ViGEmClient
-	url = https://github.com/LizardByte/Virtual-Gamepad-Emulation-Client.git
-	branch = master
-[submodule "third-party/wayland-protocols"]
-	path = third-party/wayland-protocols
-	url = https://gitlab.freedesktop.org/wayland/wayland-protocols.git
-	branch = main
-[submodule "third-party/wlr-protocols"]
-	path = third-party/wlr-protocols
-	url = https://gitlab.freedesktop.org/wlroots/wlr-protocols.git
-	branch = master
-[submodule "third-party/moonlight-common-c"]
-	path = third-party/moonlight-common-c
-	url = https://github.com/ClassicOldSong/moonlight-common-c
-	branch = master
+[submodule "server/third-party/tray/third-party/doxyconfig"]
+path = server/third-party/tray/third-party/doxyconfig
+url = https://github.com/LizardByte/doxyconfig.git
+branch = master
+
+[submodule "server/third-party/tray/third-party/googletest"]
+path = server/third-party/tray/third-party/googletest
+url = https://github.com/google/googletest.git
+branch = v1.14.x
+
+[submodule "server/packaging/linux/flatpak/deps/flatpak-builder-tools"]
+path = server/packaging/linux/flatpak/deps/flatpak-builder-tools
+url = https://github.com/flatpak/flatpak-builder-tools.git
+branch = master
+
+[submodule "server/packaging/linux/flatpak/deps/shared-modules"]
+path = server/packaging/linux/flatpak/deps/shared-modules
+url = https://github.com/flathub/shared-modules.git
+branch = master
+
+[submodule "server/third-party/build-deps"]
+path = server/third-party/build-deps
+url = https://github.com/LizardByte/build-deps.git
+branch = dist
+
+[submodule "server/third-party/doxyconfig"]
+path = server/third-party/doxyconfig
+url = https://github.com/LizardByte/doxyconfig.git
+branch = master
+
+[submodule "server/third-party/googletest"]
+path = server/third-party/googletest
+url = https://github.com/google/googletest.git
+branch = main
+
+[submodule "server/third-party/inputtino"]
+path = server/third-party/inputtino
+url = https://github.com/games-on-whales/inputtino.git
+branch = stable
+
+[submodule "server/third-party/libdisplaydevice"]
+path = server/third-party/libdisplaydevice
+url = https://github.com/LizardByte/libdisplaydevice.git
+branch = master
+
+[submodule "server/third-party/nanors"]
+path = server/third-party/nanors
+url = https://github.com/sleepybishop/nanors.git
+branch = master
+
+[submodule "server/third-party/nv-codec-headers"]
+path = server/third-party/nv-codec-headers
+url = https://github.com/FFmpeg/nv-codec-headers.git
+branch = sdk/12.0
+
+[submodule "server/third-party/nvapi-open-source-sdk"]
+path = server/third-party/nvapi-open-source-sdk
+url = https://github.com/LizardByte/nvapi-open-source-sdk.git
+branch = sdk
+
+[submodule "server/third-party/Simple-Web-Server"]
+path = server/third-party/Simple-Web-Server
+url = https://github.com/ClassicOldSong/Simple-Web-Server
+branch = master
+
+[submodule "server/third-party/TPCircularBuffer"]
+path = server/third-party/TPCircularBuffer
+url = https://github.com/michaeltyson/TPCircularBuffer.git
+branch = master
+
+[submodule "server/third-party/ViGEmClient"]
+path = server/third-party/ViGEmClient
+url = https://github.com/LizardByte/Virtual-Gamepad-Emulation-Client.git
+branch = master
+
+[submodule "server/third-party/wayland-protocols"]
+path = server/third-party/wayland-protocols
+url = https://gitlab.freedesktop.org/wayland/wayland-protocols.git
+branch = main
+
+[submodule "server/third-party/wlr-protocols"]
+path = server/third-party/wlr-protocols
+url = https://gitlab.freedesktop.org/wlroots/wlr-protocols.git
+branch = master
+
+[submodule "server/third-party/moonlight-common-c"]
+path = server/third-party/moonlight-common-c
+url = https://github.com/ClassicOldSong/moonlight-common-c
+branch = master
+
+[submodule "client/moonlight-common-c/moonlight-common-c/enet"]
+path = client/moonlight-common-c/moonlight-common-c/enet
+url = https://github.com/cgutman/enet.git
+
+[submodule "client/moonlight-common-c/moonlight-common-c/nanors"]
+path = client/moonlight-common-c/moonlight-common-c/nanors
+url = https://github.com/sleepybishop/nanors.git
+
+[submodule "client/qmdnsengine/qmdnsengine"]
+path = client/qmdnsengine/qmdnsengine
+url = https://github.com/cgutman/qmdnsengine.git
+
+[submodule "client/app/SDL_GameControllerDB"]
+path = client/app/SDL_GameControllerDB
+url = https://github.com/gabomdq/SDL_GameControllerDB.git
+

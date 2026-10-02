@@ -1,0 +1,11 @@
+QT = core gui svg
+CONFIG += console c++17
+CONFIG -= app_bundle
+TEMPLATE = app
+TARGET = beam-overlay-test
+CLIENT = $$clean_path($$PWD/../..)
+INCLUDEPATH += $$CLIENT/app $$CLIENT/libs/windows/include/x64 $$CLIENT/libs/windows/include/x64/SDL2
+SOURCES += overlay_test.cpp $$CLIENT/app/streaming/beambar.cpp
+LIBS += -L$$CLIENT/libs/windows/lib/x64 -lSDL2 -lSDL2_ttf
+QMAKE_CXXFLAGS += -utf-8
+RESOURCES += overlay_test.qrc

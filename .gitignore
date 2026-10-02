@@ -1,58 +1,42 @@
-# Prerequisites
-*.d
-
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
+# Build products, downloaded dependencies and local runtime state
+**/cmake-build-*/
+**/node_modules/
+**/build/
+**/dist/
+**/__pycache__/
+**/.pytest_cache/
+**/.venv/
+**/.vscode/
+**/.vs/
+*.log
+*.patch
+*.bundle
+*.zip
+*.7z
 *.exe
-*.out
-*.app
-
-# JetBrains IDE
-.idea/
-
-# VSCode IDE
-.vscode/
-
-# build directories
-build/
-cmake-*/
-docs/doxyconfig*
-
-# npm
-node_modules/
-package-lock.json
-
-# Translations
-*.mo
-*.pot
-
-# Dummy macOS files
-.DS_Store
-
-# Python
+*.dll
+*.obj
+*.o
+*.pdb
 *.pyc
-venv/
+*.pro.user
+*.qmlproject.user
+.env
+.env.*
+!*.example
+*.key
+*.pem
+**/config/sunshine.conf
+**/config/sunshine_state.json
+**/config/beam_users.json
+**/config/credentials.json
+portable.dat
+Beam.ini
+**/test/
+**/tests/network/release/
+**/tests/network/debug/
+**/tests/overlay/release/
+**/tests/overlay/debug/
+# Signed vendor dependencies required to package the virtual display driver
+!server/src_assets/windows/drivers/sudovda/SudoVDA.dll
+!server/src_assets/windows/drivers/sudovda/nefconc.exe

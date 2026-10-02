@@ -1,0 +1,40 @@
+<template>
+  <section class="card card-body" aria-labelledby="notificationTitle">
+    <h2 id="notificationTitle" class="h4">Уведомления о подключении</h2>
+    <p class="text-body-secondary">Показываются на компьютере с сервером. Тихий режим конкретного пользователя имеет приоритет над этими настройками.</p>
+    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <div v-if="saved" class="alert alert-success" role="status">Настройки уведомлений сохранены.</div>
+    <form @submit.prevent="save">
+      <div class="form-check form-switch mb-2"><input id="notifyBeam" v-model="settings.beam" type="checkbox" class="form-check-input" :disabled="loading">
+        <label for="notifyBeam" class="form-check-label">Клиенты Beam, вошедшие по имени и паролю</label></div>
+      <div class="form-check form-switch mb-4"><input id="notifyPin" v-model="settings.moonlight" type="checkbox" class="form-check-input" :disabled="loading">
+        <label for="notifyPin" class="form-check-label">Клиенты, сопряжённые по PIN</label></div>
+      <button class="btn btn-primary" :disabled="loading || busy">Сохранить</button>
+    </form>
+  </section>
+</template>
+<script setup>
+import { ref, reactive, onMounted } from 'vue'
+const settings = reactive({ beam: true, moonlight: true })
+const error = ref(''), saved = ref(false), loading = ref(true), busy = ref(false)
+async function request(body) {
+  const r = await fetch('./api/beam/notifications', {
+    credentials: 'include', headers: { 'Content-Type': 'application/json' },
+    ...(body ? { method: 'POST', body: JSON.stringify(body) } : {})
+  })
+  const result = await r.json()
+  if (!r.ok || !result.status) throw new Error(result.error || 'Не удалось загрузить или сохранить настройки')
+  return result
+}
+onMounted(async () => {
+  try { Object.assign(settings, (await request()).notifications) }
+  catch (e) { error.value = e.message }
+  finally { loading.value = false }
+})
+async function save() {
+  error.value = ''; saved.value = false; busy.value = true
+  try { await request(settings); saved.value = true }
+  catch (e) { error.value = e.message }
+  finally { busy.value = false }
+}
+</script>

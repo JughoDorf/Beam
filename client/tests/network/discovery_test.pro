@@ -1,0 +1,10 @@
+QT = core gui qml network
+CONFIG += console c++17
+CONFIG -= app_bundle
+TARGET = beam-discovery-test
+CLIENT = $$clean_path($$PWD/../..)
+INCLUDEPATH += $$CLIENT/app $$CLIENT/libs/windows/include/x64/SDL2 $$CLIENT/qmdnsengine/qmdnsengine/src/include $$CLIENT/qmdnsengine
+SOURCES += discovery_test.cpp $$CLIENT/app/backend/beamdiscovery.cpp $$CLIENT/app/settings/streamingpreferences.cpp
+HEADERS += $$CLIENT/app/backend/beamdiscovery.h $$CLIENT/app/settings/streamingpreferences.h
+LIBS += $$CLIENT/build/build-x64-release/qmdnsengine/release/qmdnsengine.lib $$CLIENT/libs/windows/lib/x64/SDL2.lib
+QMAKE_CXXFLAGS += -utf-8
