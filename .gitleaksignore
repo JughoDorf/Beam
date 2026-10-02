@@ -1,0 +1,8 @@
+26566cc04db12c5bc7434e480cffa025ed838bce:tests/unit/test_http_pairing.cpp:private-key:32
+2a173239f6747088bc8810e684d4c5a42775fac5:tests/fixtures/unit/pairing_test_key.pem:private-key:1
+756d2e19b2d8d67298dfd5068319e421a036909b:.github/workflows/ci-copr.yml:generic-api-key:33
+89f097ae65277d42b5d40163d09d92e412e6d7dd:tests/fixtures/unit/pairing_test_key.pem:private-key:1
+ae29230f599f529ef4b1e14e204d3b47b4494b3b:assets/demoCA/cakey.pem:private-key:1
+d378c18a813bf20b6dbfed542ec841430e3b8ba2:.github/workflows/ci-copr.yml:generic-api-key:25
+f684176bc44203497e908c3af73949676bd682c7:server/tests/unit/test_http_pairing.cpp:private-key:32
+fd059e36f082829a5eceeda7393df8dfb8c74073:tests/unit/test_http_pairing.cpp:private-key:32
