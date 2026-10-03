@@ -36,7 +36,7 @@ Google TV/Chromecast и совместимых приставок; сенсор�
 
 ```bash
 python3 tests/baseline.py
-bash gradlew --no-daemon --max-workers=2 assembleRelease testReleaseUnitTest
+bash gradlew --no-daemon --max-workers=2 assembleRelease testDebugUnitTest
 python3 scripts/package.py
 ```
 

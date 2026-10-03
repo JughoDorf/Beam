@@ -25,7 +25,7 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865"
       - name: Compile, shrink, and test
-        run: bash gradlew --no-daemon --max-workers=2 assembleRelease testReleaseUnitTest
+        run: bash gradlew --no-daemon --max-workers=2 assembleRelease testDebugUnitTest
       - name: Package Beam APKs
         run: python3 scripts/package.py
       - name: Inspect manifest and native architectures
@@ -40,5 +40,5 @@ jobs:
           name: beam-android-unsigned
           path: |
             android/dist/
-            android/app/build/reports/tests/testReleaseUnitTest/
+            android/app/build/reports/tests/testDebugUnitTest/
           retention-days: 14
