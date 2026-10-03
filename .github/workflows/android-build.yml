@@ -23,7 +23,7 @@ jobs:
         run: python3 tests/baseline.py
       - name: Install pinned SDK and NDK
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865"
       - name: Compile, shrink, and test
         run: bash gradlew --no-daemon --max-workers=2 assembleRelease testReleaseUnitTest
       - name: Package Beam APKs
