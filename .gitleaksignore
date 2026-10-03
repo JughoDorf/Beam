@@ -6,3 +6,5 @@ ae29230f599f529ef4b1e14e204d3b47b4494b3b:assets/demoCA/cakey.pem:private-key:1
 d378c18a813bf20b6dbfed542ec841430e3b8ba2:.github/workflows/ci-copr.yml:generic-api-key:25
 f684176bc44203497e908c3af73949676bd682c7:server/tests/unit/test_http_pairing.cpp:private-key:32
 fd059e36f082829a5eceeda7393df8dfb8c74073:tests/unit/test_http_pairing.cpp:private-key:32
+# Cookie assembled from the disposable server's runtime response, no embedded credential.
+f13c517531926473054cbb33c0ff43d50a72d940:server/tests/integration/moonlight_accounts.py:generic-api-key:117
