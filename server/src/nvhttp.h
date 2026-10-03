@@ -129,6 +129,9 @@ namespace nvhttp {
     // password takes the place of the PIN; the password itself never leaves the client.
     std::string beam_user = {};
     std::string beam_address = {};
+    std::string pairing_id = {};
+    bool moonlight = false;
+    std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
   };
 
   /**
@@ -197,7 +200,19 @@ namespace nvhttp {
    * bool pin_status = nvhttp::pin("1234", "laptop");
    * @examples_end
    */
-  bool pin(std::string pin, std::string name);
+  bool pin(std::string pin, std::string name, std::string pairing_id = {}, std::string user = {});
+
+  /** @brief Moonlight switch, listener state and pending PIN requests, without credentials. */
+  nlohmann::json moonlight_status();
+  /** @brief Change Moonlight access and stop only its sessions when disabled. */
+  bool moonlight_enable(bool enabled);
+  /** @brief Refuse one pending Moonlight PIN request. */
+  bool moonlight_refuse(const std::string &pairing_id);
+  /** @brief Assign a paired Moonlight device to an enabled Beam account and apply its rights. */
+  bool moonlight_assign(const std::string &uuid, const std::string &user, const std::string &name);
+
+  /** Recheck account rights before a pending RTSP launch starts streaming. */
+  bool beam_launch_allowed(rtsp_stream::launch_session_t &session);
 
 
   /**

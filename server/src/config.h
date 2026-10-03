@@ -189,6 +189,7 @@ namespace config {
     std::string file_state;
 
     std::string external_ip;
+    int moonlight_compatibility_port = 47989;  ///< HTTP discovery/PIN alias for stock Moonlight; 0 disables the alias.
   };
 
   struct input_t {

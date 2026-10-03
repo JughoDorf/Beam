@@ -118,7 +118,8 @@ namespace crypto {
     bool enable_legacy_ordering;
     bool allow_client_commands;
     bool always_use_virtual_display;
-    std::string beam_user;  ///< Beam: the account the device logged in as; empty when paired by PIN
+    std::string beam_user;  ///< Beam account whose rights this device inherits.
+    bool beam_moonlight = false;  ///< Device paired by PIN, independently of its assigned account.
     bool beam_guest = false;  ///< Beam: a certificate not paired yet (it may only log in)
   };
 

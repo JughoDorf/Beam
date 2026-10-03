@@ -27,6 +27,7 @@ extern "C" {
 #include "input.h"
 #include "logging.h"
 #include "network.h"
+#include "nvhttp.h"
 #include "rtsp.h"
 #include "stream.h"
 #include "sync.h"
@@ -926,6 +927,11 @@ namespace rtsp_stream {
 
     auto seqn_str = std::to_string(req->sequenceNumber);
     option.content = const_cast<char *>(seqn_str.c_str());
+
+    if (!nvhttp::beam_launch_allowed(session)) {
+      respond(sock, session, &option, 403, "FORBIDDEN", req->sequenceNumber, {});
+      return;
+    }
 
     std::string_view payload {req->payload, (size_t) req->payloadLength};
 

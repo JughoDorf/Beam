@@ -24,6 +24,12 @@ const effectivePort = computed(() => Number(config.value?.port) || defaultBeamPo
               default="false"
     ></Checkbox>
 
+    <div class="mb-3">
+      <label for="moonlight_compatibility_port" class="form-label">Порт совместимости Moonlight</label>
+      <input id="moonlight_compatibility_port" type="number" min="0" max="65535" class="form-control" placeholder="47989" v-model="config.moonlight_compatibility_port">
+      <div class="form-text">47989 позволяет добавить сервер по IP без порта. 0 отключает дополнительный вход. Для обычного подключения Beam используется порт ниже. Изменение требует перезапуска.</div>
+    </div>
+
     <!-- Address family -->
     <div class="mb-3">
       <label for="address_family" class="form-label">{{ $t('config.address_family') }}</label>

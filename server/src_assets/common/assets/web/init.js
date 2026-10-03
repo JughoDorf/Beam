@@ -1,4 +1,6 @@
 import i18n from './locale'
+import { loadAutoTheme } from './theme'
+loadAutoTheme()
 
 // must import even if not implicitly using here
 // https://github.com/aurelia/skeleton-navigation/issues/894

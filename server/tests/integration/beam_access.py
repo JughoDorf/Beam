@@ -94,7 +94,7 @@ processes = []
 try:
     subprocess.run([str(SERVER), '--beam-defaults'], cwd=SERVER.parent, check=True, stdout=subprocess.DEVNULL)
     initial_users = json.loads((CONF / 'beam_users.json').read_text())
-    setup = Path(__file__).resolve().parent / 'test/setup.txt'
+    setup = ROOT / 'setup.txt'
     setup.parent.mkdir(parents=True, exist_ok=True)
     setup.write_text('admin\nTestAdmin-2-Ж\n', encoding='utf-16')
     subprocess.run([str(SERVER), '--beam-setup', str(setup)], cwd=SERVER.parent, check=True, stdout=subprocess.DEVNULL)
@@ -232,6 +232,10 @@ try:
         time.sleep(.3)
     check('shared capture target changed from 120 to 60 FPS' in shared_log, 'Capture returns to remaining 60 FPS demand after faster client leaves')
     check(stream.poll() is None, 'Remaining client stays active after capture rate reduction')
+    check(json.loads(web('/api/beam/moonlight', dict(enabled=False))[2])['status'], 'Moonlight can be disabled while Beam is streaming')
+    time.sleep(.3)
+    check(stream.poll() is None and xml('/applist').get('status_code') == '200', 'Disabling Moonlight preserves the active Beam password session')
+    web('/api/beam/moonlight', dict(enabled=True))
     check(device('/actions/clipboard?type=text')[0] == 403, 'View-only stream cannot read host clipboard')
     check(device('/actions/clipboard?type=text', b'THIS MUST NOT REACH CLIPBOARD')[0] == 403, 'View-only stream cannot write host clipboard')
     save_user(control=True)
@@ -251,4 +255,4 @@ finally:
             p.terminate()
             try: p.wait(10)
             except subprocess.TimeoutExpired: p.kill(); p.wait(5)
-    (Path(__file__).resolve().parent/'integration-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
+    (ROOT/'integration-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')

@@ -4,12 +4,6 @@
 <head>
   <%- header %>
     <style>
-      .config-page {
-        padding: 1em;
-        border: 1px solid #dee2e6;
-        border-top: none;
-      }
-
       .pre-wrap {
         white-space: pre-wrap;
       }
@@ -26,13 +20,14 @@
     <h1 class="my-4">{{ $t('config.configuration') }}</h1>
     <div class="form" v-if="config">
       <!-- Header -->
-      <ul class="nav nav-tabs">
+      <div class="config-layout">
+      <aside class="config-nav"><ul class="nav config-nav-list">
         <li class="nav-item" v-for="tab in tabs" :key="tab.id">
           <a class="nav-link" :class="{'active': tab.id === currentTab}" href="#"
-            @click="currentTab = tab.id">{{tab.name}}</a>
+            @click.prevent="currentTab = tab.id">{{tab.name}}</a>
         </li>
-      </ul>
-
+      </ul></aside>
+      <div class="config-content">
       <!-- General Tab -->
       <general
         v-if="currentTab === 'general'"
@@ -85,6 +80,7 @@
         :config="config"
         :platform="platform">
       </container-encoders>
+      </div></div>
     </div>
 
     <!-- Save and Apply buttons -->
@@ -222,6 +218,7 @@
               "upnp": "disabled",
               "address_family": "ipv4",
               "port": 49000,
+              "moonlight_compatibility_port": 47989,
               "origin_web_ui_allowed": "wan",
               "external_ip": "",
               "lan_encryption_mode": 0,

@@ -21,7 +21,7 @@
     <div class="alert alert-danger" v-if="error">{{ error }}</div>
     <div class="alert alert-success" v-if="saved">{{ saved }}</div>
 
-    <table class="table align-middle" v-if="users.length">
+    <div class="table-responsive mb-4" v-if="users.length"><table class="table align-middle">
       <thead>
         <tr>
           <th>Имя</th>
@@ -51,7 +51,7 @@
           </td>
         </tr>
       </tbody>
-    </table>
+    </table></div>
 
     <button class="btn btn-primary mb-4" v-if="!form" @click="create()">
       <i class="fas fa-user-plus"></i> Добавить пользователя

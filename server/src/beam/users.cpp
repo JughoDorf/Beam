@@ -32,6 +32,7 @@ namespace beam::users {
     std::vector<user_t> store;
     std::string secret;  ///< Random per-server value for decoy salts.
     notifications_t notify;  ///< Notifications shown on this computer.
+    bool moonlight = true;
 
     /**
      * @brief Throttle window and limit: after this many unfinished attempts
@@ -117,6 +118,7 @@ namespace beam::users {
         {"version", 1},
         {"secret", secret},
         {"notify", {{"beam", notify.beam}, {"moonlight", notify.moonlight}}},
+        {"moonlight", moonlight},
         {"users", std::move(users)},
       };
 
@@ -161,6 +163,7 @@ namespace beam::users {
     store.clear();
     secret.clear();
     notify = {};
+    moonlight = true;
 
     const auto path = store_path();
     if (fs::exists(path)) {
@@ -168,6 +171,7 @@ namespace beam::users {
         std::ifstream in(path, std::ios::binary);
         const auto root = nlohmann::json::parse(in);
         secret = root.value("secret", ""s);
+        moonlight = root.value("moonlight", true);
         if (const auto it = root.find("notify"); it != root.end() && it->is_object()) {
           notify.beam = it->value("beam", true);
           notify.moonlight = it->value("moonlight", true);
@@ -338,6 +342,22 @@ namespace beam::users {
     std::lock_guard lock {store_mutex};
     notify = settings;
     write_store();
+  }
+
+  bool moonlight_enabled() {
+    std::lock_guard lock {store_mutex};
+    return moonlight;
+  }
+
+  bool set_moonlight_enabled(bool enabled) {
+    std::lock_guard lock {store_mutex};
+    const bool previous = moonlight;
+    moonlight = enabled;
+    if (!write_store()) {
+      moonlight = previous;
+      return false;
+    }
+    return true;
   }
 
 }  // namespace beam::users

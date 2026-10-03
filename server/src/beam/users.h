@@ -156,4 +156,10 @@ namespace beam::users {
    */
   void set_notifications(const notifications_t &settings);
 
+  /** @brief Whether stock Moonlight clients may pair and connect; enabled by default. */
+  bool moonlight_enabled();
+
+  /** @brief Persist the Moonlight switch. Returns false if saving failed. */
+  bool set_moonlight_enabled(bool enabled);
+
 }  // namespace beam::users

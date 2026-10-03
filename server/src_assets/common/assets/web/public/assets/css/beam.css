@@ -1,16 +1,31 @@
-/* Hide pages while localization is loading */
-[v-cloak] {
-    display: none;
-}
-
-[data-bs-theme=dark] .element {
-    color: var(--bs-primary-text-emphasis);
-    background-color: var(--bs-primary-bg-subtle);
-}
-
-@media (prefers-color-scheme: dark) {
-    .element {
-        color: var(--bs-primary-text-emphasis);
-        background-color: var(--bs-primary-bg-subtle);
-    }
+/* Beam adaptation of Sunshine v2026.929.125923. See THIRD-PARTY-NOTICES. */
+:root, [data-theme] { --navbar-bg: var(--color-surface); --navbar-text: var(--color-text-base); --navbar-text-muted: var(--color-text-muted); }
+[data-theme="light"] { --color-primary: #2563eb; --color-primary-hover: #1d4ed8; --color-bg-base: #f4f7fb; }
+[data-theme="dark"] { --color-primary: #4d8dff; --color-primary-hover: #75a7ff; --color-bg-base: #10151e; --color-surface: #19212e; --color-bg-subtle: #1c2737; --color-border: #2b394e; }
+.header { border-bottom: 1px solid var(--color-border); }
+.beam-nav-container { max-width: 1440px; gap: 2rem; padding-inline: 1.5rem; }
+.beam-server-label { font-size: .7rem; font-weight: 500; color: var(--color-text-muted); margin-left: .15rem; }
+.header .nav-link { display: flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.header .nav-link.active { color: var(--color-primary); background: var(--color-primary-light); }
+.header .navbar-toggler { color: var(--color-text-base); }
+body > .container, body > main.container { padding-bottom: 3rem; }
+.beam-hero { padding: 2rem; border: 1px solid var(--color-border); border-radius: var(--radius-xl); background: var(--color-surface); box-shadow: var(--shadow-sm); }
+.beam-hero h1 { font-weight: 750; letter-spacing: -.04em; }
+.beam-hero .beam-status { font-size: .85rem; display: flex; align-items: center; gap: .5rem; }
+.beam-status-dot { width: .6rem; height: .6rem; background: var(--color-success); border-radius: 50%; }
+.beam-feature-icon { padding: .75rem; color: var(--color-primary); background: var(--color-primary-light); border-radius: var(--radius-lg); width: fit-content; }
+.beam-auth { min-height: 100vh; display: grid; place-items: center; padding: 2rem 1rem; }
+.beam-auth .card { width: 100%; max-width: 450px; padding: 2rem !important; }
+.beam-auth header h1 { font-size: 1.65rem; }
+.config-page { margin-bottom: 1rem; }
+.form-control::placeholder { opacity: .6; }
+.table-responsive { border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
+.table-responsive table { margin-bottom: 0; }
+.table-responsive td, .table-responsive th { white-space: nowrap; }
+@media (max-width: 767px) {
+  .beam-nav-container { padding-inline: 1rem; gap: 1rem; }
+  .beam-hero { padding: 1.25rem; }
+  .beam-hero img { width: 48px; height: 48px; }
+  .beam-hero h1 { font-size: 1.7rem; }
+  .config-nav { width: 100%; }
 }

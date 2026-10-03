@@ -987,6 +987,72 @@ namespace confighttp {
     }
   }
 
+  /** @brief Read Moonlight compatibility and outstanding PIN requests. */
+  void getBeamMoonlight(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) {
+      return;
+    }
+    send_response(response, nvhttp::moonlight_status());
+  }
+
+  /** @brief Change only Moonlight access; Beam accounts remain usable. */
+  void saveBeamMoonlight(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+    try {
+      const auto input = nlohmann::json::parse(request->content.string());
+      const bool saved = nvhttp::moonlight_enable(input.at("enabled").get<bool>());
+      send_response(response, {{"status", saved}, {"error", saved ? "" : "Не удалось сохранить настройку"}});
+    } catch (const std::exception &e) {
+      bad_request(response, request, "Некорректная настройка Moonlight");
+    }
+  }
+
+  /** @brief Approve one PIN request with an explicitly selected Beam account. */
+  void saveBeamMoonlightPin(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+    try {
+      const auto input = nlohmann::json::parse(request->content.string());
+      const auto id = input.at("pairing_id").get<std::string>();
+      const auto user = input.at("user").get<std::string>();
+      const auto pin = input.at("pin").get<std::string>();
+      const bool accepted = !id.empty() && !user.empty() && nvhttp::pin(pin, input.value("name", ""), id, user);
+      send_response(response, {{"status", accepted}, {"error", accepted ? "" : "Запрос истёк или пользователь недоступен. Выберите сервер в Moonlight ещё раз."}});
+    } catch (const std::exception &e) {
+      bad_request(response, request, "Укажите запрос сопряжения, PIN и пользователя");
+    }
+  }
+
+  /** @brief Reject one PIN request without affecting other devices. */
+  void refuseBeamMoonlightPin(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+    try {
+      const auto input = nlohmann::json::parse(request->content.string());
+      send_response(response, {{"status", nvhttp::moonlight_refuse(input.at("pairing_id").get<std::string>())}});
+    } catch (const std::exception &e) {
+      bad_request(response, request, "Укажите запрос сопряжения");
+    }
+  }
+
+  /** @brief Apply an account's rights to an existing PIN-paired device. */
+  void assignBeamMoonlightClient(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+    try {
+      const auto input = nlohmann::json::parse(request->content.string());
+      const bool saved = nvhttp::moonlight_assign(input.at("uuid").get<std::string>(), input.at("user").get<std::string>(), input.value("name", ""));
+      send_response(response, {{"status", saved}, {"error", saved ? "" : "Устройство или пользователь недоступны"}});
+    } catch (const std::exception &e) {
+      bad_request(response, request, "Укажите устройство и пользователя");
+    }
+  }
+
   /**
    * @brief Return the independent Beam and PIN connection notification settings.
    * @api_examples{/api/beam/notifications| GET| null}
@@ -1790,6 +1856,11 @@ namespace confighttp {
     server.resource["^/screens/?$"]["GET"] = getScreensPage;
     server.resource["^/api/beam/screens$"]["GET"] = getBeamScreens;
     server.resource["^/api/beam/screens$"]["POST"] = saveBeamScreens;
+    server.resource["^/api/beam/moonlight$"]["GET"] = getBeamMoonlight;
+    server.resource["^/api/beam/moonlight$"]["POST"] = saveBeamMoonlight;
+    server.resource["^/api/beam/moonlight/pin$"]["POST"] = saveBeamMoonlightPin;
+    server.resource["^/api/beam/moonlight/pin$"]["DELETE"] = refuseBeamMoonlightPin;
+    server.resource["^/api/beam/moonlight/client$"]["POST"] = assignBeamMoonlightClient;
     server.resource["^/api/beam/notifications$"]["GET"] = getBeamNotifications;
     server.resource["^/api/beam/notifications$"]["POST"] = saveBeamNotifications;
     server.resource["^/api/beam/users$"]["GET"] = getBeamUsers;

@@ -71,5 +71,8 @@ Pillow, cryptography и **подготовленных отдельных** ко
 `BEAM_TEST_ROOT/server` и `BEAM_TEST_ROOT/client`. Для offscreen используйте
 `QTDIR` или положите `qoffscreen.dll` в тестовый `client/platforms`.
 Порты тестов — 47000/46995/47001, ввод и mDNS отключены,
-`dd_configuration_option=disabled`. Готовые пакеты уже проходили эти проверки;
-новый клон целиком пока не пересобран.
+`dd_configuration_option=disabled`. Сервер 2.0.7 пересобран из этого репозитория
+в отдельной копии с ASCII-путём и проверен вместе с клиентом 2.0.6.
+Проверки Moonlight и подготовка тестовых настроек описаны в
+[MOONLIGHT.md](MOONLIGHT.md). Веб-панель собирается через `npm ci` и
+`npm run build`; `node --test tests/web/theme.test.js` проверяет запуск тем.

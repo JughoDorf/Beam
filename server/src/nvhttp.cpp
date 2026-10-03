@@ -6,9 +6,11 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include <cctype>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <string>
@@ -150,6 +152,48 @@ namespace nvhttp {
 
   // uniqueID, session
   std::unordered_map<std::string, pair_session_t> map_id_sess;
+  std::recursive_mutex pairing_mutex;
+  bool moonlight_alias_listening = false;
+  std::string moonlight_alias_error;
+  constexpr auto PAIRING_LIFETIME = std::chrono::minutes {5};
+
+  bool is_moonlight(const crypto::named_cert_t &client) {
+    return client.beam_moonlight || client.beam_user.empty();
+  }
+
+  void write_pending_pair(pair_session_t &sess, const pt::ptree &tree) {
+    std::ostringstream data;
+    pt::write_xml(data, tree);
+    auto &pending = sess.async_insert_pin.response;
+    if (pending.has_left() && pending.left()) {
+      pending.left()->write(data.str());
+      pending.left()->close_connection_after_response = true;
+    } else if (pending.has_right() && pending.right()) {
+      pending.right()->write(data.str());
+      pending.right()->close_connection_after_response = true;
+    }
+    pending = std::decay_t<decltype(pending.left())>();
+  }
+
+  void refuse_pending_pair(pair_session_t &sess, int code, const std::string &message) {
+    pt::ptree tree;
+    tree.put("root.paired", 0);
+    tree.put("root.<xmlattr>.status_code", code);
+    tree.put("root.<xmlattr>.status_message", message);
+    write_pending_pair(sess, tree);
+  }
+
+  void prune_pairing_sessions() {
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = map_id_sess.begin(); it != map_id_sess.end();) {
+      if (now - it->second.created < PAIRING_LIFETIME) {
+        ++it;
+        continue;
+      }
+      refuse_pending_pair(it->second, 408, "Pairing request expired; try again in Moonlight");
+      it = map_id_sess.erase(it);
+    }
+  }
   client_t client_root;
   std::atomic<uint32_t> session_id_counter;
 
@@ -233,6 +277,7 @@ namespace nvhttp {
   }
 
   void save_state() {
+    std::lock_guard lock {pairing_mutex};
     nlohmann::json root = nlohmann::json::object();
     // If the state file exists, try to read it.
     if (fs::exists(config::nvhttp.file_state)) {
@@ -281,6 +326,7 @@ namespace nvhttp {
         named_cert_node["enable_legacy_ordering"] = named_cert_p->enable_legacy_ordering;
         named_cert_node["allow_client_commands"] = named_cert_p->allow_client_commands;
         named_cert_node["always_use_virtual_display"] = named_cert_p->always_use_virtual_display;
+        named_cert_node["beam_moonlight"] = is_moonlight(*named_cert_p);
         if (!named_cert_p->beam_user.empty()) {
           named_cert_node["beam_user"] = named_cert_p->beam_user;
         }
@@ -319,6 +365,7 @@ namespace nvhttp {
   }
 
   void load_state() {
+    std::lock_guard lock {pairing_mutex};
     if (!fs::exists(config::nvhttp.file_state)) {
       BOOST_LOG(info) << "File "sv << config::nvhttp.file_state << " doesn't exist"sv;
       http::unique_id = uuid_util::uuid_t::generate().string();
@@ -383,6 +430,7 @@ namespace nvhttp {
         named_cert_p->always_use_virtual_display = el.value("always_use_virtual_display", false);
         // Beam: a device logged in as a user has that user's rights (Beam 1.x kept the name in "user")
         named_cert_p->beam_user = el.value("beam_user", el.value("user", ""));
+        named_cert_p->beam_moonlight = el.value("beam_moonlight", el.value("moonlight", named_cert_p->beam_user.empty()));
         if (!named_cert_p->beam_user.empty()) {
           const auto user = beam::users::find(named_cert_p->beam_user);
           named_cert_p->perm = user ? beam_perm_for(*user) : PERM::_no;
@@ -405,6 +453,7 @@ namespace nvhttp {
   }
 
   void add_authorized_client(const p_named_cert_t& named_cert_p) {
+    std::lock_guard lock {pairing_mutex};
     client_t &client = client_root;
     client.named_devices.push_back(named_cert_p);
 
@@ -511,6 +560,7 @@ namespace nvhttp {
   }
 
   void remove_session(const pair_session_t &sess) {
+    std::lock_guard lock {pairing_mutex};
     map_id_sess.erase(sess.client.uniqueID);
   }
 
@@ -619,6 +669,17 @@ namespace nvhttp {
   }
 
   void clientpairingsecret(pair_session_t &sess, pt::ptree &tree, const std::string &client_pairing_secret) {
+    if (sess.moonlight && !beam::users::moonlight_enabled()) {
+      fail_pair(sess, tree, "Moonlight clients are disabled");
+      return;
+    }
+    if (!sess.beam_user.empty()) {
+      const auto account = beam::users::find(sess.beam_user);
+      if (!account || !account->enabled) {
+        fail_pair(sess, tree, "The assigned Beam account is disabled or missing");
+        return;
+      }
+    }
     if (sess.last_phase != PAIR_PHASE::SERVERCHALLENGERESP) {
       fail_pair(sess, tree, "Out of order call to clientpairingsecret");
       return;
@@ -671,6 +732,7 @@ namespace nvhttp {
         else if (c == ')') c = ']';
       }
       named_cert_p->cert = std::move(client.cert);
+      named_cert_p->beam_moonlight = sess.moonlight;
       named_cert_p->uuid = uuid_util::uuid_t::generate().string();
       // If the device is the first one paired with the server, assign full permission.
       if (client_root.named_devices.empty()) {
@@ -689,7 +751,9 @@ namespace nvhttp {
         named_cert_p->beam_user = sess.beam_user;
         named_cert_p->perm = user ? beam_perm_for(*user) : PERM::_no;
         named_cert_p->allow_client_commands = false;
-        beam::users::attempt_succeeded(sess.beam_user, sess.beam_address);
+        if (!sess.moonlight) {
+          beam::users::attempt_succeeded(sess.beam_user, sess.beam_address);
+        }
         BOOST_LOG(info) << "Beam: ["sv << sess.beam_user << "] logged in from ["sv << named_cert_p->name << "] ("sv << sess.beam_address << ')';
       }
 
@@ -698,7 +762,7 @@ namespace nvhttp {
     } else {
       tree.put("root.paired", 0);
       BOOST_LOG(warning) << "Pair attempt failed due to same_hash: " << same_hash << ", verify: " << verify;
-      if (!sess.beam_user.empty()) {
+      if (!sess.moonlight && !sess.beam_user.empty()) {
         BOOST_LOG(warning) << "Beam: wrong password for ["sv << sess.beam_user << "] from "sv << sess.beam_address;
       }
     }
@@ -816,8 +880,11 @@ namespace nvhttp {
     sess.beam_user = user_name;
     sess.beam_address = address;
 
-    // A new attempt from the same client replaces an unfinished one
-    map_id_sess.erase(unique_id);
+    // A new attempt from the same client replaces an unfinished one.
+    if (const auto previous = map_id_sess.find(unique_id); previous != map_id_sess.end()) {
+      refuse_pending_pair(previous->second, 409, "A new login attempt replaced this request");
+      map_id_sess.erase(previous);
+    }
     auto &stored = map_id_sess.emplace(unique_id, std::move(sess)).first->second;
     getservercert(stored, tree, pin);
     tree.put("root.beamsalt", user_salt);
@@ -827,6 +894,8 @@ namespace nvhttp {
   template <class T>
   void pair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
     print_req<T>(request);
+    std::lock_guard lock {pairing_mutex};
+    prune_pairing_sessions();
 
     pt::ptree tree;
 
@@ -865,9 +934,34 @@ namespace nvhttp {
         }
       }
       if (it->second == "getservercert"sv) {
+        if (!beam::users::moonlight_enabled()) {
+          tree.put("root.<xmlattr>.status_code", 403);
+          tree.put("root.<xmlattr>.status_message", "Moonlight PIN pairing is disabled");
+          return;
+        }
+        if (map_id_sess.size() >= 16 && !map_id_sess.contains(uniqID)) {
+          tree.put("root.<xmlattr>.status_code", 503);
+          tree.put("root.<xmlattr>.status_message", "Too many pending pairing requests");
+          return;
+        }
+        const auto salt = get_arg(args, "salt", "");
+        const auto certificate = get_arg(args, "clientcert", "");
+        const auto is_hex = [](const std::string &value) {
+          return std::all_of(value.begin(), value.end(), [](unsigned char ch) { return std::isxdigit(ch); });
+        };
+        if (uniqID.empty() || uniqID.size() > 128 || salt.size() != 32 || !is_hex(salt) ||
+            certificate.empty() || certificate.size() > 16384 || certificate.size() % 2 || !is_hex(certificate)) {
+          tree.put("root.<xmlattr>.status_code", 400);
+          tree.put("root.<xmlattr>.status_message", "Invalid pairing identity, salt or certificate");
+          return;
+        }
         pair_session_t sess;
+        sess.moonlight = true;
+        sess.pairing_id = uuid_util::uuid_t::generate().string();
+        sess.beam_address = net::addr_to_normalized_string(request->remote_endpoint().address());
 
-        auto deviceName { get_arg(args, "devicename") };
+        auto deviceName { get_arg(args, "devicename", "Moonlight") };
+        deviceName.resize(std::min(deviceName.size(), size_t {128}));
 
         if (deviceName == "roth"sv) {
           deviceName = "Legacy Moonlight Client";
@@ -875,10 +969,18 @@ namespace nvhttp {
 
         sess.client.uniqueID = std::move(uniqID);
         sess.client.name = std::move(deviceName);
-        sess.client.cert = util::from_hex_vec(get_arg(args, "clientcert"), true);
-
-        BOOST_LOG(debug) << sess.client.cert;
-        auto ptr = map_id_sess.emplace(sess.client.uniqueID, std::move(sess)).first;
+        sess.client.cert = util::from_hex_vec(certificate, true);
+        if (!crypto::x509(sess.client.cert)) {
+          tree.put("root.<xmlattr>.status_code", 400);
+          tree.put("root.<xmlattr>.status_message", "Invalid client certificate");
+          return;
+        }
+        if (const auto previous = map_id_sess.find(sess.client.uniqueID); previous != map_id_sess.end()) {
+          refuse_pending_pair(previous->second, 409, "A new pairing attempt replaced this request");
+          map_id_sess.erase(previous);
+        }
+        const auto session_id = sess.client.uniqueID;
+        auto ptr = map_id_sess.emplace(session_id, std::move(sess)).first;
 
         ptr->second.async_insert_pin.salt = std::move(get_arg(args, "salt"));
 
@@ -919,7 +1021,7 @@ namespace nvhttp {
     }
 
     // Beam: a login goes on over HTTPS with the certificate it started with
-    if (!sess_it->second.beam_user.empty()) {
+    if (!sess_it->second.moonlight && !sess_it->second.beam_user.empty()) {
       bool same = false;
       if constexpr (std::is_same_v<SunshineHTTPS, T>) {
         same = beam_same_certificate(sess_it->second.client.cert, get_verified_cert(request)->cert);
@@ -945,55 +1047,145 @@ namespace nvhttp {
     }
   }
 
-  bool pin(std::string pin, std::string name) {
-    pt::ptree tree;
-    if (map_id_sess.empty()) {
+  bool pin(std::string pin, std::string name, std::string pairing_id, std::string user) {
+    std::lock_guard lock {pairing_mutex};
+    prune_pairing_sessions();
+    if (!beam::users::moonlight_enabled() || !config::sunshine.enable_pairing || pin.size() != 4 ||
+        !std::all_of(pin.begin(), pin.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) {
       return false;
     }
-
-    // ensure pin is 4 digits
-    if (pin.size() != 4) {
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put(
-        "root.<xmlattr>.status_message",
-        std::format("Pin must be 4 digits, {} provided", pin.size())
-      );
+    auto selected = map_id_sess.end();
+    for (auto it = map_id_sess.begin(); it != map_id_sess.end(); ++it) {
+      const auto &sess = it->second;
+      const auto &pending = sess.async_insert_pin.response;
+      const bool waiting = (pending.has_left() && pending.left()) || (pending.has_right() && pending.right());
+      if (!sess.moonlight || !waiting || (!pairing_id.empty() && sess.pairing_id != pairing_id)) {
+        continue;
+      }
+      if (selected != map_id_sess.end()) {
+        return false;  // Legacy /api/pin must not choose an arbitrary device.
+      }
+      selected = it;
+    }
+    if (selected == map_id_sess.end()) {
       return false;
     }
-
-    // ensure all pin characters are numeric
-    if (!std::all_of(pin.begin(), pin.end(), ::isdigit)) {
-      tree.put("root.paired", 0);
-      tree.put("root.<xmlattr>.status_code", 400);
-      tree.put("root.<xmlattr>.status_message", "Pin must be numeric");
+    if (!user.empty()) {
+      const auto account = beam::users::find(user);
+      if (!account || !account->enabled) {
+        return false;
+      }
+    }
+    auto &sess = selected->second;
+    if (sess.last_phase != PAIR_PHASE::NONE || sess.async_insert_pin.salt.size() < 32) {
       return false;
     }
-
-    auto &sess = std::begin(map_id_sess)->second;
-    getservercert(sess, tree, pin);
-
+    sess.beam_user = std::move(user);
     if (!name.empty()) {
-      sess.client.name = name;
+      sess.client.name = name.substr(0, 128);
     }
-
-    // response to the request for pin
+    pt::ptree tree;
+    // Hold the response separately: getservercert may delete an invalid session.
+    auto pending = std::move(sess.async_insert_pin.response);
+    getservercert(sess, tree, pin);
     std::ostringstream data;
     pt::write_xml(data, tree);
+    if (pending.has_left() && pending.left()) {
+      pending.left()->write(data.str());
+      pending.left()->close_connection_after_response = true;
+    } else if (pending.has_right() && pending.right()) {
+      pending.right()->write(data.str());
+      pending.right()->close_connection_after_response = true;
+    }
+    return tree.get<int>("root.paired", 0) == 1;
+  }
 
-    auto &async_response = sess.async_insert_pin.response;
-    if (async_response.has_left() && async_response.left()) {
-      async_response.left()->write(data.str());
-    } else if (async_response.has_right() && async_response.right()) {
-      async_response.right()->write(data.str());
-    } else {
+  nlohmann::json moonlight_status() {
+    std::lock_guard lock {pairing_mutex};
+    prune_pairing_sessions();
+    auto requests = nlohmann::json::array();
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto &[id, sess] : map_id_sess) {
+      const auto &pending = sess.async_insert_pin.response;
+      const bool waiting = (pending.has_left() && pending.left()) || (pending.has_right() && pending.right());
+      if (!sess.moonlight || !waiting) {
+        continue;
+      }
+      requests.push_back({{"id", sess.pairing_id}, {"name", sess.client.name}, {"address", sess.beam_address},
+                         {"seconds_left", std::chrono::duration_cast<std::chrono::seconds>(PAIRING_LIFETIME - (now - sess.created)).count()}});
+    }
+    return {{"status", true}, {"enabled", beam::users::moonlight_enabled()},
+            {"pairing_allowed", config::sunshine.enable_pairing}, {"port", net::map_port(PORT_HTTP)},
+            {"compatibility_port", config::nvhttp.moonlight_compatibility_port},
+            {"compatibility_listening", moonlight_alias_listening}, {"compatibility_error", moonlight_alias_error},
+            {"requests", std::move(requests)}};
+  }
+
+  bool moonlight_enable(bool enabled) {
+    std::vector<std::string> disconnect;
+    {
+      std::lock_guard lock {pairing_mutex};
+      if (!beam::users::set_moonlight_enabled(enabled)) {
+        return false;
+      }
+      if (!enabled) {
+        for (auto it = map_id_sess.begin(); it != map_id_sess.end();) {
+          if (it->second.moonlight) {
+            refuse_pending_pair(it->second, 403, "Moonlight clients are disabled");
+            it = map_id_sess.erase(it);
+          } else {
+            ++it;
+          }
+        }
+        for (const auto &client : client_root.named_devices) {
+          if (is_moonlight(*client)) {
+            disconnect.push_back(client->uuid);
+          }
+        }
+      }
+    }
+    for (const auto &uuid : disconnect) {
+      find_and_stop_session(uuid, true);
+    }
+    return true;
+  }
+
+  bool moonlight_refuse(const std::string &pairing_id) {
+    std::lock_guard lock {pairing_mutex};
+    prune_pairing_sessions();
+    for (auto it = map_id_sess.begin(); it != map_id_sess.end(); ++it) {
+      if (it->second.moonlight && it->second.pairing_id == pairing_id) {
+        refuse_pending_pair(it->second, 403, "Pairing refused by the server administrator");
+        map_id_sess.erase(it);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool moonlight_assign(const std::string &uuid, const std::string &user, const std::string &name) {
+    std::lock_guard lock {pairing_mutex};
+    const auto account = beam::users::find(user);
+    if (!account || !account->enabled) {
       return false;
     }
-
-    // reset async_response
-    async_response = std::decay_t<decltype(async_response.left())>();
-    // response to the current request
-    return true;
+    for (const auto &client : client_root.named_devices) {
+      if (client->uuid != uuid || !is_moonlight(*client)) {
+        continue;
+      }
+      find_and_stop_session(uuid, true);
+      client->beam_moonlight = true;
+      client->beam_user = user;
+      client->perm = beam_perm_for(*account);
+      client->allow_client_commands = false;
+      client->always_use_virtual_display = false;
+      if (!name.empty()) {
+        client->name = name.substr(0, 128);
+      }
+      save_state();
+      return true;
+    }
+    return false;
   }
 
   template<class T>
@@ -1141,9 +1333,10 @@ namespace nvhttp {
   }
 
   nlohmann::json get_all_clients() {
+    std::list<std::string> connected_uuids = rtsp_stream::get_all_session_uuids();
+    std::lock_guard lock {pairing_mutex};
     nlohmann::json named_cert_nodes = nlohmann::json::array();
     client_t &client = client_root;
-    std::list<std::string> connected_uuids = rtsp_stream::get_all_session_uuids();
 
     for (auto &named_cert : client.named_devices) {
       nlohmann::json named_cert_node;
@@ -1155,6 +1348,7 @@ namespace nvhttp {
       named_cert_node["allow_client_commands"] = named_cert->allow_client_commands;
       named_cert_node["always_use_virtual_display"] = named_cert->always_use_virtual_display;
       named_cert_node["beam_user"] = named_cert->beam_user;
+      named_cert_node["moonlight"] = is_moonlight(*named_cert);
 
       // Add "do" commands if available
       if (!named_cert->do_cmds.empty()) {
@@ -1203,7 +1397,8 @@ namespace nvhttp {
   template<class F>
   auto beam_paired_only(F handler) {
     return [handler](resp_https_t response, req_https_t request) {
-      if (get_verified_cert(request)->beam_guest) {
+      const auto client = get_verified_cert(request);
+      if (client->beam_guest || (is_moonlight(*client) && !beam::users::moonlight_enabled())) {
         print_req<SunshineHTTPS>(request);
         pt::ptree tree;
         tree.put("root.<xmlattr>.status_code"s, 401);
@@ -1223,12 +1418,13 @@ namespace nvhttp {
   /**
    * @brief Beam: the account whose rights a device has.
    * @details A device logged in as a Beam user has that user's rights and allowed screens.
-   *          One paired by PIN (Moonlight) is treated as a user with its device permissions
-   *          and every screen.
+   *          PIN-paired Moonlight clients can use the same account rights. Older unassigned
+   *          PIN devices retain their device permissions until assigned to an account.
    */
   beam::users::user_t beam_user_of(const crypto::named_cert_t &named_cert) {
     if (!named_cert.beam_user.empty()) {
       if (auto user = beam::users::find(named_cert.beam_user)) {
+        user->enabled = user->enabled && (!is_moonlight(named_cert) || beam::users::moonlight_enabled());
         return *user;
       }
       beam::users::user_t missing;
@@ -1239,8 +1435,35 @@ namespace nvhttp {
     beam::users::user_t user;
     user.name = named_cert.name;
     user.control = !!(named_cert.perm & PERM::_all_inputs);
-    user.enabled = !!(named_cert.perm & PERM::_allow_view);
+    user.enabled = !!(named_cert.perm & PERM::_allow_view) && beam::users::moonlight_enabled();
     return user;
+  }
+
+  bool beam_launch_allowed(rtsp_stream::launch_session_t &session) {
+    if (session.unique_id == http::unique_id) {
+      return true;
+    }
+    std::lock_guard lock {pairing_mutex};
+    for (const auto &client : client_root.named_devices) {
+      if (client->uuid != session.unique_id) {
+        continue;
+      }
+      const auto user = beam_user_of(*client);
+      if (!user.enabled || (proc::proc.virtual_display && !user.control)) {
+        return false;
+      }
+      if (const auto display = beam::displays::find_capture(video::beam_current_display());
+          display && !beam::displays::allowed(user, *display)) {
+        return false;
+      }
+      session.beam_user = client->beam_user;
+      session.perm = client->beam_user.empty() ? client->perm : beam_perm_for(user);
+      if (session.beam_view_only) {
+        session.perm = session.perm & ~(PERM::_all_inputs | (PERM::clipboard_read | PERM::clipboard_set));
+      }
+      return !!(session.perm & PERM::_allow_view);
+    }
+    return false;
   }
 
   /**
@@ -1684,7 +1907,7 @@ namespace nvhttp {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
     const auto notify = beam::users::notifications();
     const auto notify_user = beam_user_of(*named_cert_p);
-    if (named_cert_p->beam_user.empty() ? notify.moonlight : notify.beam && !notify_user.silent) {
+    if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !notify_user.silent) {
       system_tray::update_tray_client_connected(named_cert_p->name);
     }
 #endif
@@ -1812,7 +2035,7 @@ namespace nvhttp {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
     const auto notify = beam::users::notifications();
     const auto notify_user = beam_user_of(*named_cert_p);
-    if (named_cert_p->beam_user.empty() ? notify.moonlight : notify.beam && !notify_user.silent) {
+    if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !notify_user.silent) {
       system_tray::update_tray_client_connected(named_cert_p->name);
     }
 #endif
@@ -2150,6 +2373,7 @@ namespace nvhttp {
 
     // Verify certificates after establishing connection
     https_server.verify = [](req_https_t req, SSL *ssl) {
+      std::lock_guard lock {pairing_mutex};
       crypto::x509_t x509 {
 #if OPENSSL_VERSION_MAJOR >= 3
         SSL_get1_peer_certificate(ssl)
@@ -2191,6 +2415,9 @@ namespace nvhttp {
         return true;
       }
 
+      if (is_moonlight(*named_cert_p) && !beam::users::moonlight_enabled()) {
+        return false;
+      }
       verified = true;
       req->userp = named_cert_p;
 
@@ -2260,10 +2487,61 @@ namespace nvhttp {
     std::thread ssl {accept_and_run, &https_server};
     std::thread tcp {accept_and_run, &http_server};
 
+    // Stock Moonlight adds a bare IP on port 47989. This alias only handles
+    // discovery and PIN; HTTPS/RTSP/video keep Beam's existing port family.
+    std::unique_ptr<http_server_t> moonlight_alias;
+    std::thread alias_thread;
+    {
+      std::lock_guard lock {pairing_mutex};
+      moonlight_alias_listening = config::nvhttp.moonlight_compatibility_port == port_http;
+      moonlight_alias_error.clear();
+    }
+    if (config::nvhttp.moonlight_compatibility_port > 0 && config::nvhttp.moonlight_compatibility_port != port_http) {
+      moonlight_alias = std::make_unique<http_server_t>();
+      moonlight_alias->config.reuse_address = false;
+      moonlight_alias->config.address = http_server.config.address;
+      moonlight_alias->config.port = config::nvhttp.moonlight_compatibility_port;
+      moonlight_alias->default_resource["GET"] = not_found<SimpleWeb::HTTP>;
+      moonlight_alias->resource["^/serverinfo$"]["GET"] = [](resp_http_t response, req_http_t request) {
+        if (beam::users::moonlight_enabled()) {
+          serverinfo<SimpleWeb::HTTP>(response, request);
+        } else {
+          response->write("<root status_code=\"403\"><status_message>Moonlight clients are disabled</status_message></root>");
+          response->close_connection_after_response = true;
+        }
+      };
+      moonlight_alias->resource["^/pair$"]["GET"] = pair<SimpleWeb::HTTP>;
+      alias_thread = std::thread([&]() {
+        try {
+          moonlight_alias->start([](unsigned short port) {
+            std::lock_guard lock {pairing_mutex};
+            moonlight_alias_listening = true;
+            BOOST_LOG(info) << "Beam: Moonlight IP discovery/PIN alias on TCP " << port;
+          });
+        } catch (const boost::system::system_error &err) {
+          if (!shutdown_event->peek()) {
+            std::lock_guard lock {pairing_mutex};
+            moonlight_alias_error = "port_unavailable";
+            BOOST_LOG(warning) << "Beam: Moonlight compatibility port unavailable: " << err.code()
+                               << "; Beam's main listeners remain active";
+          }
+        }
+      });
+    }
+
     // Wait for any event
     shutdown_event->view();
 
-    map_id_sess.clear();
+    {
+      std::lock_guard lock {pairing_mutex};
+      map_id_sess.clear();
+    }
+    if (moonlight_alias) {
+      moonlight_alias->stop();
+    }
+    if (alias_thread.joinable()) {
+      alias_thread.join();
+    }
 
     https_server.stop();
     http_server.stop();
@@ -2274,6 +2552,7 @@ namespace nvhttp {
 
   void
   erase_all_clients() {
+    std::lock_guard lock {pairing_mutex};
     client_t client;
     client_root = client;
     cert_chain.clear();
@@ -2322,8 +2601,7 @@ namespace nvhttp {
     const bool allow_client_commands,
     const bool always_use_virtual_display
   ) {
-    find_and_udpate_session_info(uuid, name, newPerm);
-
+    std::lock_guard lock {pairing_mutex};
     client_t &client = client_root;
     auto it = client.named_devices.begin();
     for (; it != client.named_devices.end(); ++it) {
@@ -2331,12 +2609,14 @@ namespace nvhttp {
       if (named_cert_p->uuid == uuid) {
         named_cert_p->name = name;
         named_cert_p->display_mode = display_mode;
-        named_cert_p->perm = newPerm;
+        const auto user = named_cert_p->beam_user.empty() ? std::nullopt : beam::users::find(named_cert_p->beam_user);
+        named_cert_p->perm = user ? beam_perm_for(*user) : newPerm;
         named_cert_p->do_cmds = do_cmds;
         named_cert_p->undo_cmds = undo_cmds;
         named_cert_p->enable_legacy_ordering = enable_legacy_ordering;
-        named_cert_p->allow_client_commands = allow_client_commands;
+        named_cert_p->allow_client_commands = named_cert_p->beam_user.empty() && allow_client_commands;
         named_cert_p->always_use_virtual_display = always_use_virtual_display;
+        find_and_udpate_session_info(uuid, name, named_cert_p->perm);
         save_state();
         return true;
       }
@@ -2347,6 +2627,7 @@ namespace nvhttp {
 
 
   void beam_logout_user(const std::string &name) {
+    std::lock_guard lock {pairing_mutex};
     std::vector<std::string> uuids;
     for (const auto &named_cert_p : client_root.named_devices) {
       if (named_cert_p->beam_user == name) {
@@ -2362,6 +2643,7 @@ namespace nvhttp {
   }
 
   void beam_apply_user(const std::string &name) {
+    std::lock_guard lock {pairing_mutex};
     const auto user = beam::users::find(name);
     if (!user || !user->enabled) {
       beam_logout_user(name);
@@ -2394,6 +2676,7 @@ namespace nvhttp {
   }
 
   bool unpair_client(const std::string_view uuid) {
+    std::lock_guard lock {pairing_mutex};
     bool removed = false;
     client_t &client = client_root;
     for (auto it = client.named_devices.begin(); it != client.named_devices.end();) {

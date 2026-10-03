@@ -1305,6 +1305,7 @@ namespace config {
     int port = sunshine.port;
     int_between_f(vars, "port"s, port, {1024 + nvhttp::PORT_HTTPS, 65535 - rtsp_stream::RTSP_SETUP_PORT});
     sunshine.port = (std::uint16_t) port;
+    int_between_f(vars, "moonlight_compatibility_port", nvhttp.moonlight_compatibility_port, {0, 65535});
 
     string_restricted_f(vars, "address_family", sunshine.address_family, {"ipv4"sv, "both"sv});
 

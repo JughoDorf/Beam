@@ -4,9 +4,9 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <main class="container pb-5">
-    <div class="d-flex align-items-center gap-3 my-4">
+    <div class="beam-hero d-flex align-items-center gap-3 my-4">
       <img src="/images/beam.ico" width="64" height="64" alt="">
-      <div><h1 class="mb-1">Сервер Beam</h1><div class="text-body-secondary">Удалённый рабочий стол · версия {{ version || '…' }}</div></div>
+      <div><h1 class="mb-1">Сервер Beam</h1><div class="text-body-secondary">Удалённый рабочий стол · версия {{ version || '…' }}</div><div class="beam-status mt-2"><span class="beam-status-dot"></span>Сервер доступен</div></div>
     </div>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="fatalLogs.length" class="alert alert-danger">
@@ -16,19 +16,19 @@
     </div>
     <div class="row g-4 mb-4">
       <div class="col-lg-4"><section class="card card-body h-100">
-        <i class="fas fa-desktop text-primary fs-3 mb-3" aria-hidden="true"></i><h2 class="h4">Экраны</h2>
+        <div class="beam-feature-icon mb-3"><Monitor :size="24" aria-hidden="true" /></div><h2 class="h4">Экраны</h2>
         <p class="text-body-secondary">{{ screenCount }} физических · виртуальный экран {{ virtualReady ? 'готов' : 'не готов' }}</p>
         <p>Расположение экранов, состояние драйвера и настройки виртуального сеанса.</p>
         <a class="btn btn-primary mt-auto" href="./screens">Открыть экраны</a>
       </section></div>
       <div class="col-lg-4"><section class="card card-body h-100">
-        <i class="fas fa-users text-primary fs-3 mb-3" aria-hidden="true"></i><h2 class="h4">Пользователи</h2>
+        <div class="beam-feature-icon mb-3"><Users :size="24" aria-hidden="true" /></div><h2 class="h4">Пользователи</h2>
         <p class="text-body-secondary">Учётных записей: {{ userCount }}</p>
         <p>Пароли, права просмотра и управления, разрешённые экраны, PIN и уведомления.</p>
         <a class="btn btn-primary mt-auto" href="./users">Открыть пользователей</a>
       </section></div>
       <div class="col-lg-4"><section class="card card-body h-100">
-        <i class="fas fa-sliders text-primary fs-3 mb-3" aria-hidden="true"></i><h2 class="h4">Настройки</h2>
+        <div class="beam-feature-icon mb-3"><SlidersHorizontal :size="24" aria-hidden="true" /></div><h2 class="h4">Настройки</h2>
         <p class="text-body-secondary">Видео, звук, сеть и ввод</p>
         <p>Параметры качества потока и доступа к серверу для вашей сети и компьютера.</p>
         <a class="btn btn-primary mt-auto" href="./config">Открыть настройки</a>
@@ -49,8 +49,9 @@
 import { createApp } from 'vue'
 import { initApp } from './init'
 import Navbar from './Navbar.vue'
+import { Monitor, Users, SlidersHorizontal } from '@lucide/vue'
 const app = createApp({
-  components: { Navbar },
+  components: { Navbar, Monitor, Users, SlidersHorizontal },
   data: () => ({ version: '', screenCount: '…', userCount: '…', virtualReady: false, fatalLogs: [], error: '' }),
   async created() {
     try {
