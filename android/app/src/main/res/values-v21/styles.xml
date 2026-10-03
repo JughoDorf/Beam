@@ -1,0 +1,16 @@
+<resources>
+
+    <!--
+        Base application theme for API 21+. This theme completely replaces
+        AppBaseTheme from BOTH res/values/styles.xml and
+        res/values-v21/styles.xml on API 21+ devices.
+    -->
+    <style name="AppBaseTheme" parent="android:Theme.Material">
+        <item name="android:colorAccent">#397dff</item>
+        <item name="android:colorControlActivated">#397dff</item>
+        <item name="android:windowBackground">#10141e</item>
+        <item name="android:statusBarColor">#10141e</item>
+        <item name="android:navigationBarColor">#10141e</item>
+    </style>
+
+</resources>

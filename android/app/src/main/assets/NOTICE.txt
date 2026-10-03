@@ -1,0 +1,17 @@
+Beam Android 0.1.0 is based on Moonlight Android v12.2.
+Moonlight Android: https://github.com/moonlight-stream/moonlight-android
+Copyright (C) Moonlight Android contributors. GNU GPL version 3.
+Original copyright and license headers are retained in the source files.
+Beam modifications: JughoDorf/Beam, 2026. GNU GPL version 3.
+
+The original native libraries and dependencies are retained:
+moonlight-common-c (GPL-3.0), ENet (MIT), nanors (MIT),
+OpenSSL (Apache-2.0), Opus (BSD), Android cpufeatures (BSD),
+Bouncy Castle (MIT), JCodec (BSD), OkHttp/Okio (Apache-2.0),
+jMDNS (Apache-2.0), ShieldControllerExtensions (Apache-2.0),
+Android desugar_jdk_libs (GPL-2.0 with Classpath Exception).
+See the corresponding upstream projects and preserved source license files
+for complete notices. No ownership of these libraries is claimed by Beam.
+
+Native transport provenance and hashes: upstream.json.
+Source: https://github.com/JughoDorf/Beam/tree/main/android
