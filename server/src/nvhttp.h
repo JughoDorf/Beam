@@ -130,6 +130,8 @@ namespace nvhttp {
     std::string beam_user = {};
     std::string beam_address = {};
     std::string pairing_id = {};
+    nlohmann::json device_info = nlohmann::json::object();
+    bool device_lookup_pending = false;
     bool moonlight = false;
     std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
   };

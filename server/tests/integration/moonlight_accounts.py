@@ -50,8 +50,9 @@ def account(name, control=False, enabled=True, displays=None, password=''):
         password=password, control=control, enabled=enabled, silent=True, displays=displays or []))
 
 class Peer:
-    def __init__(self, name, port=47100):
-        self.name, self.port, self.uid = name, port, os.urandom(8).hex()
+    def __init__(self, name, port=47100, reported_name=None, uid=None):
+        self.name, self.port, self.uid = name, port, uid or os.urandom(8).hex()
+        self.reported_name = name if reported_name is None else reported_name
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Disposable Beam PIN test')])
         now = datetime.now(timezone.utc)
@@ -64,7 +65,7 @@ class Peer:
         key_path.write_bytes(self.key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
         self.ctx = ssl._create_unverified_context(); self.ctx.load_cert_chain(cert_path,key_path)
     def exchange(self, **parameters):
-        query = urllib.parse.urlencode(dict(uniqueid=self.uid, devicename=self.name, **parameters))
+        query = urllib.parse.urlencode(dict(uniqueid=self.uid, devicename=self.reported_name, **parameters))
         with urllib.request.urlopen(f'http://127.0.0.1:{self.port}/pair?'+query,timeout=15) as response:
             return ET.fromstring(response.read())
     def begin(self):
@@ -72,13 +73,13 @@ class Peer:
         deadline=time.monotonic()+5
         while time.monotonic()<deadline:
             requests=api('beam/moonlight')['requests']
-            match=next((r for r in requests if r['name']==self.name),None)
+            match=next((r for r in requests if r.get('device',{}).get('id')==hashlib.sha256(self.pem).hexdigest()),None)
             if match: self.id=match['id']; return self
             if self.pending.done(): raise AssertionError(ET.tostring(self.pending.result()))
             time.sleep(.05)
         raise AssertionError('Pending PIN request missing')
-    def approve(self, user, pin=None):
-        return api('beam/moonlight/pin',dict(pairing_id=self.id,user=user,pin=pin or self.pin,name=self.name))
+    def approve(self, user, pin=None, name=None):
+        return api('beam/moonlight/pin',dict(pairing_id=self.id,user=user,pin=pin or self.pin,name=self.name if name is None else name))
     def crypt(self, value, encrypt):
         cipher=Cipher(algorithms.AES(self.aes),modes.ECB())
         operation=cipher.encryptor() if encrypt else cipher.decryptor()
@@ -114,8 +115,10 @@ def start():
     deadline=time.monotonic()+40
     while time.monotonic()<deadline and process.poll() is None:
         try:
-            code, headers, _ = web('/api/login',dict(username='admin',password='Disposable-Test-207'),auth=False)
-            if code==200: COOKIE=headers.get('Set-Cookie').split(';')[0]; return process
+            code, headers, _ = web('/api/login',dict(username='admin',password='Disposable-Test-207'),auth=False)  # gitleaks:allow -- public password for this disposable fixture only
+            if code==200:
+                COOKIE=headers.get('Set-Cookie').split(';')[0]
+                return process
         except OSError: pass
         time.sleep(.2)
     process.terminate(); process.wait(10)
@@ -193,6 +196,46 @@ def main():
             check(not state['compatibility_listening'] and state['compatibility_error']=='port_unavailable','Occupied compatibility port reports a fallback rather than stopping Beam')
             with urllib.request.urlopen('http://127.0.0.1:47000/serverinfo') as response: root=ET.fromstring(response.read())
             check(root.get('status_code')=='200','Main Beam listener remains operational when compatibility port is occupied')
+        stop(process); process=None; process=start()
+        account('pin-control',control=True,enabled=True)
+        named=Peer('PIN-named-device',reported_name='Планшет Ивана').begin()
+        request=next(r for r in api('beam/moonlight')['requests'] if r['id']==named.id)
+        check(request['name']=='Планшет Ивана' and request['device']['reported_name']=='Планшет Ивана','A real Unicode name reported by Moonlight fills the pending request')
+        check(request['device']['name_source']=='client' and not request['lookup_pending'],'A reported device name needs no network lookup')
+        check(request['device']['address']=='127.0.0.1' and len(request['device']['id'])==64,'Pending request includes its observed address and certificate identity')
+        named.approve('pin-control',name=''); check(named.finish().findtext('paired')=='1','Empty manual name preserves automatic device identification')
+        saved=next(c for c in api('clients/list')['named_certs'] if c.get('device',{}).get('id')==request['device']['id'])
+        check(saved['name']=='Планшет Ивана' and saved['device']==request['device'],'Automatic identity is retained in the paired device list')
+        api('beam/moonlight/client',dict(uuid=saved['uuid'],user='pin-viewer',name='Мой планшет'))
+        saved=next(c for c in api('clients/list')['named_certs'] if c['uuid']==saved['uuid'])
+        check(saved['name']=='Мой планшет' and saved['device']['reported_name']=='Планшет Ивана','Editing an alias or account preserves the original device identity')
+        generic=Peer('PIN-generic-device',reported_name='RoTh',uid='0123456789ABCDEF').begin()
+        deadline=time.monotonic()+3
+        while time.monotonic()<deadline:
+            generic_request=next(r for r in api('beam/moonlight')['requests'] if r['id']==generic.id)
+            if not generic_request['lookup_pending']: break
+            time.sleep(.05)
+        check(not generic_request['lookup_pending'],'Generic Moonlight network-name lookup finishes without blocking approval')
+        check(not generic_request['device']['reported_name'] and generic_request['name'] not in ['roth','RoTh','Legacy Moonlight Client'],'Legacy roth placeholder is replaced by a useful automatic label')
+        try: expected_hostname=socket.gethostbyaddr('127.0.0.1')[0]
+        except OSError: expected_hostname=None
+        check((expected_hostname and generic_request['device']['network_name']==expected_hostname) or generic_request['device']['name_source']=='identity','Generic client uses the available network name or its certificate fallback')
+        generic.approve('pin-control',name='Мой ноутбук'); check(generic.finish().findtext('paired')=='1','Manual alias survives completion of automatic lookup')
+        saved_generic=next(c for c in api('clients/list')['named_certs'] if c.get('device',{}).get('id')==generic_request['device']['id'])
+        check(saved_generic['name']=='Мой ноутбук' and saved_generic['device']==generic_request['device'],'Certificate identity is retained separately from the manual alias')
+        another=Peer('PIN-another-device',reported_name='',uid='0123456789ABCDEF').begin()
+        another_request=next(r for r in api('beam/moonlight')['requests'] if r['id']==another.id)
+        check(another_request['device']['id']!=generic_request['device']['id'],'Devices with the same Moonlight uniqueid and IP have distinct certificate identities')
+        api('beam/moonlight/pin',dict(pairing_id=another.id),method='DELETE'); another.pending.result()
+        time.sleep(.1)
+        check(not api('beam/moonlight')['requests'],'Late name lookup cannot restore a rejected pairing request')
+        long=Peer('PIN-long-name',reported_name='я'*63+'😀tail').begin()
+        long_request=next(r for r in api('beam/moonlight')['requests'] if r['id']==long.id)
+        check(long_request['name']=='я'*63,'Device name byte limit preserves valid UTF-8 at a character boundary')
+        api('beam/moonlight/pin',dict(pairing_id=long.id),method='DELETE'); long.pending.result()
+        stop(process); process=None; process=start()
+        restored=next(c for c in api('clients/list')['named_certs'] if c['uuid']==saved_generic['uuid'])
+        check(restored['name']=='Мой ноутбук' and restored['device']==generic_request['device'],'Detected device identity and manual alias persist across server restart')
         print('ALL MOONLIGHT CHECKS PASSED',flush=True)
     finally:
         if process and process.poll() is None: stop(process)

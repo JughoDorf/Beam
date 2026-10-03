@@ -20,7 +20,7 @@
     <p v-if="!state.requests.length" class="card card-body text-body-secondary">{{ state.enabled ? 'Выберите сервер в Moonlight. Здесь появится запрос на сопряжение.' : 'Включите Moonlight, чтобы разрешить подключения по PIN.' }}</p>
     <div v-if="!enabledUsers.length && state.enabled" class="alert alert-warning">Для сопряжения <a href="./users#accounts">создайте или включите пользователя Beam</a>.</div>
     <form v-for="pending in state.requests" :key="pending.id" class="card card-body mb-3" @submit.prevent="pair(pending)">
-      <div class="d-flex flex-wrap justify-content-between gap-2 mb-3"><div><b>{{ pending.name || 'Устройство Moonlight' }}</b><div class="text-body-secondary small">{{ pending.address }} · осталось {{ Math.ceil(pending.seconds_left / 60) }} мин.</div></div><button type="button" class="btn btn-outline-danger btn-sm" :disabled="busy" @click="reject(pending)">Отклонить</button></div>
+      <div class="d-flex flex-wrap justify-content-between gap-2 mb-3"><div><b>{{ pending.name || 'Устройство Moonlight' }}</b><div class="text-body-secondary small">{{ pending.address }} · осталось {{ Math.ceil(pending.seconds_left / 60) }} мин.</div><div class="text-body-secondary small text-break">{{ deviceDescription(pending) }}</div></div><button type="button" class="btn btn-outline-danger btn-sm" :disabled="busy" @click="reject(pending)">Отклонить</button></div>
       <div class="row g-3">
         <div class="col-sm-4"><label :for="'pin-' + pending.id" class="form-label">PIN из Moonlight</label><input :id="'pin-' + pending.id" v-model="drafts[pending.id].pin" class="form-control" inputmode="numeric" pattern="[0-9]{4}" minlength="4" maxlength="4" autocomplete="off" placeholder="1234" required></div>
         <div class="col-sm-8"><label :for="'user-' + pending.id" class="form-label">Пользователь Beam</label><select :id="'user-' + pending.id" v-model="drafts[pending.id].user" class="form-select" required><option value="" disabled>Выберите пользователя и его права</option><option v-for="user in enabledUsers" :key="user.name" :value="user.name">{{ user.name }} — {{ rights(user) }}</option></select></div>
@@ -33,6 +33,7 @@
     <p v-if="!clients.length" class="card card-body text-body-secondary">Пока нет устройств, сопряжённых по PIN.</p>
     <form v-for="client in clients" :key="client.uuid" class="card card-body mb-3" @submit.prevent="save(client)">
       <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3"><b>{{ client.name || 'Без имени' }}</b><span class="badge" :class="client.connected ? 'text-bg-success' : 'text-bg-secondary'">{{ client.connected ? 'Подключён' : 'Не подключён' }}</span></div>
+      <p v-if="client.device?.id" class="small text-body-secondary text-break mb-3">{{ deviceDescription(client) }} · Адрес при сопряжении: {{ client.device.address }}</p>
       <div class="row g-3 mb-3"><div class="col-md-5"><label :for="'name-' + client.uuid" class="form-label">Имя устройства</label><input :id="'name-' + client.uuid" v-model="client.editName" class="form-control" maxlength="128"></div>
         <div class="col-md-7"><label :for="'account-' + client.uuid" class="form-label">Пользователь и права</label><select :id="'account-' + client.uuid" v-model="client.editUser" class="form-select" required><option value="" disabled>Не назначен — выберите пользователя</option><option v-for="user in enabledUsers" :key="user.name" :value="user.name">{{ user.name }} — {{ rights(user) }}</option></select></div></div>
       <p class="form-text">{{ accountDescription(client.editUser) }}</p>
@@ -53,7 +54,14 @@ async function request(path, data, method = 'POST') {
   return result
 }
 function applyStatus(result) {
-  for (const pending of result.requests) if (!drafts[pending.id]) drafts[pending.id] = { pin: '', user: '', name: pending.name || '' }
+  for (const pending of result.requests) {
+    const name = pending.name || '', draft = drafts[pending.id]
+    if (!draft) drafts[pending.id] = { pin: '', user: '', name, autoName: name }
+    else {
+      if (draft.name === draft.autoName) draft.name = name
+      draft.autoName = name
+    }
+  }
   const ids = new Set(result.requests.map(item => item.id))
   for (const id of Object.keys(drafts)) if (!ids.has(id)) delete drafts[id]
   Object.assign(state, result)
@@ -71,6 +79,14 @@ async function run(operation, text) {
   busy.value = true; error.value = ''; message.value = ''
   try { await operation(); message.value = text; clients.value = []; await load() } catch (e) { error.value = e.message }
   finally { busy.value = false }
+}
+function deviceDescription(item) {
+  const device = item.device || {}, parts = []
+  if (device.reported_name) parts.push('Имя от Moonlight: ' + device.reported_name)
+  else if (device.network_name) parts.push('Сетевое имя: ' + device.network_name)
+  else parts.push(item.lookup_pending ? 'Определяем сетевое имя…' : 'Moonlight не передал имя; можно указать его вручную')
+  if (device.id) parts.push('ID: ' + device.id.slice(0, 12))
+  return parts.join(' · ')
 }
 function rights(user) { return user.control ? 'Управление' : 'Только просмотр' }
 function accountDescription(name) {

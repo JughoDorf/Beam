@@ -16,6 +16,8 @@
 #include <string>
 
 // lib includes
+#include <boost/asio/steady_timer.hpp>
+#include <boost/locale/encoding_utf.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/context_base.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -159,6 +161,91 @@ namespace nvhttp {
 
   bool is_moonlight(const crypto::named_cert_t &client) {
     return client.beam_moonlight || client.beam_user.empty();
+  }
+
+  /**
+   * @brief Bound a device label without splitting UTF-8 or accepting control characters.
+   */
+  std::string device_label(const std::string &value) {
+    auto name = boost::locale::conv::utf_to_utf<char>(value, boost::locale::conv::skip);
+    std::erase_if(name, [](unsigned char c) { return c < 32 || c == 127; });
+    boost::trim(name);
+    if (name.size() > 128) {
+      size_t end = 128;
+      while (end && (static_cast<unsigned char>(name[end]) & 0xc0) == 0x80) {
+        --end;
+      }
+      name.resize(end);
+    }
+    return name;
+  }
+
+  /**
+   * @brief Stable local identifier derived from the certificate, not Moonlight's shared uniqueid.
+   */
+  std::string device_identity(const std::string &certificate) {
+    auto parsed = crypto::x509(certificate);
+    if (!parsed) {
+      return {};
+    }
+    std::string id;
+    for (auto byte : crypto::hash(crypto::pem(parsed))) {
+      id += std::format("{:02x}", byte);
+    }
+    return id;
+  }
+
+  /**
+   * @brief Best-effort reverse DNS for a generic Moonlight name; never block HTTP or streaming.
+   * @details Results are network labels, not authenticated hardware identities. The two-second
+   *          deadline and pairing UUID prevent late results from modifying another request.
+   */
+  void lookup_pairing_device(boost::asio::io_context &io, pair_session_t &sess) {
+    using tcp = boost::asio::ip::tcp;
+    struct lookup_t {
+      tcp::resolver resolver;
+      boost::asio::steady_timer timer;
+      bool done = false;  // Protected by pairing_mutex, including cancellation.
+      lookup_t(boost::asio::io_context &io): resolver(io), timer(io) {}
+    };
+    auto lookup = std::make_shared<lookup_t>(io);
+    const auto uid = sess.client.uniqueID;
+    const auto pairing_id = sess.pairing_id;
+    sess.device_lookup_pending = true;
+    auto complete = [lookup, uid, pairing_id](const std::string &network_name) {
+      std::lock_guard lock {pairing_mutex};
+      if (lookup->done) {
+        return;
+      }
+      lookup->done = true;
+      lookup->timer.cancel();
+      lookup->resolver.cancel();
+      const auto it = map_id_sess.find(uid);
+      if (it == map_id_sess.end() || it->second.pairing_id != pairing_id || it->second.last_phase != PAIR_PHASE::NONE) {
+        return;
+      }
+      auto &pending = it->second;
+      pending.device_lookup_pending = false;
+      const auto name = device_label(network_name);
+      boost::system::error_code address_error;
+      boost::asio::ip::make_address(name, address_error);
+      if (name.empty() || !address_error) {
+        return;  // A resolver can return the numeric address when no PTR name exists.
+      }
+      pending.device_info["network_name"] = name;
+      pending.device_info["name_source"] = "network";
+      pending.client.name = name;
+    };
+    lookup->timer.expires_after(std::chrono::seconds {2});
+    lookup->timer.async_wait([complete](const boost::system::error_code &error) {
+      if (!error) {
+        complete({});
+      }
+    });
+    lookup->resolver.async_resolve(tcp::endpoint {boost::asio::ip::make_address(sess.beam_address), 0},
+      [complete](const boost::system::error_code &error, const tcp::resolver::results_type &results) {
+        complete(!error && !results.empty() ? results.begin()->host_name() : std::string {});
+      });
   }
 
   void write_pending_pair(pair_session_t &sess, const pt::ptree &tree) {
@@ -327,6 +414,7 @@ namespace nvhttp {
         named_cert_node["allow_client_commands"] = named_cert_p->allow_client_commands;
         named_cert_node["always_use_virtual_display"] = named_cert_p->always_use_virtual_display;
         named_cert_node["beam_moonlight"] = is_moonlight(*named_cert_p);
+        named_cert_node["beam_device"] = named_cert_p->beam_device;
         if (!named_cert_p->beam_user.empty()) {
           named_cert_node["beam_user"] = named_cert_p->beam_user;
         }
@@ -431,6 +519,14 @@ namespace nvhttp {
         // Beam: a device logged in as a user has that user's rights (Beam 1.x kept the name in "user")
         named_cert_p->beam_user = el.value("beam_user", el.value("user", ""));
         named_cert_p->beam_moonlight = el.value("beam_moonlight", el.value("moonlight", named_cert_p->beam_user.empty()));
+        if (el.contains("beam_device") && el["beam_device"].is_object()) {
+          for (const auto *field : {"reported_name", "network_name", "address", "name_source"}) {
+            if (el["beam_device"].contains(field) && el["beam_device"][field].is_string()) {
+              named_cert_p->beam_device[field] = device_label(el["beam_device"][field].get<std::string>());
+            }
+          }
+          named_cert_p->beam_device["id"] = device_identity(named_cert_p->cert);
+        }
         if (!named_cert_p->beam_user.empty()) {
           const auto user = beam::users::find(named_cert_p->beam_user);
           named_cert_p->perm = user ? beam_perm_for(*user) : PERM::_no;
@@ -733,6 +829,7 @@ namespace nvhttp {
       }
       named_cert_p->cert = std::move(client.cert);
       named_cert_p->beam_moonlight = sess.moonlight;
+      named_cert_p->beam_device = sess.device_info;
       named_cert_p->uuid = uuid_util::uuid_t::generate().string();
       // If the device is the first one paired with the server, assign full permission.
       if (client_root.named_devices.empty()) {
@@ -892,7 +989,7 @@ namespace nvhttp {
   }
 
   template <class T>
-  void pair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
+  void pair(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request, boost::asio::io_context &lookup_io) {
     print_req<T>(request);
     std::lock_guard lock {pairing_mutex};
     prune_pairing_sessions();
@@ -960,21 +1057,23 @@ namespace nvhttp {
         sess.pairing_id = uuid_util::uuid_t::generate().string();
         sess.beam_address = net::addr_to_normalized_string(request->remote_endpoint().address());
 
-        auto deviceName { get_arg(args, "devicename", "Moonlight") };
-        deviceName.resize(std::min(deviceName.size(), size_t {128}));
-
-        if (deviceName == "roth"sv) {
-          deviceName = "Legacy Moonlight Client";
+        auto deviceName = device_label(get_arg(args, "devicename", ""));
+        if (boost::iequals(deviceName, "roth") || boost::iequals(deviceName, "Moonlight") ||
+            boost::iequals(deviceName, "Moonlight Client") || boost::iequals(deviceName, "Legacy Moonlight Client")) {
+          deviceName.clear();
         }
 
         sess.client.uniqueID = std::move(uniqID);
-        sess.client.name = std::move(deviceName);
         sess.client.cert = util::from_hex_vec(certificate, true);
         if (!crypto::x509(sess.client.cert)) {
           tree.put("root.<xmlattr>.status_code", 400);
           tree.put("root.<xmlattr>.status_message", "Invalid client certificate");
           return;
         }
+        const auto device_id = device_identity(sess.client.cert);
+        sess.device_info = {{"id", device_id}, {"reported_name", deviceName}, {"network_name", ""},
+                            {"address", sess.beam_address}, {"name_source", deviceName.empty() ? "identity" : "client"}};
+        sess.client.name = deviceName.empty() ? "Moonlight " + device_id.substr(0, 12) : deviceName;
         if (const auto previous = map_id_sess.find(sess.client.uniqueID); previous != map_id_sess.end()) {
           refuse_pending_pair(previous->second, 409, "A new pairing attempt replaced this request");
           map_id_sess.erase(previous);
@@ -996,6 +1095,9 @@ namespace nvhttp {
           system_tray::update_tray_require_pin();
 #endif
           ptr->second.async_insert_pin.response = std::move(response);
+          if (deviceName.empty()) {
+            lookup_pairing_device(lookup_io, ptr->second);
+          }
 
           fg.disable();
           return;
@@ -1082,7 +1184,10 @@ namespace nvhttp {
     }
     sess.beam_user = std::move(user);
     if (!name.empty()) {
-      sess.client.name = name.substr(0, 128);
+      const auto label = device_label(name);
+      if (!label.empty()) {
+        sess.client.name = label;
+      }
     }
     pt::ptree tree;
     // Hold the response separately: getservercert may delete an invalid session.
@@ -1112,6 +1217,7 @@ namespace nvhttp {
         continue;
       }
       requests.push_back({{"id", sess.pairing_id}, {"name", sess.client.name}, {"address", sess.beam_address},
+                         {"device", sess.device_info}, {"lookup_pending", sess.device_lookup_pending},
                          {"seconds_left", std::chrono::duration_cast<std::chrono::seconds>(PAIRING_LIFETIME - (now - sess.created)).count()}});
     }
     return {{"status", true}, {"enabled", beam::users::moonlight_enabled()},
@@ -1180,7 +1286,10 @@ namespace nvhttp {
       client->allow_client_commands = false;
       client->always_use_virtual_display = false;
       if (!name.empty()) {
-        client->name = name.substr(0, 128);
+        const auto label = device_label(name);
+        if (!label.empty()) {
+          client->name = label;
+        }
       }
       save_state();
       return true;
@@ -1349,6 +1458,7 @@ namespace nvhttp {
       named_cert_node["always_use_virtual_display"] = named_cert->always_use_virtual_display;
       named_cert_node["beam_user"] = named_cert->beam_user;
       named_cert_node["moonlight"] = is_moonlight(*named_cert);
+      named_cert_node["device"] = named_cert->beam_device;
 
       // Add "do" commands if available
       if (!named_cert->do_cmds.empty()) {
@@ -2441,7 +2551,9 @@ namespace nvhttp {
 
     https_server.default_resource["GET"] = not_found<SunshineHTTPS>;
     https_server.resource["^/serverinfo$"]["GET"] = serverinfo<SunshineHTTPS>;
-    https_server.resource["^/pair$"]["GET"] = pair<SunshineHTTPS>;
+    https_server.resource["^/pair$"]["GET"] = [&https_server](resp_https_t response, req_https_t request) {
+      pair<SunshineHTTPS>(response, request, *https_server.io_service);
+    };
     https_server.resource["^/applist$"]["GET"] = beam_paired_only(applist);
     https_server.resource["^/appasset$"]["GET"] = beam_paired_only(appasset);
     https_server.resource["^/launch$"]["GET"] = beam_paired_only([&host_audio](resp_https_t resp, req_https_t req) {
@@ -2464,7 +2576,9 @@ namespace nvhttp {
 
     http_server.default_resource["GET"] = not_found<SimpleWeb::HTTP>;
     http_server.resource["^/serverinfo$"]["GET"] = serverinfo<SimpleWeb::HTTP>;
-    http_server.resource["^/pair$"]["GET"] = pair<SimpleWeb::HTTP>;
+    http_server.resource["^/pair$"]["GET"] = [&http_server](resp_http_t response, req_http_t request) {
+      pair<SimpleWeb::HTTP>(response, request, *http_server.io_service);
+    };
 
     http_server.config.reuse_address = true;
     http_server.config.address = net::af_to_any_address_string(address_family);
@@ -2510,7 +2624,9 @@ namespace nvhttp {
           response->close_connection_after_response = true;
         }
       };
-      moonlight_alias->resource["^/pair$"]["GET"] = pair<SimpleWeb::HTTP>;
+      moonlight_alias->resource["^/pair$"]["GET"] = [&moonlight_alias](resp_http_t response, req_http_t request) {
+        pair<SimpleWeb::HTTP>(response, request, *moonlight_alias->io_service);
+      };
       alias_thread = std::thread([&]() {
         try {
           moonlight_alias->start([](unsigned short port) {

@@ -2,7 +2,7 @@
 # Build Beam server 2.0 in MSYS2 UCRT64, release, no docs/tests.
 set -euo pipefail
 export BRANCH=beam2
-export BUILD_VERSION=2.0.7
+export BUILD_VERSION=2.0.8
 cd "$(dirname "$0")/../.."
 # npm runs package install scripts with plain "node" (esbuild): Node.js must be on PATH
 export PATH="/c/Program Files/nodejs:$PATH"
