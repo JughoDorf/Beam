@@ -16,19 +16,19 @@
     </div>
     <div class="row g-4 mb-4">
       <div class="col-lg-4"><section class="card card-body h-100">
-        <div class="beam-feature-icon mb-3"><Monitor :size="24" aria-hidden="true" /></div><h2 class="h4">Экраны</h2>
+        <div class="beam-feature-icon mb-3"><monitor :size="24" aria-hidden="true"></monitor></div><h2 class="h4">Экраны</h2>
         <p class="text-body-secondary">{{ screenCount }} физических · виртуальный экран {{ virtualReady ? 'готов' : 'не готов' }}</p>
         <p>Расположение экранов, состояние драйвера и настройки виртуального сеанса.</p>
         <a class="btn btn-primary mt-auto" href="./screens">Открыть экраны</a>
       </section></div>
       <div class="col-lg-4"><section class="card card-body h-100">
-        <div class="beam-feature-icon mb-3"><Users :size="24" aria-hidden="true" /></div><h2 class="h4">Пользователи</h2>
+        <div class="beam-feature-icon mb-3"><users :size="24" aria-hidden="true"></users></div><h2 class="h4">Пользователи</h2>
         <p class="text-body-secondary">Учётных записей: {{ userCount }}</p>
         <p>Пароли, права просмотра и управления, разрешённые экраны, PIN и уведомления.</p>
         <a class="btn btn-primary mt-auto" href="./users">Открыть пользователей</a>
       </section></div>
       <div class="col-lg-4"><section class="card card-body h-100">
-        <div class="beam-feature-icon mb-3"><SlidersHorizontal :size="24" aria-hidden="true" /></div><h2 class="h4">Настройки</h2>
+        <div class="beam-feature-icon mb-3"><sliders-horizontal :size="24" aria-hidden="true"></sliders-horizontal></div><h2 class="h4">Настройки</h2>
         <p class="text-body-secondary">Видео, звук, сеть и ввод</p>
         <p>Параметры качества потока и доступа к серверу для вашей сети и компьютера.</p>
         <a class="btn btn-primary mt-auto" href="./config">Открыть настройки</a>

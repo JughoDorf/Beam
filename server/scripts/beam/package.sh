@@ -2,7 +2,7 @@
 # Stage and build independent Beam 2.0 server and client installers.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-VERSION="${VERSION:-2.0.8}"
+VERSION="${VERSION:-2.0.9}"
 PACKAGE_SUFFIX="${PACKAGE_SUFFIX:-}"
 [[ "$PACKAGE_SUFFIX" =~ ^(-compact)?$ ]]
 BUILD=cmake-build-release
