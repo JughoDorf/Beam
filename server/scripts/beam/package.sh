@@ -3,8 +3,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 VERSION="${VERSION:-2.0.9}"
-PACKAGE_SUFFIX="${PACKAGE_SUFFIX:-}"
-[[ "$PACKAGE_SUFFIX" =~ ^(-compact)?$ ]]
 BUILD=cmake-build-release
 CLIENT="${CLIENT:-$(cd .. && pwd)/client/build/deploy-x64-release}"
 STAGE="$(pwd)/$BUILD/beam2-stage"
@@ -33,7 +31,7 @@ for component in Server Client; do
   lower=$(printf '%s' "$component" | tr '[:upper:]' '[:lower:]')
   component_version="$VERSION"
   if [[ "$component" == Client ]]; then component_version="$CLIENT_VERSION"; fi
-  OUT="$(pwd)/$BUILD/Beam${component}Setup-$component_version$PACKAGE_SUFFIX.exe"
+  OUT="$(pwd)/$BUILD/Beam${component}Setup-$component_version.exe"
   makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$component_version" -DSTAGE="$(cygpath -w "$STAGE")" -DOUTFILE="$(cygpath -w "$OUT")" "scripts/beam/installer/$lower.nsi"
   echo "INSTALLER OK: $OUT"
 done
