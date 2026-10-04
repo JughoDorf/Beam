@@ -600,6 +600,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         if (computer.beamServer) {
             Intent beam = new Intent(this, com.limelight.beam.BeamComputerActivity.class);
             beam.putExtra(com.limelight.beam.BeamComputerActivity.UUID_EXTRA, computer.uuid);
+            beam.putExtra("BeamNewPair", newlyPaired);
             startActivity(beam); return;
         }
         Intent i = new Intent(this, AppView.class);

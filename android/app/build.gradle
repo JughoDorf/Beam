@@ -104,3 +104,7 @@ dependencies {
 }
 
 dependencies { testImplementation 'junit:junit:4.13.2' }
+
+tasks.withType(Test).configureEach {
+    testLogging { events 'failed'; exceptionFormat 'full'; showStandardStreams true }
+}

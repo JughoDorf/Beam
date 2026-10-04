@@ -43,7 +43,7 @@ public final class BeamComputerActivity extends Activity {
             pc = manager.getComputer(getIntent().getStringExtra(UUID_EXTRA));
             if (pc == null) { finish(); return; }
             setTitle(pc.name);
-            if (pc.pairState != PairingManager.PairState.PAIRED || getIntent().getBooleanExtra("BeamLogin", false)) showLogin();
+            if ((pc.pairState != PairingManager.PairState.PAIRED && !getIntent().getBooleanExtra("BeamNewPair", false)) || getIntent().getBooleanExtra("BeamLogin", false)) showLogin();
             else refresh();
         }
         public void onServiceDisconnected(ComponentName name) { manager = null; }
@@ -54,7 +54,7 @@ public final class BeamComputerActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL);
         int padding = (int) (20 * getResources().getDisplayMetrics().density); content.setPadding(padding, padding, padding, padding);
-        scroll.addView(content); setContentView(scroll);
+        scroll.addView(content); setContentView(scroll); UiHelper.notifyNewRootView(this); UiHelper.applyStatusBarPadding(scroll);
         status = new TextView(this); status.setTextSize(18); content.addView(status);
         status.setText(R.string.beam_loading);
         bound = bindService(new Intent(this, ComputerManagerService.class), binding, BIND_AUTO_CREATE);
@@ -103,6 +103,7 @@ public final class BeamComputerActivity extends Activity {
                 String info = api.serverInfo();
                 boolean canControl = "1".equals(BeamApi.tag(info, "BeamControl"));
                 String account = BeamApi.tag(info, "BeamUser");
+                pc.pairState = PairingManager.PairState.PAIRED; pc.beamServer = true; pc.beamCanControl = canControl; pc.beamUser = account;
                 java.util.List<BeamApi.Screen> screens = api.screens();
                 runOnUiThread(() -> {
                     busy = false; if (isFinishing() || isDestroyed()) return;

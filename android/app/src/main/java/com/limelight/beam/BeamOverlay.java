@@ -74,9 +74,14 @@ public final class BeamOverlay {
     }
     private int dp(int value) { return Math.round(value*activity.getResources().getDisplayMetrics().density); }
     private void position(float x,float y) {
-        // Leave space for notches/system gesture edges, including after rotation.
-        button.setX(Math.max(dp(24), Math.min(x, parent.getWidth()-button.getWidth()-dp(24))));
-        button.setY(Math.max(dp(24), Math.min(y, parent.getHeight()-button.getHeight()-dp(24))));
+        int left=dp(24), top=dp(24), right=dp(24), bottom=dp(24);
+        if (android.os.Build.VERSION.SDK_INT >= 28 && parent.getRootWindowInsets()!=null && parent.getRootWindowInsets().getDisplayCutout()!=null) {
+            android.view.DisplayCutout cutout=parent.getRootWindowInsets().getDisplayCutout();
+            left=Math.max(left,cutout.getSafeInsetLeft()); top=Math.max(top,cutout.getSafeInsetTop());
+            right=Math.max(right,cutout.getSafeInsetRight()); bottom=Math.max(bottom,cutout.getSafeInsetBottom());
+        }
+        button.setX(Math.max(left, Math.min(x, parent.getWidth()-button.getWidth()-right)));
+        button.setY(Math.max(top, Math.min(y, parent.getHeight()-button.getHeight()-bottom)));
     }
     private void savePosition() {
         BeamProfiles.options(activity).edit().putFloat("overlayX",button.getX()/Math.max(1,parent.getWidth()-button.getWidth()))

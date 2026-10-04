@@ -92,7 +92,7 @@ public final class BeamApi {
     public void close() { client.dispatcher().cancelAll(); client.connectionPool().evictAll(); }
 
     private byte[] request(String path, String query, byte[] post, int limit) throws IOException {
-        HttpUrl url = base.newBuilder().addPathSegments(path).query(query)
+        HttpUrl url = base.newBuilder().addPathSegments(path).encodedQuery(query)
                 .addQueryParameter("uniqueid", pairingId).addQueryParameter("uuid", UUID.randomUUID().toString()).build();
         Request.Builder builder = new Request.Builder().url(url);
         if (post != null) builder.post(RequestBody.create(post, MediaType.get("text/plain; charset=utf-8")));
