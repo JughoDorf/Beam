@@ -80,6 +80,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.security.cert.CertificateException;
@@ -117,6 +118,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private SharedPreferences tombstonePrefs;
 
     private NvConnection conn;
+    private com.limelight.beam.BeamOverlay beamOverlay;
+    private Intent beamNextSession;
     private SpinnerDialog spinner;
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
@@ -216,7 +219,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 getResources().getString(R.string.conn_establishing_msg), true);
 
         // Read the stream preferences
-        prefConfig = PreferenceConfiguration.readPreferences(this);
+        prefConfig = PreferenceConfiguration.readPreferences(com.limelight.beam.BeamProfiles.context(this));
         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
 
         // Enter landscape unless we're on a square screen
@@ -466,6 +469,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 .setResolution(prefConfig.width, prefConfig.height)
                 .setLaunchRefreshRate(prefConfig.fps)
                 .setRefreshRate(chosenFrameRate)
+                .setBeamViewOnly(getIntent().getBooleanExtra("BeamSession", false) && getIntent().getBooleanExtra("BeamViewOnly", false))
                 .setApp(app)
                 .setBitrate(prefConfig.bitrate)
                 .setEnableSops(prefConfig.enableSops)
@@ -482,10 +486,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 .build();
 
         // Initialize the connection
-        conn = new NvConnection(getApplicationContext(),
+        conn = new com.limelight.beam.BeamConnection(getApplicationContext(),
                 new ComputerDetails.AddressTuple(host, port),
                 httpsPort, uniqueId, config,
-                PlatformBinding.getCryptoProvider(this), serverCert);
+                PlatformBinding.getCryptoProvider(this), serverCert, getIntent().getBooleanExtra("BeamViewOnly", false));
         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
         keyboardTranslator = new KeyboardTranslator();
 
@@ -518,6 +522,35 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             bindService(new Intent(this, UsbDriverService.class),
                     usbDriverServiceConnection, Service.BIND_AUTO_CREATE);
         }
+
+        com.limelight.beam.BeamApi beamApi = null;
+        if (getIntent().getBooleanExtra("BeamSession", false) && serverCert != null && httpsPort > 0) {
+            ComputerDetails pc = new ComputerDetails(); pc.activeAddress = new ComputerDetails.AddressTuple(host, port);
+            pc.httpsPort = httpsPort; pc.serverCert = serverCert;
+            try { beamApi = new com.limelight.beam.BeamApi(pc, PlatformBinding.getCryptoProvider(this)); }
+            catch (IOException e) { LimeLog.warning("Beam session controls unavailable"); }
+        }
+        beamOverlay = new com.limelight.beam.BeamOverlay(this, (FrameLayout) streamView.getParent(), beamApi,
+                getIntent().getBooleanExtra("BeamCanControl", true), getIntent().getBooleanExtra("BeamViewOnly", false),
+                new com.limelight.beam.BeamOverlay.Actions() {
+                    public void inputBlocked(boolean blocked) { ((com.limelight.beam.BeamConnection)conn).blockInput(blocked); }
+                    public void menuCapture(boolean open) { setInputGrabState(!open && connected && !isFinishing() && !beamOverlay.blocked()); if (!open) streamView.requestFocus(); }
+                    public void statistics() { prefConfig.enablePerfOverlay = !prefConfig.enablePerfOverlay; performanceOverlayView.setVisibility(prefConfig.enablePerfOverlay ? View.VISIBLE : View.GONE); }
+                    public void stretch() {
+                        prefConfig.stretchVideo = !prefConfig.stretchVideo;
+                        streamView.setDesiredAspectRatio(prefConfig.stretchVideo ? 0 : (double)prefConfig.width / prefConfig.height);
+                        if (prefConfig.stretchVideo) streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height); else streamView.getHolder().setSizeFromLayout();
+                        streamView.requestLayout();
+                    }
+                    public void keyboard() { toggleKeyboard(); }
+                    public void disconnect() { finish(); }
+                    public void reconnect(com.limelight.beam.BeamApi.Screen screen) {
+                        beamNextSession = new Intent(getIntent()); beamNextSession.putExtra(EXTRA_APP_ID, screen.id);
+                        beamNextSession.putExtra(EXTRA_APP_NAME, screen.title); beamNextSession.putExtra(EXTRA_APP_HDR, screen.hdr);
+                        beamNextSession.putExtra("BeamViewOnly", beamOverlay.blocked());
+                        stopConnection();
+                    }
+                });
 
         if (!decoderRenderer.isAvcSupported()) {
             if (spinner != null) {
@@ -1034,6 +1067,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     protected void onDestroy() {
+        if (beamOverlay != null) beamOverlay.close();
         super.onDestroy();
 
         if (controllerHandler != null) {
@@ -1077,6 +1111,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     protected void onStop() {
+        if (beamOverlay != null) beamOverlay.close();
         super.onStop();
 
         SpinnerDialog.closeDialogs(this);
@@ -1319,6 +1354,16 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         return (byte) modifierFlags;
     }
 
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (beamOverlay != null && connected && !beamOverlay.isMenuOpen() &&
+                (event.getKeyCode() == KeyEvent.KEYCODE_MENU || event.getKeyCode() == KeyEvent.KEYCODE_F10)) {
+            if (event.getAction() == KeyEvent.ACTION_UP) beamOverlay.show();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    @Override public void onBackPressed() { if (beamOverlay != null && connected) beamOverlay.show(); else super.onBackPressed(); }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         return handleKeyDown(event) || super.onKeyDown(keyCode, event);
@@ -1326,6 +1371,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyDown(KeyEvent event) {
+        if (beamOverlay != null && beamOverlay.blocked()) return false;
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -1408,6 +1454,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyUp(KeyEvent event) {
+        if (beamOverlay != null && beamOverlay.blocked()) return false;
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -1471,6 +1518,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private boolean handleKeyMultiple(KeyEvent event) {
+        if (beamOverlay != null && beamOverlay.blocked()) return false;
         // We can receive keys from a software keyboard that don't correspond to any existing
         // KEYCODE value. Android will give those to us as an ACTION_MULTIPLE KeyEvent.
         //
@@ -2243,6 +2291,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             new Thread() {
                 public void run() {
                     conn.stop();
+                    if (beamNextSession != null) runOnUiThread(() -> { Intent next = beamNextSession; beamNextSession = null; finish(); startActivity(next); });
                 }
             }.start();
         }
@@ -2412,6 +2461,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
 
                 connected = true;
+                if (beamOverlay != null) beamOverlay.connected(android.preference.PreferenceManager.getDefaultSharedPreferences(com.limelight.beam.BeamProfiles.context(Game.this)).getBoolean("checkbox_beam_overlay", true));
                 connecting = false;
                 updatePipAutoEnter();
 
@@ -2424,7 +2474,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 h.postDelayed(new Runnable() {
                     @Override
                     public void run() {
-                        setInputGrabState(true);
+                        setInputGrabState(beamOverlay == null || !beamOverlay.blocked());
                     }
                 }, 500);
 

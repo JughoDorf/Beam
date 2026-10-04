@@ -380,6 +380,11 @@ public class NvHTTP {
         details.externalPort = getExternalPort(serverInfo);
         details.remoteAddress = makeTuple(getXmlString(serverInfo, "ExternalIP", false), details.externalPort);
 
+        details.beamServer = "1".equals(getXmlString(serverInfo, "BeamServer", false));
+        details.beamCanControl = "1".equals(getXmlString(serverInfo, "BeamControl", false));
+        details.beamUser = getXmlString(serverInfo, "BeamUser", false);
+        String sessions = getXmlString(serverInfo, "BeamActiveSessions", false);
+        try { details.beamActiveSessions = sessions == null ? 0 : Integer.parseInt(sessions); } catch (NumberFormatException ignored) {}
         details.pairState = getPairState(serverInfo);
         details.runningGameId = getCurrentGame(serverInfo);
 
@@ -393,7 +398,10 @@ public class NvHTTP {
     }
     
     public ComputerDetails getComputerDetails(boolean likelyOnline) throws IOException, XmlPullParserException {
-        return getComputerDetails(getServerInfo(likelyOnline));
+        long started = System.nanoTime();
+        ComputerDetails details = getComputerDetails(getServerInfo(likelyOnline));
+        details.beamResponseMs = Math.max(0, (System.nanoTime() - started) / 1000000);
+        return details;
     }
 
     // This hack is Android-specific but we do it on all platforms
@@ -789,6 +797,7 @@ public class NvHTTP {
             "&remoteControllersBitmap=" + context.streamConfig.getAttachedGamepadMask() +
             "&gcmap=" + context.streamConfig.getAttachedGamepadMask() +
             "&gcpersist="+(context.streamConfig.getPersistGamepadsAfterDisconnect() ? 1 : 0) +
+            (context.streamConfig.getBeamViewOnly() ? "&beamview=1" : "") +
             MoonBridge.getLaunchUrlQueryParameters());
         if ((verb.equals("launch") && !getXmlString(xmlStr, "gamesession", true).equals("0") ||
                 (verb.equals("resume") && !getXmlString(xmlStr, "resume", true).equals("0")))) {

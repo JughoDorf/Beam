@@ -1,0 +1,121 @@
+package com.limelight.beam;
+
+import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.LimelightCryptoProvider;
+import com.sun.net.httpserver.HttpsServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpExchange;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.cert.X509Certificate;
+import java.util.*;
+import javax.net.ssl.*;
+import static org.junit.Assert.*;
+
+/** A private loopback TLS server implements the Beam handshake, never contacting a real PC. */
+public class BeamApiTest {
+    private HttpsServer server;
+    private BeamApi api;
+    private Identity host, device;
+    private byte[] aes, challenge, proof, secret;
+    private final byte[] userSalt = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+    private final String password = "Пароль🔑 & +";
+    private boolean authenticated, wrongCertificate, hugePreview;
+    private int accepted;
+    private String clipboard = "Текст\r\nBeam", view;
+    @Before public void setup() throws Exception {
+        host = new Identity(); device = new Identity(); secret=BeamCrypto.random(16);
+        KeyStore keys=KeyStore.getInstance(KeyStore.getDefaultType()); keys.load(null);
+        keys.setKeyEntry("host",host.key.getPrivate(),"test".toCharArray(),new java.security.cert.Certificate[]{host.cert});
+        KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()); km.init(keys,"test".toCharArray());
+        X509TrustManager trust=new X509TrustManager() {
+            public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[]{device.cert};}
+            public void checkServerTrusted(X509Certificate[] chain,String auth) throws java.security.cert.CertificateException {throw new java.security.cert.CertificateException();}
+            public void checkClientTrusted(X509Certificate[] chain,String auth) throws java.security.cert.CertificateException {if (!chain[0].equals(device.cert)) throw new java.security.cert.CertificateException();}
+        };
+        SSLContext tls=SSLContext.getInstance("TLS"); tls.init(km.getKeyManagers(),new TrustManager[]{trust},null);
+        server=HttpsServer.create(new InetSocketAddress("127.0.0.1",0),0); server.setHttpsConfigurator(new HttpsConfigurator(tls) { @Override public void configure(com.sun.net.httpserver.HttpsParameters parameters) { SSLParameters settings=tls.getDefaultSSLParameters(); settings.setNeedClientAuth(true); parameters.setSSLParameters(settings); } });
+        server.createContext("/",exchange -> {try { handle(exchange); } catch(Exception e){reply(exchange,"failure",500);}}); server.start();
+        ComputerDetails pc=new ComputerDetails(); pc.activeAddress=new ComputerDetails.AddressTuple("127.0.0.1",server.getAddress().getPort()); pc.httpsPort=server.getAddress().getPort();
+        api=new BeamApi(pc,device);
+    }
+    @After public void cleanup() { if(api!=null) api.close(); if(server!=null) server.stop(0); }
+    private void handle(HttpExchange exchange) throws Exception {
+        Map<String,String> args=new HashMap<>();
+        String query=exchange.getRequestURI().getRawQuery();
+        if(query!=null) for(String item:query.split("&")){String[] parts=item.split("=",2);args.put(parts[0],parts.length==2 ? URLDecoder.decode(parts[1],"UTF-8") : "");}
+        String path=exchange.getRequestURI().getPath();
+        if("/pair".equals(path)) {
+            String value;
+            if("getservercert".equals(args.get("phrase"))) {
+                assertEquals("пользователь + &",args.get("beamuser"));
+                assertFalse(query.contains(password)); assertFalse(args.containsKey("beampass"));
+                aes=Arrays.copyOf(BeamCrypto.hash(BeamCrypto.concat(BeamCrypto.unhex(args.get("salt")),BeamCrypto.hex(BeamCrypto.passwordKey(password.toCharArray(),userSalt,1000)).getBytes(StandardCharsets.US_ASCII))),16);
+                value="<plaincert>"+BeamCrypto.hex((wrongCertificate ? device : host).getPemEncodedClientCertificate())+"</plaincert><beamsalt>"+BeamCrypto.hex(userSalt)+"</beamsalt><beamiterations>1000</beamiterations>";
+            } else if(args.containsKey("clientchallenge")) {
+                byte[] random=BeamCrypto.aes(BeamCrypto.unhex(args.get("clientchallenge")),aes,false); challenge=BeamCrypto.random(16);
+                byte[] response=BeamCrypto.concat(BeamCrypto.hash(BeamCrypto.concat(random,host.cert.getSignature(),secret)),challenge);
+                value="<challengeresponse>"+BeamCrypto.hex(BeamCrypto.aes(response,aes,true))+"</challengeresponse>";
+            } else if(args.containsKey("serverchallengeresp")) {
+                proof=BeamCrypto.aes(BeamCrypto.unhex(args.get("serverchallengeresp")),aes,false);
+                Signature signature=Signature.getInstance("SHA256withRSA"); signature.initSign(host.key.getPrivate()); signature.update(secret);
+                value="<pairingsecret>"+BeamCrypto.hex(BeamCrypto.concat(secret,signature.sign()))+"</pairingsecret>";
+            } else if(args.containsKey("clientpairingsecret")) {
+                byte[] signed=BeamCrypto.unhex(args.get("clientpairingsecret")), clientSecret=Arrays.copyOf(signed,16);
+                assertArrayEquals(BeamCrypto.hash(BeamCrypto.concat(challenge,device.cert.getSignature(),clientSecret)),proof);
+                Signature verifier=Signature.getInstance("SHA256withRSA"); verifier.initVerify(device.cert); verifier.update(clientSecret);
+                assertTrue(verifier.verify(Arrays.copyOfRange(signed,16,signed.length))); authenticated=true; accepted++; value="";
+            } else { assertTrue(authenticated); value=""; }
+            reply(exchange,"<root status_code=\"200\"><paired>1</paired>"+value+"</root>",200);
+        } else if("/applist".equals(path)) {
+            assertTrue(authenticated);
+            reply(exchange,"<root status_code=\"200\"><App><ID>100</ID><AppTitle>Экран &amp; 1</AppTitle><BeamWidth>1920</BeamWidth><BeamHeight>1080</BeamHeight><BeamRefresh>240</BeamRefresh><BeamPrimary>1</BeamPrimary></App><App><ID>101</ID><AppTitle>Виртуальный</AppTitle><BeamVirtual>1</BeamVirtual></App><App><ID>102</ID><BeamAll>1</BeamAll></App></root>",200);
+        } else if("/beam/mode".equals(path)) { assertTrue(authenticated); view=args.get("view"); reply(exchange,"<root status_code=\"200\"/>",200); }
+        else if("/actions/clipboard".equals(path)) { assertTrue(authenticated); if("POST".equals(exchange.getRequestMethod())) clipboard=new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8); reply(exchange,clipboard,200); }
+        else if("/beam/preview".equals(path)) reply(exchange,hugePreview ? "x".repeat(128*1024+1) : "invalid JPEG",200);
+        else reply(exchange,"<root status_code=\"200\"/>",200);
+    }
+    private static void reply(HttpExchange exchange,String text,int status) throws IOException {
+        byte[] bytes=text.getBytes(StandardCharsets.UTF_8);exchange.sendResponseHeaders(status,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();
+    }
+    @Test public void unicodeLoginScreensModeAndClipboard() throws Exception {
+        char[] entered=password.toCharArray(); assertEquals(host.cert,api.login("пользователь + &",entered));
+        for(char c:entered) assertEquals('\0',c); assertEquals(1,accepted);
+        List<BeamApi.Screen> screens=api.screens(); assertEquals(2,screens.size()); assertEquals("Экран & 1",screens.get(0).title); assertEquals(240,screens.get(0).refresh); assertTrue(screens.get(1).virtual);
+        api.viewOnly(true); assertEquals("1",view); api.viewOnly(false); assertEquals("0",view);
+        api.clipboard("Привет\n🌍"); assertEquals("Привет\n🌍",api.clipboard()); assertNull(api.preview(100));
+    }
+    @Test public void wrongPasswordCannotCompletePairing() throws Exception {
+        char[] entered="wrong".toCharArray(); try {api.login("пользователь + &",entered);fail();}catch(IOException expected){assertTrue(expected.getMessage().contains("пароль"));}
+        assertEquals(0,accepted); for(char c:entered) assertEquals('\0',c);
+    }
+    @Test public void tlsCertificateMustMatchReportedCertificate() throws Exception {
+        wrongCertificate=true; try {api.login("пользователь + &",password.toCharArray());fail();}catch(IOException expected){assertTrue(expected.getMessage().contains("Сертификат"));} assertEquals(0,accepted);
+    }
+    @Test public void rejectOversizedPreviewsAndXmlEntities() throws Exception {
+        api.login("пользователь + &",password.toCharArray()); hugePreview=true; try{api.preview(100);fail();}catch(IOException expected){}
+        try{BeamApi.tag("<!DOCTYPE root [<!ENTITY x SYSTEM 'file:///private'>]><root>&x;</root>","root");fail();}catch(IOException expected){}
+    }
+    private static final class Identity implements LimelightCryptoProvider {
+        final KeyPair key; final X509Certificate cert;
+        Identity() throws Exception {
+            KeyPairGenerator generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);key=generator.generateKeyPair();
+            X500Name name=new X500Name("CN=Beam loopback test only"); long now=System.currentTimeMillis();
+            cert=new JcaX509CertificateConverter().getCertificate(new JcaX509v3CertificateBuilder(name,new BigInteger(64,new SecureRandom()),new Date(now-60000),new Date(now+3600000),name,key.getPublic()).build(new JcaContentSignerBuilder("SHA256withRSA").build(key.getPrivate())));
+        }
+        public X509Certificate getClientCertificate(){return cert;} public PrivateKey getClientPrivateKey(){return key.getPrivate();}
+        public String encodeBase64String(byte[] bytes){return Base64.getEncoder().encodeToString(bytes);}
+        public byte[] getPemEncodedClientCertificate(){try{return ("-----BEGIN CERTIFICATE-----\n"+Base64.getMimeEncoder(64,new byte[]{10}).encodeToString(cert.getEncoded())+"\n-----END CERTIFICATE-----\n").getBytes(StandardCharsets.US_ASCII);}catch(Exception e){throw new RuntimeException(e);}}
+    }
+}

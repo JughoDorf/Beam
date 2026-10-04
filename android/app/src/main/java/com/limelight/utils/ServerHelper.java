@@ -64,6 +64,10 @@ public class ServerHelper {
         intent.putExtra(Game.EXTRA_UNIQUEID, managerBinder.getUniqueId());
         intent.putExtra(Game.EXTRA_PC_UUID, computer.uuid);
         intent.putExtra(Game.EXTRA_PC_NAME, computer.name);
+        if (computer.beamServer) {
+            intent.putExtra("BeamSession", true); intent.putExtra("BeamCanControl", computer.beamCanControl);
+            intent.putExtra("BeamViewOnly", !computer.beamCanControl || com.limelight.beam.BeamProfiles.viewOnly(parent));
+        }
         try {
             if (computer.serverCert != null) {
                 intent.putExtra(Game.EXTRA_SERVER_CERT, computer.serverCert.getEncoded());

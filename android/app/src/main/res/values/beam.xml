@@ -1,0 +1,26 @@
+<resources>
+    <string name="beam_full">Full capture</string><string name="beam_work">Work</string>
+    <string name="beam_view_only">View only</string><string name="beam_control">Control</string>
+    <string name="beam_stretch">Stretch</string><string name="beam_loading">Loading…</string>
+    <string name="beam_login_description">Sign in with your Beam server account. Your password stays on this device.</string>
+    <string name="beam_username">Username</string><string name="beam_password">Password</string><string name="beam_login">Sign in</string>
+    <string name="beam_login_empty">Enter your username and password.</string><string name="beam_back">Back</string>
+    <string name="beam_screen_hint">Choose a screen. Stream settings use the selected profile on the home screen.</string>
+    <string name="beam_no_screens">No screens are permitted for this account.</string>
+    <string name="beam_refresh">Refresh</string><string name="beam_change_account">Change account</string>
+    <string name="beam_logout">Sign out</string><string name="beam_logout_question">Sign out from this Beam server on this device?</string>
+    <string name="beam_request_failed">Beam request failed.</string><string name="beam_overlay">Beam session menu</string>
+    <string name="beam_overlay_setting">Show Beam session button</string><string name="beam_overlay_summary">Movable translucent square. Menu / F10 or Back also opens the menu.</string>
+    <string name="beam_enable_control">Enable control</string><string name="beam_enable_view">View only</string>
+    <string name="beam_no_control">Control is unavailable in view-only mode.</string><string name="beam_screens">Screens</string>
+    <string name="beam_clipboard_send">Send clipboard text to PC</string><string name="beam_clipboard_get">Copy PC clipboard text</string>
+    <string name="beam_clipboard_empty">Copy text first (up to 64 KB).</string><string name="beam_clipboard_sent">Text sent to PC.</string><string name="beam_clipboard_copied">Text copied to clipboard.</string>
+    <string name="beam_stats">Show / hide statistics</string><string name="beam_keyboard">Keyboard</string>
+    <string name="beam_hide_overlay">Hide session button</string><string name="beam_overlay_restore">Open the menu with Menu / F10 or Back.</string>
+    <string name="beam_disconnect">Disconnect</string><string name="beam_continue">Continue</string>
+    <string name="beam_reconnect_question">Open a new session on the virtual screen?</string><string name="beam_connect">Connect</string>
+    <string name="beam_pair_choice">Connect to Beam</string><string name="beam_pin">Pair by PIN</string>
+    <string name="beam_ping">Response: %1$d ms</string><string name="beam_online">Online</string><string name="beam_offline">Offline</string><string name="beam_login_needed">Sign in required</string>
+    <string name="beam_session_count">Sessions: %1$d</string><string name="beam_screen_count">Screens: %1$d</string>
+    <string name="beam_settings_profile">Settings · %1$s</string>
+</resources>

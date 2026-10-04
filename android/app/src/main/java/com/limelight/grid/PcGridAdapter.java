@@ -16,9 +16,13 @@ import java.util.Collections;
 import java.util.Comparator;
 
 public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
+    private final com.limelight.beam.BeamPreviewCache previews;
+    public void visible(boolean visible) { previews.visible(visible); notifyDataSetChanged(); }
+    public void close() { previews.close(); }
 
     public PcGridAdapter(Context context, PreferenceConfiguration prefs) {
         super(context, getLayoutIdForPreferences(prefs));
+        previews = new com.limelight.beam.BeamPreviewCache((android.app.Activity) context, this::notifyDataSetChanged);
     }
 
     private static int getLayoutIdForPreferences(PreferenceConfiguration prefs) {
@@ -50,7 +54,22 @@ public class PcGridAdapter extends GenericGridAdapter<PcView.ComputerObject> {
 
     @Override
     public void populateView(View parentView, ImageView imgView, ProgressBar prgView, TextView txtView, ImageView overlayView, PcView.ComputerObject obj) {
-        imgView.setImageResource(R.drawable.ic_computer);
+        com.limelight.beam.BeamPreviewCache.Entry preview = previews.get(obj.details);
+        if (preview != null && preview.image != null) imgView.setImageBitmap(preview.image);
+        else imgView.setImageResource(R.drawable.ic_computer);
+        TextView status = parentView.findViewById(R.id.beamStatus);
+        TextView detail = parentView.findViewById(R.id.beamDetail);
+        boolean online = obj.details.state == ComputerDetails.State.ONLINE;
+        boolean paired = obj.details.pairState == PairingManager.PairState.PAIRED;
+        status.setText(context.getString(!online ? R.string.beam_offline : paired ? R.string.beam_online : R.string.beam_login_needed) +
+                (online && paired && obj.details.beamUser != null ? " · " + obj.details.beamUser : ""));
+        status.setTextColor(!online ? 0xff8590a3 : paired ? 0xff43d68c : 0xffffbe59);
+        ComputerDetails.AddressTuple address = obj.details.activeAddress != null ? obj.details.activeAddress : obj.details.manualAddress;
+        String summary = address == null ? "" : address.address;
+        if (online && obj.details.beamResponseMs >= 0) summary += "\n" + context.getString(R.string.beam_ping, obj.details.beamResponseMs);
+        if (online && paired && obj.details.beamServer) summary += "\n" + context.getString(obj.details.beamCanControl ? R.string.beam_control : R.string.beam_view_only) + " · " + context.getString(R.string.beam_session_count, obj.details.beamActiveSessions) +
+                (preview != null && preview.screenCount > 0 ? " · " + context.getString(R.string.beam_screen_count, preview.screenCount) : "");
+        detail.setText(summary);
         if (obj.details.state == ComputerDetails.State.ONLINE) {
             imgView.setAlpha(1.0f);
         }

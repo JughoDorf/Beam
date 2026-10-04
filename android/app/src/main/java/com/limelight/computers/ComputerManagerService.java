@@ -274,6 +274,23 @@ public class ComputerManagerService extends Service {
             return new ApplistPoller(computer);
         }
 
+        public void storeBeamCertificate(String uuid, java.security.cert.X509Certificate certificate) throws IOException {
+            if (!getLocalDatabaseReference()) throw new IOException("База клиента недоступна");
+            try {
+                synchronized (pollingTuples) {
+                    for (PollingTuple tuple : pollingTuples) if (uuid.equals(tuple.computer.uuid)) {
+                        synchronized (tuple.networkLock) {
+                            tuple.computer.serverCert = certificate;
+                            tuple.computer.state = ComputerDetails.State.UNKNOWN;
+                            dbManager.updateComputer(tuple.computer);
+                        }
+                        return;
+                    }
+                }
+                throw new IOException("Сервер удалён из списка");
+            } finally { releaseLocalDatabaseReference(); }
+        }
+
         public String getUniqueId() {
             return idManager.getUniqueId();
         }

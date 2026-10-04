@@ -30,7 +30,7 @@ jobs:
         run: python3 scripts/package.py
       - name: Inspect manifest and native architectures
         run: |
-          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging dist/BeamAndroid-0.1.0-universal-unsigned.apk > dist/manifest.txt
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging dist/BeamAndroid-0.2.0-universal-unsigned.apk > dist/manifest.txt
           grep "sdkVersion:'21'" dist/manifest.txt
           grep "io.beam.android" dist/manifest.txt
           python3 -c "import re; s=open('dist/manifest.txt').read(); line=next(l for l in s.splitlines() if l.startswith('native-code:')); assert set(re.findall(r'\x27([^\x27]+)\x27', line)) == {'armeabi-v7a','arm64-v8a','x86','x86_64'}"

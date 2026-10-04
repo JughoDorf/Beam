@@ -17,6 +17,8 @@ public class StreamConfiguration {
     private int clientRefreshRateX100;
     private int bitrate;
     private boolean sops;
+    private boolean beamViewOnly;
+    public boolean getBeamViewOnly() { return beamViewOnly; }
     private boolean enableAdaptiveResolution;
     private boolean playLocalAudio;
     private int maxPacketSize;
@@ -32,6 +34,8 @@ public class StreamConfiguration {
     public static class Builder {
         private StreamConfiguration config = new StreamConfiguration();
         
+        public StreamConfiguration.Builder setBeamViewOnly(boolean viewOnly) { config.beamViewOnly = viewOnly; return this; }
+
         public StreamConfiguration.Builder setApp(NvApp app) {
             config.app = app;
             return this;

@@ -124,6 +124,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         setContentView(R.layout.activity_pc_view);
 
         UiHelper.notifyNewRootView(this);
+        com.limelight.beam.BeamProfiles.toolbar(this);
 
         // Allow floating expanded PiP overlays while browsing PCs
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -292,6 +293,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
 
     @Override
     public void onDestroy() {
+        if (pcGridAdapter != null) pcGridAdapter.close();
         super.onDestroy();
 
         if (managerBinder != null) {
@@ -307,6 +309,8 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         UiHelper.showDecoderCrashDialog(this);
 
         inForeground = true;
+        if (pcGridAdapter != null) pcGridAdapter.visible(true);
+        com.limelight.beam.BeamProfiles.toolbar(this);
         startComputerUpdates();
     }
 
@@ -315,6 +319,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         super.onPause();
 
         inForeground = false;
+        if (pcGridAdapter != null) pcGridAdapter.visible(false);
         stopComputerUpdates(false);
     }
 
@@ -592,6 +597,11 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
             return;
         }
 
+        if (computer.beamServer) {
+            Intent beam = new Intent(this, com.limelight.beam.BeamComputerActivity.class);
+            beam.putExtra(com.limelight.beam.BeamComputerActivity.UUID_EXTRA, computer.uuid);
+            startActivity(beam); return;
+        }
         Intent i = new Intent(this, AppView.class);
         i.putExtra(AppView.NAME_EXTRA, computer.name);
         i.putExtra(AppView.UUID_EXTRA, computer.uuid);
@@ -760,7 +770,14 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
                     openContextMenu(arg1);
                 } else if (computer.details.pairState != PairState.PAIRED) {
                     // Pair an unpaired machine by default
-                    doPair(computer.details);
+                    if (computer.details.beamServer) {
+                        new android.app.AlertDialog.Builder(PcView.this).setTitle(R.string.beam_pair_choice)
+                            .setItems(new String[]{getString(R.string.beam_login), getString(R.string.beam_pin)}, (dialog, option) -> {
+                                if (option == 1) doPair(computer.details);
+                                else { Intent beam = new Intent(PcView.this, com.limelight.beam.BeamComputerActivity.class);
+                                    beam.putExtra(com.limelight.beam.BeamComputerActivity.UUID_EXTRA, computer.details.uuid); startActivity(beam); }
+                            }).show();
+                    } else doPair(computer.details);
                 } else {
                     doAppList(computer.details, false, false);
                 }

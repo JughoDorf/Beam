@@ -76,6 +76,10 @@ public class ComputerDetails {
     public int runningGameId;
     public String rawAppList;
     public boolean nvidiaServer;
+    public boolean beamServer, beamCanControl;
+    public String beamUser;
+    public int beamActiveSessions;
+    public long beamResponseMs = -1;
 
     public ComputerDetails() {
         // Use defaults
@@ -145,6 +149,9 @@ public class ComputerDetails {
         this.pairState = details.pairState;
         this.runningGameId = details.runningGameId;
         this.nvidiaServer = details.nvidiaServer;
+        this.beamServer = details.beamServer; this.beamCanControl = details.beamCanControl;
+        this.beamUser = details.beamUser; this.beamActiveSessions = details.beamActiveSessions;
+        this.beamResponseMs = details.beamResponseMs;
         this.rawAppList = details.rawAppList;
     }
 

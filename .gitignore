@@ -40,3 +40,7 @@ Beam.ini
 # Signed vendor dependencies required to package the virtual display driver
 !server/src_assets/windows/drivers/sudovda/SudoVDA.dll
 !server/src_assets/windows/drivers/sudovda/nefconc.exe
+
+# Android source tests are part of the client, not local runtime state.
+!android/app/src/test/
+!android/app/src/test/**

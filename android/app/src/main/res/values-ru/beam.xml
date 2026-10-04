@@ -1,0 +1,26 @@
+<resources>
+    <string name="beam_full">Полный захват</string><string name="beam_work">Рабочий</string>
+    <string name="beam_view_only">Только просмотр</string><string name="beam_control">Управление</string>
+    <string name="beam_stretch">Растянуть</string><string name="beam_loading">Загрузка…</string>
+    <string name="beam_login_description">Вход в учётную запись сервера Beam. Пароль остаётся на этом устройстве.</string>
+    <string name="beam_username">Пользователь</string><string name="beam_password">Пароль</string><string name="beam_login">Войти</string>
+    <string name="beam_login_empty">Укажите пользователя и пароль.</string><string name="beam_back">Назад</string>
+    <string name="beam_screen_hint">Выберите экран. Параметры потока берутся из профиля, выбранного на главной странице.</string>
+    <string name="beam_no_screens">Для этого пользователя нет доступных экранов.</string>
+    <string name="beam_refresh">Обновить</string><string name="beam_change_account">Сменить пользователя</string>
+    <string name="beam_logout">Выйти из учётной записи</string><string name="beam_logout_question">Выйти из учётной записи этого сервера Beam на данном устройстве?</string>
+    <string name="beam_request_failed">Не удалось выполнить запрос Beam.</string><string name="beam_overlay">Меню сессии Beam</string>
+    <string name="beam_overlay_setting">Показывать кнопку Beam в сессии</string><string name="beam_overlay_summary">Полупрозрачный квадрат с возможностью перемещения. Меню также открывается кнопками Menu / F10 или «Назад».</string>
+    <string name="beam_enable_control">Включить управление</string><string name="beam_enable_view">Только просмотр</string>
+    <string name="beam_no_control">Управление недоступно в режиме просмотра.</string><string name="beam_screens">Экраны</string>
+    <string name="beam_clipboard_send">Отправить текст буфера на ПК</string><string name="beam_clipboard_get">Скопировать текст буфера ПК</string>
+    <string name="beam_clipboard_empty">Сначала скопируйте текст (до 64 КБ).</string><string name="beam_clipboard_sent">Текст отправлен на ПК.</string><string name="beam_clipboard_copied">Текст скопирован в буфер.</string>
+    <string name="beam_stats">Показать / скрыть статистику</string><string name="beam_keyboard">Клавиатура</string>
+    <string name="beam_hide_overlay">Скрыть кнопку сессии</string><string name="beam_overlay_restore">Откройте меню кнопкой Menu / F10 или «Назад».</string>
+    <string name="beam_disconnect">Отключиться</string><string name="beam_continue">Продолжить</string>
+    <string name="beam_reconnect_question">Начать новую сессию на виртуальном экране?</string><string name="beam_connect">Подключиться</string>
+    <string name="beam_pair_choice">Подключение к Beam</string><string name="beam_pin">Сопряжение по PIN</string>
+    <string name="beam_ping">Отклик: %1$d мс</string><string name="beam_online">В сети</string><string name="beam_offline">Не в сети</string><string name="beam_login_needed">Нужен вход</string>
+    <string name="beam_session_count">Сессий: %1$d</string><string name="beam_screen_count">Экранов: %1$d</string>
+    <string name="beam_settings_profile">Настройки · %1$s</string>
+</resources>
