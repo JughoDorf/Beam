@@ -270,22 +270,19 @@ namespace system_tray {
 
       update_status_tray();
       tray.icon = TRAY_ICON_PLAYING;
-      tray.notification_title = "App launched";
-      char msg[256];
-      static char force_close_msg[256];
-      snprintf(msg, std::size(msg), "%s launched.", app_name.c_str());
-      snprintf(force_close_msg, std::size(force_close_msg), "Force close [%s]", app_name.c_str());
-      tray.notification_text = msg;
-      tray.notification_icon = TRAY_ICON_PLAYING;
+      // Connection notifications are emitted by nvhttp after the user's silent
+      // setting and the Beam/Moonlight notification switches have been checked.
+      static std::string force_close_msg;
+      force_close_msg = "Завершить сеанс [" + app_name + "]";
       tray.tooltip = PROJECT_NAME;
-      tray.menu[2].text = force_close_msg;
+      tray.menu[2].text = force_close_msg.c_str();
       update_status_tray();
 
     });
   }
 
-  void update_tray_pausing(std::string app_name) {
-    post_tray_update([app_name] {
+  void update_tray_pausing([[maybe_unused]] std::string app_name) {
+    post_tray_update([] {
       if (!tray_initialized) {
         return;
       }
@@ -296,20 +293,15 @@ namespace system_tray {
       tray.notification_icon = nullptr;
       tray.icon = TRAY_ICON_PAUSING;
       update_status_tray();
-      char msg[256];
-      snprintf(msg, std::size(msg), "Streaming paused for %s", app_name.c_str());
       tray.icon = TRAY_ICON_PAUSING;
-      tray.notification_title = "Stream Paused";
-      tray.notification_text = msg;
-      tray.notification_icon = TRAY_ICON_PAUSING;
       tray.tooltip = PROJECT_NAME;
       update_status_tray();
 
     });
   }
 
-  void update_tray_stopped(std::string app_name) {
-    post_tray_update([app_name] {
+  void update_tray_stopped([[maybe_unused]] std::string app_name) {
+    post_tray_update([] {
       if (!tray_initialized) {
         return;
       }
@@ -320,12 +312,7 @@ namespace system_tray {
       tray.notification_icon = nullptr;
       tray.icon = TRAY_ICON;
       update_status_tray();
-      char msg[256];
-      snprintf(msg, std::size(msg), "Streaming stopped for %s", app_name.c_str());
       tray.icon = TRAY_ICON;
-      tray.notification_icon = TRAY_ICON;
-      tray.notification_title = "Application Stopped";
-      tray.notification_text = msg;
       tray.tooltip = PROJECT_NAME;
       tray.menu[2].text = TRAY_MSG_NO_APP_RUNNING;
       update_status_tray();
@@ -423,13 +410,13 @@ namespace system_tray {
       tray.notification_icon = NULL;
       tray.icon = TRAY_ICON;
       update_status_tray();
-      char msg[256];
-      snprintf(msg, std::size(msg), "%s has connected to the session.", client_name.c_str());
-      tray.notification_title = "Client Connected";
-      tray.notification_text = msg;
-      tray.notification_icon = TRAY_ICON;
+      const auto msg = client_name + " подключился к сеансу.";
+      tray.notification_title = "Подключение к Beam";
+      tray.notification_text = msg.c_str();
+      tray.notification_icon = TRAY_ICON_PLAYING;
       tray.tooltip = PROJECT_NAME;
       update_status_tray();
+      BOOST_LOG(info) << "Beam: connection notification submitted for [" << client_name << ']';
 
     });
   }

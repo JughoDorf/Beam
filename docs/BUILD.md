@@ -49,7 +49,7 @@ bash scripts/beam/package.sh
 
 Пакеты создаются в `server/cmake-build-release/`. Скрипт автоматически читает
 клиент из `../client/build/deploy-x64-release`; переменная `CLIENT` позволяет
-задать другой каталог. Сервер — версии 2.0.9, Windows-клиент — 2.0.6.
+задать другой каталог. Сервер — версии 2.0.10, Windows-клиент — 2.0.6.
 Очистка выполняется только в фиксированном временном staging-каталоге.
 
 ## Android
@@ -84,6 +84,12 @@ python client/tests/network/baseline_transport.py
 Она проверяет исходные транспортные файлы, FEC/pacing сервера и сохранение
 ограничения ввода для клиентов с правами просмотра. Эта же проверка выполняется
 в GitHub Actions.
+
+В Windows также проверяются `server/tests/windows/tray_notifications.c` и
+`tray_unicode.c`: MSVC `/utf-8 /std:c11`, линковка с `shell32.lib user32.lib`,
+либо GCC `-std=gnu11 -lshell32 -luser32`. Тесты не регистрируют значок в трее
+и не показывают настоящие уведомления. Они проверяют сообщения для Windows,
+сохранение уведомления при обновлении статуса и корректную передачу Unicode.
 
 Qt-тесты находятся в `client/tests/network` и `client/tests/overlay`;
 unit-тесты сервера — в `server/tests/unit`. Интеграционные скрипты

@@ -7,6 +7,23 @@ on:
 permissions:
   contents: read
 jobs:
+  windows-notifications:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check Windows tray notification lifecycle and Unicode
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c11 /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS server\tests\windows\tray_notifications.c /Fe:tray-notifications.exe /link shell32.lib user32.lib
+          if errorlevel 1 exit /b 1
+          tray-notifications.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c11 /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS server\tests\windows\tray_unicode.c /Fe:tray-unicode.exe /link shell32.lib user32.lib
+          if errorlevel 1 exit /b 1
+          tray-unicode.exe
+          if errorlevel 1 exit /b 1
   transport-baseline:
     runs-on: ubuntu-latest
     steps:

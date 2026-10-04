@@ -48,6 +48,7 @@
 #include "src/beam/users.h"
 #include "src/beam/access.h"
 #include "src/beam/preview.h"
+#include "src/beam/connections.h"
 
 #ifdef _WIN32
   #include "platform/windows/virtual_display.h"
@@ -2018,7 +2019,7 @@ namespace nvhttp {
     const auto notify = beam::users::notifications();
     const auto notify_user = beam_user_of(*named_cert_p);
     if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !notify_user.silent) {
-      system_tray::update_tray_client_connected(named_cert_p->name);
+      system_tray::update_tray_client_connected(beam::connections::label(notify_user.name, named_cert_p->name));
     }
 #endif
   }
@@ -2146,7 +2147,7 @@ namespace nvhttp {
     const auto notify = beam::users::notifications();
     const auto notify_user = beam_user_of(*named_cert_p);
     if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !notify_user.silent) {
-      system_tray::update_tray_client_connected(named_cert_p->name);
+      system_tray::update_tray_client_connected(beam::connections::label(notify_user.name, named_cert_p->name));
     }
 #endif
   }

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include <stdio.h>
 // clang-format off
 // build fails if shellapi.h is included before windows.h
 #include <shellapi.h>
@@ -64,8 +65,12 @@ static LRESULT CALLBACK _tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARA
         WORD cmd = TrackPopupMenu(hmenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, hwnd, NULL);
         SendMessageW(hwnd, WM_COMMAND, cmd, 0);
         return 0;
-      } else if (lparam == NIN_BALLOONUSERCLICK && notification_cb != NULL) {
-        notification_cb();
+      } else if (lparam == NIN_BALLOONUSERCLICK) {
+        void (*clicked)() = notification_cb;
+        notification_cb = NULL;
+        if (clicked != NULL) clicked();
+      } else if (lparam == NIN_BALLOONHIDE || lparam == NIN_BALLOONTIMEOUT) {
+        notification_cb = NULL;
       }
       break;
     case WM_COMMAND:
@@ -221,6 +226,7 @@ HICON _fetch_cached_icon(struct icon_info *icon_record, enum IconType icon_type)
     case NOTIFICATION:
       return icon_record->notification_icon;
   }
+  return NULL;
 }
 
 /**
@@ -240,7 +246,6 @@ HICON _fetch_icon(const char *path, enum IconType icon_type) {
   // Expand cache, fetch, and retry
   icon_info_count += 1;
   icon_infos = realloc(icon_infos, sizeof(struct icon_info) * icon_info_count);
-  int index = icon_info_count - 1;
   icon_infos[icon_info_count - 1] = _create_icon_info(path);
 
   return _fetch_cached_icon(&icon_infos[icon_info_count - 1], icon_type);
@@ -279,11 +284,11 @@ int tray_init(struct tray *tray) {
 }
 
 int tray_loop(int blocking) {
-  MSG msg;
+  MSG msg = {0};
   if (blocking) {
-    GetMessageW(&msg, hwnd, 0, 0);
+    if (GetMessageW(&msg, hwnd, 0, 0) <= 0) return -1;
   } else {
-    PeekMessageW(&msg, hwnd, 0, 0, PM_REMOVE);
+    if (!PeekMessageW(&msg, hwnd, 0, 0, PM_REMOVE)) return 0;
   }
   if (msg.message == WM_QUIT) {
     return -1;
@@ -314,25 +319,28 @@ void tray_update(struct tray *tray) {
     _tray_copy_utf8(nid.szTip, sizeof(nid.szTip) / sizeof(nid.szTip[0]), tray->tooltip);
     nid.uFlags |= NIF_TIP;
   }
-  QUERY_USER_NOTIFICATION_STATE notification_state;
-  HRESULT ns = SHQueryUserNotificationState(&notification_state);
-  int can_show_notifications = ns == S_OK && notification_state == QUNS_ACCEPTS_NOTIFICATIONS;
-  if (can_show_notifications == 1 && tray->notification_title != 0 && strlen(tray->notification_title) > 0) {
+  // NIF_INFO with empty szInfo tells Windows to REMOVE the active balloon.
+  // Ordinary status/menu refreshes must never carry this notification command.
+  nid.uFlags &= ~NIF_INFO;
+  nid.szInfoTitle[0] = L'\0';
+  nid.szInfo[0] = L'\0';
+  if (tray->notification_title != NULL && tray->notification_title[0] != '\0' &&
+      tray->notification_text != NULL && tray->notification_text[0] != '\0') {
     _tray_copy_utf8(nid.szInfoTitle, sizeof(nid.szInfoTitle) / sizeof(nid.szInfoTitle[0]), tray->notification_title);
-    nid.uFlags |= NIF_INFO;
-  } else if ((nid.uFlags & NIF_INFO) == NIF_INFO) {
-    nid.szInfoTitle[0] = L'\0';
-  }
-  if (can_show_notifications == 1 && tray->notification_text != 0 && strlen(tray->notification_text) > 0) {
     _tray_copy_utf8(nid.szInfo, sizeof(nid.szInfo) / sizeof(nid.szInfo[0]), tray->notification_text);
-  } else if ((nid.uFlags & NIF_INFO) == NIF_INFO) {
-    nid.szInfo[0] = L'\0';
-  }
-  if (can_show_notifications == 1 && tray->notification_cb != NULL) {
+    nid.uFlags |= NIF_INFO;
+    // Shell_NotifyIcon already applies the logged-in user's notification policy.
+    // Do not discard events based on SHQueryUserNotificationState in the server
+    // process (which can run as SYSTEM). Let the shell queue/suppress them.
+    nid.dwInfoFlags |= NIIF_RESPECT_QUIET_TIME;
     notification_cb = tray->notification_cb;
   }
 
-  Shell_NotifyIconW(NIM_MODIFY, &nid);
+  if (!Shell_NotifyIconW(NIM_MODIFY, &nid)) {
+    fprintf(stderr, "Beam: Shell_NotifyIconW(NIM_MODIFY) failed: %lu\n", GetLastError());
+  }
+  // Re-registering the icon after an Explorer restart must not replay old events.
+  nid.uFlags &= ~NIF_INFO;
 
   if (prevmenu != NULL) {
     DestroyMenu(prevmenu);
