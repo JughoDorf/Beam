@@ -80,7 +80,7 @@ public final class BeamUiChecks extends Instrumentation {
             onUi(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();});
             protocol();
             onUi(() -> activity.finish());
-            result.putString("stream","PASS: profiles, native TLS login, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
+            result.putString("stream","PASS: profiles, native TLS login, OpenSSL repeated connections and pinning, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable error) {
             try { screenshot("failure"); } catch(Exception ignored) {}
@@ -129,6 +129,8 @@ public final class BeamUiChecks extends Instrumentation {
         throw new AssertionError("Session menu did not become visible");
     }
     private void protocol() throws Exception {
+        System.out.println("Beam UI: native OpenSSL repeated TLS connections");
+        BeamOpenSslTest.run(new File(getTargetContext().getFilesDir(), "openssl-host.pem").getAbsolutePath(), "10.0.2.2");
         for(int scenario=0;scenario<4;scenario++) {
             BeamApiTest test=new BeamApiTest();
             try {

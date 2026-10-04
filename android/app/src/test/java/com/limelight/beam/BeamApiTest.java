@@ -150,7 +150,7 @@ public class BeamApiTest {
             if(value==-1 && bytes.size()==0)throw new java.io.EOFException(); return bytes.toString("US-ASCII");
         }
     }
-    private static final class Identity implements LimelightCryptoProvider {
+    static final class Identity implements LimelightCryptoProvider {
         final KeyPair key; final X509Certificate cert;
         Identity() throws Exception {
             KeyPairGenerator generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);key=generator.generateKeyPair();

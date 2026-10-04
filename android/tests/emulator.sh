@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 mkdir -p dist/ui
+source tests/native-tls-fixture.sh
 sudo chmod 666 /dev/kvm
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-35;default;x86_64' > dist/ui/sdk.log
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -18,6 +19,8 @@ cleanup() {
     timeout 5 adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "dist/ui/$name.png" || true
   done
   kill "$emulator_pid" || true
+  cp "$BEAM_TLS_FIXTURE_DIR/server.log" dist/ui/openssl-emulator.log || true
+  kill "$BEAM_TLS_FIXTURE_PID" || true
 }
 trap cleanup EXIT
 timeout 240 adb wait-for-device
@@ -38,6 +41,8 @@ adb shell settings put global animator_duration_scale 0
 adb logcat -c
 adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb push "$BEAM_TLS_CERT" /data/local/tmp/beam-openssl-host.pem
+adb shell "run-as io.beam.android.debug sh -c 'cat /data/local/tmp/beam-openssl-host.pem > files/openssl-host.pem'"
 timeout 360 adb shell am instrument -w io.beam.android.debug.test/com.limelight.beam.BeamUiChecks | tee dist/ui/result.txt
 grep 'PASS: profiles' dist/ui/result.txt
 for name in home-portrait home-landscape session-menu; do

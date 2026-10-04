@@ -35,6 +35,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509KeyManager;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.HttpUrl;
+import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -46,6 +47,8 @@ public final class BeamApi {
     private final HttpUrl base;
     private final LimelightCryptoProvider crypto;
     private final OkHttpClient client;
+    private final X509TrustManager trust;
+    private final X509KeyManager keys;
     private final String pairingId;
     private volatile X509Certificate pinned;
     private volatile boolean firstLoginRequest;
@@ -59,7 +62,7 @@ public final class BeamApi {
         pinned = pc.serverCert;
         base = pc.httpsPort > 0 ? new HttpUrl.Builder().scheme("https").host(pc.activeAddress.address).port(pc.httpsPort).build()
                 : new NvHTTP(pc.activeAddress, 0, "", pc.serverCert, crypto).getHttpsUrl(true);
-        X509TrustManager trust = new X509TrustManager() {
+        trust = new X509TrustManager() {
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
             public void checkClientTrusted(X509Certificate[] chain, String auth) throws CertificateException { throw new CertificateException(); }
             public void checkServerTrusted(X509Certificate[] chain, String auth) throws CertificateException {
@@ -69,7 +72,7 @@ public final class BeamApi {
                 observed = chain[0];
             }
         };
-        X509KeyManager keys = new X509KeyManager() {
+        keys = new X509KeyManager() {
             public String chooseClientAlias(String[] types, Principal[] issuers, Socket socket) { return "Beam"; }
             public String chooseServerAlias(String type, Principal[] issuers, Socket socket) { return null; }
             public X509Certificate[] getCertificateChain(String alias) { return new X509Certificate[]{crypto.getClientCertificate()}; }
@@ -77,20 +80,30 @@ public final class BeamApi {
             public String[] getClientAliases(String type, Principal[] issuers) { return new String[]{"Beam"}; }
             public String[] getServerAliases(String type, Principal[] issuers) { return null; }
         };
-        try {
-            SSLContext context = SSLContext.getInstance("TLS");
-            context.init(new KeyManager[]{keys}, new TrustManager[]{trust}, null);
-            client = new OkHttpClient.Builder().sslSocketFactory(context.getSocketFactory(), trust)
+        client = new OkHttpClient.Builder()
+                    .connectionPool(new ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
                     .hostnameVerifier((host, session) -> {
                         try { return observed != null && session.getPeerCertificates()[0].equals(observed); }
                         catch (Exception e) { return false; }
                     }).connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS)
                     .callTimeout(10, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false)
                     .proxy(java.net.Proxy.NO_PROXY).build();
-        } catch (Exception e) { throw new IOException("Не удалось создать защищённое соединение", e); }
     }
 
     public void close() { closed = true; client.dispatcher().cancelAll(); client.connectionPool().evictAll(); }
+
+    private OkHttpClient requestClient() throws IOException {
+        try {
+            // Match NvHTTP's fresh-context policy. Older Beam/Sunshine servers do
+            // not set an mTLS session ID context and reject resumed TLS sessions.
+            // Keep pinning and client authentication for every new connection.
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(new KeyManager[]{keys}, new TrustManager[]{trust}, null);
+            return client.newBuilder().sslSocketFactory(context.getSocketFactory(), trust).build();
+        } catch (Exception e) {
+            throw new IOException("Не удалось создать защищённое соединение", e);
+        }
+    }
 
     private byte[] request(String path, String query, byte[] post, int limit) throws IOException {
         if (closed) throw new IOException("Запрос Beam отменён");
@@ -98,7 +111,7 @@ public final class BeamApi {
                 .addQueryParameter("uniqueid", pairingId).addQueryParameter("uuid", UUID.randomUUID().toString()).build();
         Request.Builder builder = new Request.Builder().url(url);
         if (post != null) builder.post(RequestBody.create(post, MediaType.get("text/plain; charset=utf-8")));
-        try (Response response = client.newCall(builder.build()).execute()) {
+        try (Response response = requestClient().newCall(builder.build()).execute()) {
             if (!response.isSuccessful()) throw new IOException("Beam: запрос отклонён (" + response.code() + ")");
             if (response.body() == null || response.body().contentLength() > limit) throw new IOException("Слишком большой ответ Beam");
             ByteArrayOutputStream output = new ByteArrayOutputStream();
