@@ -33,7 +33,7 @@ public class BeamApiTest {
     private String clipboard = "Текст\r\nBeam", view;
     @Before public void setup() throws Exception {
         host = new Identity(); device = new Identity(); secret=BeamCrypto.random(16);
-        KeyStore keys=KeyStore.getInstance(KeyStore.getDefaultType()); keys.load(null);
+        KeyStore keys=KeyStore.getInstance("PKCS12"); keys.load(null);
         keys.setKeyEntry("host",host.key.getPrivate(),"test".toCharArray(),new java.security.cert.Certificate[]{host.cert});
         KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()); km.init(keys,"test".toCharArray());
         X509TrustManager trust=new X509TrustManager() {

@@ -2,7 +2,8 @@
 set -euo pipefail
 mkdir -p dist/ui
 sudo chmod 666 /dev/kvm
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' 'system-images;android-35;google_apis;x86_64' > dist/ui/sdk.log
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' > dist/ui/sdk.log
+export PATH="$ANDROID_HOME/platform-tools:$PATH"
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
 "$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > dist/ui/emulator.log 2>&1 &
 emulator_pid=$!

@@ -32,6 +32,7 @@ public final class BeamUiChecks extends Instrumentation {
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
+            protocol();
             profiles();
             activity=startActivitySync(new Intent(getTargetContext(),PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             for(int i=0;i<100;i++) {
@@ -76,10 +77,24 @@ public final class BeamUiChecks extends Instrumentation {
             waitForIdleSync(); screenshot("session-menu");
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
             runOnMainSync(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();activity.finish();});
-            result.putString("stream","PASS: profiles, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
+            result.putString("stream","PASS: profiles, native TLS login, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable error) {
             result.putString("stream","FAIL: "+error); finish(Activity.RESULT_CANCELED,result);
+        }
+    }
+    private void protocol() throws Exception {
+        for(int scenario=0;scenario<4;scenario++) {
+            BeamApiTest test=new BeamApiTest();
+            try {
+                test.setup();
+                switch(scenario) {
+                    case 0: test.unicodeLoginScreensModeAndClipboard(); break;
+                    case 1: test.wrongPasswordCannotCompletePairing(); break;
+                    case 2: test.tlsCertificateMustMatchReportedCertificate(); break;
+                    case 3: test.rejectOversizedPreviewsAndXmlEntities(); break;
+                }
+            } finally { test.cleanup(); }
         }
     }
     private void profiles() {

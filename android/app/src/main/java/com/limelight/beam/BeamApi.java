@@ -50,6 +50,7 @@ public final class BeamApi {
     private volatile X509Certificate pinned;
     private volatile boolean firstLoginRequest;
     private volatile X509Certificate observed;
+    private volatile boolean closed;
 
     public BeamApi(ComputerDetails pc, LimelightCryptoProvider crypto) throws IOException {
         this.crypto = crypto;
@@ -89,9 +90,10 @@ public final class BeamApi {
         } catch (Exception e) { throw new IOException("Не удалось создать защищённое соединение", e); }
     }
 
-    public void close() { client.dispatcher().cancelAll(); client.connectionPool().evictAll(); }
+    public void close() { closed = true; client.dispatcher().cancelAll(); client.connectionPool().evictAll(); }
 
     private byte[] request(String path, String query, byte[] post, int limit) throws IOException {
+        if (closed) throw new IOException("Запрос Beam отменён");
         HttpUrl url = base.newBuilder().addPathSegments(path).encodedQuery(query)
                 .addQueryParameter("uniqueid", pairingId).addQueryParameter("uuid", UUID.randomUUID().toString()).build();
         Request.Builder builder = new Request.Builder().url(url);
