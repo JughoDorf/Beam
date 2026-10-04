@@ -32,7 +32,6 @@ public final class BeamUiChecks extends Instrumentation {
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
-            protocol();
             profiles();
             activity=startActivitySync(new Intent(getTargetContext(),PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             for(int i=0;i<100;i++) {
@@ -77,6 +76,7 @@ public final class BeamUiChecks extends Instrumentation {
             waitForIdleSync(); screenshot("session-menu");
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
             runOnMainSync(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();activity.finish();});
+            protocol();
             result.putString("stream","PASS: profiles, native TLS login, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable error) {
