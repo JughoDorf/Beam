@@ -119,7 +119,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private NvConnection conn;
     private com.limelight.beam.BeamOverlay beamOverlay;
-    private Intent beamNextSession;
+    private volatile Intent beamNextSession;
     private int beamStreamFps;
     private String beamLastStatistics;
     private String beamProfileUuid() { return getIntent().getBooleanExtra("BeamSession", false) ? getIntent().getStringExtra(EXTRA_PC_UUID) : null; }
@@ -1118,6 +1118,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     protected void onStop() {
+        beamNextSession = null;
         if (beamOverlay != null) beamOverlay.close();
         super.onStop();
 
@@ -2300,7 +2301,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     conn.stop();
                     if (beamNextSession != null) runOnUiThread(() -> {
                         Intent next = beamNextSession; beamNextSession = null;
-                        if (isFinishing() || isDestroyed()) return;
+                        if (next == null || isFinishing() || isDestroyed()) return;
                         finish(); startActivity(next);
                     });
                 }

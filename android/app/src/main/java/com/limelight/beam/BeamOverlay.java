@@ -107,13 +107,13 @@ public final class BeamOverlay {
         position(prefs.getFloat("overlayX" + orientation(), prefs.getFloat("overlayX", .02f))*(parent.getWidth()-button.getWidth()),
                 prefs.getFloat("overlayY" + orientation(), prefs.getFloat("overlayY", .06f))*(parent.getHeight()-button.getHeight()));
     }
-    public void connected(boolean enabled) { active = true; if (enabled) button.setVisibility(View.VISIBLE); restorePosition(); updateGate(); }
+    public void connected(boolean enabled) { if (closed) return; active = true; if (enabled) button.setVisibility(View.VISIBLE); restorePosition(); updateGate(); }
     private void updateGate() { actions.inputBlocked(policy.blocked()); }
     public boolean blocked() { return policy.blocked(); }
     public boolean viewOnly() { return policy.viewOnly(); }
     public boolean isMenuOpen() { return dialog != null; }
     public void show() {
-        if (!active || closed || dialog != null) return;
+        if (!active || closed || dialog != null || activity.isFinishing() || activity.isDestroyed()) return;
         policy.menu(true); updateGate(); actions.menuCapture(true);
         ScrollView scroll = new ScrollView(activity);
         LinearLayout items = new LinearLayout(activity); items.setOrientation(LinearLayout.VERTICAL); items.setPadding(dp(12),dp(8),dp(12),dp(8)); scroll.addView(items);

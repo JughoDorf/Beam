@@ -3,7 +3,7 @@
     <string name="beam_full">Полный захват</string><string name="beam_work">Рабочий</string>
     <string name="beam_view_only">Только просмотр</string><string name="beam_control">Управление</string>
     <string name="beam_stretch">Растянуть</string><string name="beam_loading">Загрузка…</string>
-    <string name="beam_login_description">Вход в учётную запись сервера Beam. Пароль остаётся на этом устройстве.</string>
+    <string name="beam_login_description">Вход в учётную запись сервера Beam. Пароль не сохраняется.</string>
     <string name="beam_username">Пользователь</string><string name="beam_password">Пароль</string><string name="beam_login">Войти</string>
     <string name="beam_login_empty">Укажите пользователя и пароль.</string><string name="beam_back">Назад</string>
     <string name="beam_screen_hint">Выберите экран. Профиль и параметры потока сохраняются отдельно для этого ПК.</string>

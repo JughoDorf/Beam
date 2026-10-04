@@ -25,6 +25,10 @@ adb kill-server
 "$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$report/emulator.log" 2>&1 &
 emulator_pid=$!
 cleanup() {
+  # Preserve a compositor frame and app thread dump even if the test harness times out.
+  timeout 5 adb exec-out screencap -p > "$report/device-screen.png" || true
+  app_pid=$(adb shell ps | awk '/io.beam.android.debug$/ {print $2}' | tr -d '\r')
+  if [[ "$app_pid" =~ ^[0-9]+$ ]]; then timeout 5 adb shell run-as io.beam.android.debug kill -3 "$app_pid" || true; fi
   timeout 5 adb logcat -d > "$report/logcat.txt" || true
   for name in home-portrait home-landscape session-menu failure; do
     timeout 5 adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "$report/$name.png" || true
@@ -49,7 +53,7 @@ if [[ "$flavor" == android-tv ]]; then grep -q android.software.leanback "$repor
 adb shell settings put system screen_off_timeout 1800000
 adb shell svc power stayon true
 adb shell input keyevent 224
-adb shell wm dismiss-keyguard || true
+if [[ "$api" != 21 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
 if [[ "$flavor" == android-tv ]]; then
   adb shell wm size 1280x720
   adb shell wm density 213

@@ -74,6 +74,8 @@ public class StreamSettings extends Activity {
                 + (profileUuid == null ? "" : " · " + getIntent().getStringExtra(com.limelight.beam.BeamProfiles.NAME_EXTRA)));
 
         setContentView(R.layout.activity_stream_settings);
+        android.widget.TextView profileTitle = findViewById(R.id.beam_settings_title);
+        profileTitle.setText(getTitle());
 
         UiHelper.notifyNewRootView(this);
     }

@@ -3,7 +3,7 @@
     <string name="beam_full">Full capture</string><string name="beam_work">Work</string>
     <string name="beam_view_only">View only</string><string name="beam_control">Control</string>
     <string name="beam_stretch">Stretch</string><string name="beam_loading">Loading…</string>
-    <string name="beam_login_description">Sign in with your Beam server account. Your password stays on this device.</string>
+    <string name="beam_login_description">Sign in with your Beam server account. Your password is not saved.</string>
     <string name="beam_username">Username</string><string name="beam_password">Password</string><string name="beam_login">Sign in</string>
     <string name="beam_login_empty">Enter your username and password.</string><string name="beam_back">Back</string>
     <string name="beam_screen_hint">Choose a screen. The selected profile and stream settings are saved for this PC.</string>

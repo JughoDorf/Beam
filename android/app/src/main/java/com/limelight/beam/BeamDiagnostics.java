@@ -23,7 +23,7 @@ public final class BeamDiagnostics {
                 .append("\nVideo: ").append(prefs.width).append('x').append(prefs.height)
                 .append(" / ").append(prefs.fps).append(" FPS / ").append(prefs.bitrate).append(" kbps")
                 .append("\nClient display: ").append(String.format(Locale.US, "%.2f Hz", activity.getWindowManager().getDefaultDisplay().getRefreshRate()))
-                .append("\nView only: ").append(BeamProfiles.viewOnly(activity, uuid))
+                .append("\nProfile view only: ").append(BeamProfiles.viewOnly(activity, uuid))
                 .append("\nStretch: ").append(prefs.stretchVideo);
         if (errorCode != null) text.append("\nControl request: ").append(errorCode);
         if (statistics != null && !statistics.isEmpty()) text.append("\n\n").append(statistics, 0, Math.min(statistics.length(), 8192));

@@ -64,8 +64,13 @@ public final class BeamComputerActivity extends Activity {
         LinearLayout centered = new LinearLayout(this); centered.setOrientation(LinearLayout.VERTICAL); centered.setGravity(Gravity.CENTER_HORIZONTAL);
         content = new LinearLayout(this); content.setOrientation(LinearLayout.VERTICAL);
         int padding = BeamUi.dp(this, 20); content.setPadding(padding, padding, padding, padding);
-        int width = Math.min(getResources().getConfiguration().screenWidthDp, 760);
-        centered.addView(content, new LinearLayout.LayoutParams(BeamUi.dp(this, width), -2));
+        centered.addView(content, new LinearLayout.LayoutParams(-1, -2));
+        centered.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            int width = Math.min(centered.getWidth(), BeamUi.dp(this, 760));
+            if (width > 0 && content.getLayoutParams().width != width) {
+                content.getLayoutParams().width = width; content.requestLayout();
+            }
+        });
         scroll.addView(centered); setContentView(scroll); UiHelper.notifyNewRootView(this); UiHelper.applyStatusBarPadding(scroll);
         status = BeamUi.text(this, getString(R.string.beam_loading), 16); content.addView(status);
         bound = bindService(new Intent(this, ComputerManagerService.class), binding, BIND_AUTO_CREATE);

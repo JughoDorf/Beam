@@ -35,9 +35,9 @@ public final class BeamUiChecks extends Instrumentation {
         try {
             profiles(); System.out.println("Beam UI: profiles passed, launching home");
             homeMonitor=addMonitor(PcView.class.getName(),null,false);
-            activity=startActivitySync(new Intent(getTargetContext(),PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            activity=launch(PcView.class, new Intent(getTargetContext(),PcView.class));
             for(int i=0;i<100;i++) {
-                waitForIdleSync(); AtomicReference<View> controls=new AtomicReference<>();
+                settle(); AtomicReference<View> controls=new AtomicReference<>();
                 onUi(() -> controls.set(activity.findViewById(R.id.beamControls)));
                 if(controls.get()!=null && controls.get().isShown() && controls.get().getWidth()>0) break; SystemClock.sleep(100);
             }
@@ -57,13 +57,13 @@ public final class BeamUiChecks extends Instrumentation {
                 } catch(Exception e) { throw new AssertionError(e); }
             });
             boolean tv = getTargetContext().getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
-            waitForIdleSync(); waitLayout(tv);
+            settle(); waitLayout(tv);
             onUi(() -> { bounds(activity.findViewById(R.id.beamControls)); activity.findViewById(R.id.settingsButton).requestFocus(); });
-            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); waitForIdleSync();
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); settle();
             onUi(() -> check(activity.getCurrentFocus()!=null,"D-pad lost focus"));
             screenshot("home-portrait");
             if (!tv) onUi(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
-            waitForIdleSync(); waitLayout(true);
+            settle(); waitLayout(true);
             onUi(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
             pcSettings();
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
@@ -75,7 +75,7 @@ public final class BeamUiChecks extends Instrumentation {
                     public void keyboard(){} public void disconnect(){} public void reconnect(BeamApi.Screen screen){}
                 })); overlay.get().connected(true);
             });
-            waitForIdleSync(); SystemClock.sleep(200);
+            settle(); SystemClock.sleep(200);
             onUi(() -> {
                 View button=layer.get().getChildAt(0); button.clearFocus();
                 check(button.getWidth()==button.getHeight(),"Overlay must be square");
@@ -85,9 +85,13 @@ public final class BeamUiChecks extends Instrumentation {
                 overlay.get().show(); check(overlay.get().blocked(),"Menu must block input");
                 check(!overlay.get().viewOnly(),"Opening a menu must not change the next session to view-only");
             });
-            waitForIdleSync(); waitMenu(overlay.get()); screenshot("session-menu");
-            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
-            onUi(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();});
+            settle(); waitMenu(overlay.get()); screenshot("session-menu");
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); settle();
+            onUi(() -> {
+                check(!overlay.get().isMenuOpen(),"Back must close menu"); check(!overlay.get().blocked(),"Closing menu restores controller input");
+                overlay.get().close(); overlay.get().connected(true); overlay.get().show();
+                check(layer.get().getChildAt(0).getVisibility()==View.GONE && !overlay.get().isMenuOpen(), "Late connection callback cannot revive a closed overlay");
+            });
             protocol();
             onUi(() -> activity.finish());
             result.putString("stream","PASS: profiles, native TLS login, OpenSSL repeated connections and pinning, per-PC migration and settings activity, wrong password, certificate validation, cancellation, safe error status, clipboard, cards, phone/landscape bounds, D-pad focus, configurable square overlay, next-session rights, menu input isolation");
@@ -108,6 +112,19 @@ public final class BeamUiChecks extends Instrumentation {
         });
         if(failure.get()!=null) throw new AssertionError("UI check failed",failure.get());
     }
+    private void settle() { SystemClock.sleep(100); runOnMainSync(() -> {}); }
+    private Activity launch(Class<? extends Activity> type, Intent intent) {
+        // Android 5's startActivitySync()/waitForIdleSync() may wait forever on animated views.
+        // Wait for the actual window/layout instead, with a deadline.
+        ActivityMonitor monitor = addMonitor(type.getName(), null, false);
+        getTargetContext().startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        for (int attempt = 0; attempt < 150; attempt++) {
+            Activity created = monitor.getLastActivity();
+            if (created != null) { removeMonitor(monitor); settle(); return created; }
+            SystemClock.sleep(100);
+        }
+        removeMonitor(monitor); throw new AssertionError("Activity did not launch: " + type.getSimpleName());
+    }
     private void waitLayout(boolean landscape) {
         for(int attempt=0;attempt<200;attempt++) {
             AtomicReference<Boolean> ready=new AtomicReference<>(false);
@@ -118,7 +135,7 @@ public final class BeamUiChecks extends Instrumentation {
                         (landscape ? decor.getWidth()>decor.getHeight() : decor.getHeight()>decor.getWidth()));
             });
             if(ready.get()) return;
-            SystemClock.sleep(100); waitForIdleSync();
+            SystemClock.sleep(100); settle();
         }
         throw new AssertionError("Home layout did not become visible");
     }
@@ -179,20 +196,21 @@ public final class BeamUiChecks extends Instrumentation {
         original.edit().putString("list_fps", "120").putString("beam_overlay_size", "64").putString("beam_overlay_opacity", "70").commit();
     }
     private void pcSettings() {
-        com.limelight.preferences.StreamSettings settings = (com.limelight.preferences.StreamSettings) startActivitySync(
-                new Intent(getTargetContext(), com.limelight.preferences.StreamSettings.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        com.limelight.preferences.StreamSettings settings = (com.limelight.preferences.StreamSettings) launch(com.limelight.preferences.StreamSettings.class,
+                new Intent(getTargetContext(), com.limelight.preferences.StreamSettings.class)
                         .putExtra(BeamProfiles.UUID_EXTRA, "test-pc-a").putExtra(BeamProfiles.NAME_EXTRA, "Настройки ПК"));
-        waitForIdleSync();
+        settle();
         runOnMainSync(() -> {
             SharedPreferences mapped = PreferenceManager.getDefaultSharedPreferences(settings);
             check(mapped.getString("list_fps", "").equals("144"), "Settings activity mapped to PC");
             mapped.edit().putString("list_fps", "90").commit();
             check(BeamProfiles.preferences(getTargetContext(), "test-pc-b").getString("list_fps", "").equals("120"), "Settings must leave other PC untouched");
             check(settings.getTitle().toString().contains("Настройки ПК"), "Settings title identifies the PC");
+            check(((android.widget.TextView)settings.findViewById(R.id.beam_settings_title)).getText().toString().contains("Настройки ПК"), "Profile title visible inside settings");
             String report = BeamDiagnostics.report(settings, "test-pc-a", null, "SSLHandshakeException");
             check(report.contains("90 FPS") && !report.contains("test-pc-a") && !report.contains("Настройки ПК"), "Diagnostic report avoids pairing identity");
             settings.finish();
-        }); waitForIdleSync();
+        }); settle();
     }
     private void screenshot(String name) throws Exception {
         // Window measurement can precede the compositor's first frame after rotation/dialog creation.
