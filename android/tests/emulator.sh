@@ -42,7 +42,7 @@ adb logcat -c
 adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb push "$BEAM_TLS_CERT" /data/local/tmp/beam-openssl-host.pem
-adb shell "run-as io.beam.android.debug sh -c 'cat /data/local/tmp/beam-openssl-host.pem > files/openssl-host.pem'"
+adb shell "run-as io.beam.android.debug sh -c 'mkdir -p files && cat /data/local/tmp/beam-openssl-host.pem > files/openssl-host.pem'"
 timeout 360 adb shell am instrument -w io.beam.android.debug.test/com.limelight.beam.BeamUiChecks | tee dist/ui/result.txt
 grep 'PASS: profiles' dist/ui/result.txt
 for name in home-portrait home-landscape session-menu; do
