@@ -28,16 +28,18 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Isolated emulator UI checks; fake PCs use loopback and do not launch streams. */
 public final class BeamUiChecks extends Instrumentation {
     private Activity activity;
+    private ActivityMonitor homeMonitor;
     @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
             profiles();
+            homeMonitor=addMonitor(PcView.class.getName(),null,false);
             activity=startActivitySync(new Intent(getTargetContext(),PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             for(int i=0;i<100;i++) {
                 waitForIdleSync(); AtomicReference<View> controls=new AtomicReference<>();
                 onUi(() -> controls.set(activity.findViewById(R.id.beamControls)));
-                if(controls.get()!=null && controls.get().getWidth()>0) break; SystemClock.sleep(100);
+                if(controls.get()!=null && controls.get().isShown() && controls.get().getWidth()>0) break; SystemClock.sleep(100);
             }
             onUi(() -> {
                 check(activity.findViewById(R.id.beamControls)!=null,"Home did not initialize");
@@ -87,7 +89,12 @@ public final class BeamUiChecks extends Instrumentation {
     }
     private void onUi(Runnable action) {
         AtomicReference<Throwable> failure=new AtomicReference<>();
-        runOnMainSync(() -> { try { action.run(); } catch(Throwable error) { failure.set(error); } });
+        runOnMainSync(() -> {
+            try {
+                if(homeMonitor!=null && homeMonitor.getLastActivity()!=null) activity=homeMonitor.getLastActivity();
+                action.run();
+            } catch(Throwable error) { failure.set(error); }
+        });
         if(failure.get()!=null) throw new AssertionError("UI check failed",failure.get());
     }
     private void waitLayout() {

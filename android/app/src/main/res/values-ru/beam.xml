@@ -1,4 +1,5 @@
 <resources>
+    <string name="beam_settings">Настройки</string><string name="beam_help">Справка</string>
     <string name="beam_full">Полный захват</string><string name="beam_work">Рабочий</string>
     <string name="beam_view_only">Только просмотр</string><string name="beam_control">Управление</string>
     <string name="beam_stretch">Растянуть</string><string name="beam_loading">Загрузка…</string>
