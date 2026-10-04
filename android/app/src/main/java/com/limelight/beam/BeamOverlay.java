@@ -99,7 +99,7 @@ public final class BeamOverlay {
             item(items, policy.viewOnly() ? R.string.beam_enable_control : R.string.beam_enable_view, () -> {
                 if (!policy.canControl()) { toast(activity.getString(R.string.beam_no_control)); return; }
                 boolean target = !policy.viewOnly(); policy.changing(); updateGate();
-                request(() -> api.viewOnly(target), () -> { policy.acknowledged(target); updateGate(); dismiss(); });
+                request(() -> api.viewOnly(target), () -> { policy.acknowledged(target); BeamProfiles.options(activity).edit().putBoolean("viewOnly",target).apply(); updateGate(); dismiss(); });
             });
             item(items, R.string.beam_screens, this::screens);
             item(items, R.string.beam_clipboard_send, () -> {

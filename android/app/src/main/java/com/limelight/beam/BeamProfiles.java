@@ -50,15 +50,15 @@ public final class BeamProfiles {
         RadioGroup group = new RadioGroup(activity); group.setOrientation(LinearLayout.HORIZONTAL);
         RadioButton full = new RadioButton(activity); full.setText(R.string.beam_full); full.setId(android.view.View.generateViewId());
         RadioButton work = new RadioButton(activity); work.setText(R.string.beam_work); work.setId(android.view.View.generateViewId());
-        group.addView(full); group.addView(work); group.check(work(activity) ? work.getId() : full.getId());
-        root.addView(group);
+        group.addView(full,new LinearLayout.LayoutParams(0,-2,1)); group.addView(work,new LinearLayout.LayoutParams(0,-2,1)); group.check(work(activity) ? work.getId() : full.getId());
+        root.addView(group,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout modes = new LinearLayout(activity);
         Switch view = new Switch(activity); view.setText(R.string.beam_view_only); view.setChecked(viewOnly(activity));
         Switch stretch = new Switch(activity); stretch.setText(R.string.beam_stretch);
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context(activity));
         stretch.setChecked(prefs.getBoolean("checkbox_stretch_video", false));
         modes.addView(view, new LinearLayout.LayoutParams(0, -2, 1)); modes.addView(stretch, new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(modes);
+        root.addView(modes,new LinearLayout.LayoutParams(-1,-2));
         view.setOnCheckedChangeListener((button, checked) -> options(activity).edit().putBoolean("viewOnly", checked).apply());
         stretch.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("checkbox_stretch_video", checked).apply());
         group.setOnCheckedChangeListener((buttons, id) -> {

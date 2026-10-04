@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p dist/ui
+sudo chmod 666 /dev/kvm
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' 'system-images;android-35;google_apis;x86_64' > dist/ui/sdk.log
+printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
+"$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > dist/ui/emulator.log 2>&1 &
+emulator_pid=$!
+cleanup() {
+  adb logcat -d > dist/ui/logcat.txt || true
+  for name in home-portrait home-landscape session-menu; do
+    adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "dist/ui/$name.png" || true
+  done
+  kill "$emulator_pid" || true
+}
+trap cleanup EXIT
+timeout 240 adb wait-for-device
+for attempt in $(seq 1 60); do
+  if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+  sleep 2
+done
+[[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+adb shell input keyevent 82
+adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w io.beam.android.debug.test/com.limelight.beam.BeamUiChecks | tee dist/ui/result.txt
+grep 'PASS: profiles' dist/ui/result.txt
+for name in home-portrait home-landscape session-menu; do
+  adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "dist/ui/$name.png"
+done
+adb logcat -d > dist/ui/logcat.txt
+if grep -A 4 'FATAL EXCEPTION' dist/ui/logcat.txt | grep 'io.beam.android'; then exit 1; fi

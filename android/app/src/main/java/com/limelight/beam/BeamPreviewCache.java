@@ -20,8 +20,8 @@ public final class BeamPreviewCache {
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Map<String, Entry> entries = new HashMap<>();
     private final java.util.Set<BeamApi> calls = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private boolean visible = true;
-    private int generation;
+    private volatile boolean visible = true;
+    private volatile int generation;
     public BeamPreviewCache(Activity activity, Runnable changed) { this.activity=activity; this.changed=changed; }
     public Entry get(ComputerDetails pc) {
         boolean permitted = pc.beamServer && pc.state == ComputerDetails.State.ONLINE && pc.pairState == PairingManager.PairState.PAIRED && pc.serverCert != null;
@@ -32,15 +32,18 @@ public final class BeamPreviewCache {
             entry.pending=true; entry.attempted=SystemClock.elapsedRealtime();
             Entry captured=entry; ComputerDetails copy=new ComputerDetails(pc); int token=generation;
             worker.execute(() -> {
+                if (!visible || token != generation) return;
                 Bitmap image = null; int count = captured.screenCount;
                 try {
                     BeamApi api=new BeamApi(copy,PlatformBinding.getCryptoProvider(activity)); calls.add(api);
                     try {
+                        if (!visible || token != generation) return;
                         java.util.List<BeamApi.Screen> screens=api.screens(); count=screens.size();
                         // Refresh the live stream count immediately before requesting a capture.
                         String info=api.serverInfo();
-                        if (BeamApi.number(BeamApi.tag(info,"BeamActiveSessions"))==0) {
+                        if (visible && token == generation && BeamApi.number(BeamApi.tag(info,"BeamActiveSessions"))==0) {
                             for (BeamApi.Screen screen:screens) if (!screen.virtual) {
+                                if (!visible || token != generation) return;
                                 byte[] bytes=api.preview(screen.id);
                                 if (bytes!=null) {
                                     BitmapFactory.Options bounds=new BitmapFactory.Options(); bounds.inJustDecodeBounds=true;

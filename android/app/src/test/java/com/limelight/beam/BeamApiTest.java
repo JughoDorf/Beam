@@ -2,9 +2,6 @@ package com.limelight.beam;
 
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.LimelightCryptoProvider;
-import com.sun.net.httpserver.HttpsServer;
-import com.sun.net.httpserver.HttpsConfigurator;
-import com.sun.net.httpserver.HttpExchange;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
@@ -25,7 +22,7 @@ import static org.junit.Assert.*;
 
 /** A private loopback TLS server implements the Beam handshake, never contacting a real PC. */
 public class BeamApiTest {
-    private HttpsServer server;
+    private TestServer server;
     private BeamApi api;
     private Identity host, device;
     private byte[] aes, challenge, proof, secret;
@@ -45,13 +42,12 @@ public class BeamApiTest {
             public void checkClientTrusted(X509Certificate[] chain,String auth) throws java.security.cert.CertificateException {if (!chain[0].equals(device.cert)) throw new java.security.cert.CertificateException();}
         };
         SSLContext tls=SSLContext.getInstance("TLS"); tls.init(km.getKeyManagers(),new TrustManager[]{trust},null);
-        server=HttpsServer.create(new InetSocketAddress("127.0.0.1",0),0); server.setHttpsConfigurator(new HttpsConfigurator(tls) { @Override public void configure(com.sun.net.httpserver.HttpsParameters parameters) { SSLParameters settings=tls.getDefaultSSLParameters(); settings.setNeedClientAuth(true); parameters.setSSLParameters(settings); } });
-        server.createContext("/",exchange -> {try { handle(exchange); } catch(Exception e){reply(exchange,"failure",500);}}); server.start();
-        ComputerDetails pc=new ComputerDetails(); pc.activeAddress=new ComputerDetails.AddressTuple("127.0.0.1",server.getAddress().getPort()); pc.httpsPort=server.getAddress().getPort();
+        server=new TestServer(tls); server.start();
+        ComputerDetails pc=new ComputerDetails(); pc.activeAddress=new ComputerDetails.AddressTuple("127.0.0.1",server.socket.getLocalPort()); pc.httpsPort=server.socket.getLocalPort();
         api=new BeamApi(pc,device);
     }
-    @After public void cleanup() { if(api!=null) api.close(); if(server!=null) server.stop(0); }
-    private void handle(HttpExchange exchange) throws Exception {
+    @After public void cleanup() { if(api!=null) api.close(); if(server!=null) server.close(); }
+    private void handle(TestExchange exchange) throws Exception {
         Map<String,String> args=new HashMap<>();
         String query=exchange.getRequestURI().getRawQuery();
         if(query!=null) for(String item:query.split("&")){String[] parts=item.split("=",2);args.put(parts[0],parts.length==2 ? URLDecoder.decode(parts[1],"UTF-8") : "");}
@@ -86,7 +82,7 @@ public class BeamApiTest {
         else if("/beam/preview".equals(path)) reply(exchange,hugePreview ? "x".repeat(128*1024+1) : "invalid JPEG",200);
         else reply(exchange,"<root status_code=\"200\"/>",200);
     }
-    private static void reply(HttpExchange exchange,String text,int status) throws IOException {
+    private static void reply(TestExchange exchange,String text,int status) throws IOException {
         byte[] bytes=text.getBytes(StandardCharsets.UTF_8);exchange.sendResponseHeaders(status,bytes.length);exchange.getResponseBody().write(bytes);exchange.close();
     }
     @Test public void unicodeLoginScreensModeAndClipboard() throws Exception {
@@ -106,6 +102,42 @@ public class BeamApiTest {
     @Test public void rejectOversizedPreviewsAndXmlEntities() throws Exception {
         api.login("пользователь + &",password.toCharArray()); hugePreview=true; try{api.preview(100);fail();}catch(IOException expected){}
         try{BeamApi.tag("<!DOCTYPE root [<!ENTITY x SYSTEM 'file:///private'>]><root>&x;</root>","root");fail();}catch(IOException expected){}
+    }
+    private final class TestServer {
+        final SSLServerSocket socket;
+        TestServer(SSLContext tls) throws Exception { socket=(SSLServerSocket)tls.getServerSocketFactory().createServerSocket(0,16,java.net.InetAddress.getByName("127.0.0.1")); socket.setNeedClientAuth(true); }
+        void start() {
+            Thread thread=new Thread(() -> {
+                while(!socket.isClosed()) try {
+                    SSLSocket connection=(SSLSocket)socket.accept(); connection.setSoTimeout(5000);
+                    Thread request=new Thread(() -> {
+                        try(connection) { handle(new TestExchange(connection)); }
+                        catch(Throwable error) { if(!socket.isClosed()) error.printStackTrace(); }
+                    }); request.setDaemon(true); request.start();
+                } catch(IOException error) { if(!socket.isClosed()) throw new RuntimeException(error); }
+            }); thread.setDaemon(true); thread.start();
+        }
+        void close() { try {socket.close();} catch(IOException ignored){} }
+    }
+    private static final class TestExchange {
+        final SSLSocket connection; final String method; final java.net.URI uri; final byte[] body;
+        TestExchange(SSLSocket connection) throws Exception {
+            this.connection=connection; java.io.InputStream input=connection.getInputStream();
+            String[] request=line(input).split(" "); method=request[0]; uri=java.net.URI.create(request[1]);
+            String header; int length=0;
+            while(!(header=line(input)).isEmpty()) if(header.toLowerCase(Locale.ROOT).startsWith("content-length:")) length=Integer.parseInt(header.substring(15).trim());
+            if(length>65536) throw new IOException("Oversized test request"); body=input.readNBytes(length);
+        }
+        java.net.URI getRequestURI(){return uri;} String getRequestMethod(){return method;}
+        java.io.InputStream getRequestBody(){return new java.io.ByteArrayInputStream(body);}
+        java.io.OutputStream getResponseBody() throws IOException{return connection.getOutputStream();}
+        void sendResponseHeaders(int status,int length) throws IOException{connection.getOutputStream().write(("HTTP/1.1 "+status+" OK\r\nContent-Length: "+length+"\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n").getBytes(StandardCharsets.US_ASCII));}
+        void close() throws IOException{connection.close();}
+        static String line(java.io.InputStream input) throws IOException{
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream(); int value;
+            while((value=input.read())!=-1 && value!=10){if(value!=13)bytes.write(value);if(bytes.size()>8192)throw new IOException("Oversized test header");}
+            if(value==-1 && bytes.size()==0)throw new java.io.EOFException(); return bytes.toString("US-ASCII");
+        }
     }
     private static final class Identity implements LimelightCryptoProvider {
         final KeyPair key; final X509Certificate cert;

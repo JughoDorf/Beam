@@ -1,0 +1,105 @@
+package com.limelight.beam;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.preference.PreferenceManager;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import com.limelight.PcView;
+import com.limelight.Game;
+import com.limelight.R;
+import com.limelight.grid.PcGridAdapter;
+import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.PairingManager;
+import com.limelight.preferences.PreferenceConfiguration;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Isolated emulator UI checks; fake PCs use loopback and do not launch streams. */
+public final class BeamUiChecks extends Instrumentation {
+    private Activity activity;
+    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+    @Override public void onStart() {
+        Bundle result=new Bundle();
+        try {
+            profiles();
+            activity=startActivitySync(new Intent(getTargetContext(),PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            for(int i=0;i<100;i++) {
+                waitForIdleSync(); AtomicReference<View> controls=new AtomicReference<>();
+                runOnMainSync(() -> controls.set(activity.findViewById(R.id.beamControls)));
+                if(controls.get()!=null) break; SystemClock.sleep(100);
+            }
+            runOnMainSync(() -> {
+                check(activity.findViewById(R.id.beamControls)!=null,"Home did not initialize");
+                try {
+                    java.lang.reflect.Field field=PcView.class.getDeclaredField("pcGridAdapter"); field.setAccessible(true); PcGridAdapter adapter=(PcGridAdapter)field.get(activity);
+                    adapter.visible(false); adapter.clear();
+                    for(int i=0;i<3;i++) {
+                        ComputerDetails pc=new ComputerDetails(); pc.uuid="loopback-ui-"+i; pc.name=new String[]{"Pixel / домашний ПК","Компьютер с длинным названием","Не в сети"}[i];
+                        pc.state=i==2 ? ComputerDetails.State.OFFLINE : ComputerDetails.State.ONLINE;
+                        pc.pairState=i==0 ? PairingManager.PairState.PAIRED : PairingManager.PairState.NOT_PAIRED;
+                        pc.activeAddress=new ComputerDetails.AddressTuple("127.0.0.1",47000); pc.beamServer=true; pc.beamUser=i==0 ? "Тестовый пользователь" : null;
+                        pc.beamCanControl=true; pc.beamResponseMs=12; adapter.addComputer(new PcView.ComputerObject(pc));
+                    }
+                    adapter.notifyDataSetChanged(); activity.findViewById(R.id.no_pc_found_layout).setVisibility(View.GONE);
+                } catch(Exception e) { throw new AssertionError(e); }
+            });
+            waitForIdleSync(); SystemClock.sleep(350);
+            runOnMainSync(() -> { bounds(activity.findViewById(R.id.beamControls)); activity.findViewById(R.id.settingsButton).requestFocus(); });
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); waitForIdleSync();
+            runOnMainSync(() -> check(activity.getCurrentFocus()!=null,"D-pad lost focus"));
+            screenshot("home-portrait");
+            runOnMainSync(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            waitForIdleSync(); SystemClock.sleep(700);
+            runOnMainSync(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
+            AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
+            runOnMainSync(() -> {
+                activity.getIntent().putExtra(Game.EXTRA_PC_NAME,"Тестовый компьютер");
+                FrameLayout parent=new FrameLayout(activity); activity.setContentView(parent); layer.set(parent);
+                overlay.set(new BeamOverlay(activity,parent,null,true,false,new BeamOverlay.Actions(){
+                    public void inputBlocked(boolean value){} public void menuCapture(boolean value){} public void statistics(){} public void stretch(){}
+                    public void keyboard(){} public void disconnect(){} public void reconnect(BeamApi.Screen screen){}
+                })); overlay.get().connected(true);
+            });
+            waitForIdleSync(); SystemClock.sleep(200);
+            runOnMainSync(() -> { View button=layer.get().getChildAt(0); check(button.getWidth()==button.getHeight(),"Overlay must be square"); check(button.getAlpha()>.4f && button.getAlpha()<.7f,"Overlay opacity"); check(button.getX()>=0 && button.getY()>=0,"Overlay position"); overlay.get().show(); check(overlay.get().blocked(),"Menu must block input"); });
+            waitForIdleSync(); screenshot("session-menu");
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
+            runOnMainSync(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();activity.finish();});
+            result.putString("stream","PASS: profiles, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
+            finish(Activity.RESULT_OK,result);
+        } catch(Throwable error) {
+            result.putString("stream","FAIL: "+error); finish(Activity.RESULT_CANCELED,result);
+        }
+    }
+    private void profiles() {
+        SharedPreferences original=PreferenceManager.getDefaultSharedPreferences(getTargetContext()); original.edit().putString("list_fps","120").commit();
+        BeamProfiles.options(getTargetContext()).edit().putBoolean("work",true).commit();
+        android.content.Context work=BeamProfiles.context(getTargetContext()); PreferenceManager.getDefaultSharedPreferences(work).edit().putString("list_fps","30").commit();
+        check(PreferenceConfiguration.readPreferences(work).fps==30,"Work profile FPS");
+        check(PreferenceConfiguration.readPreferences(getTargetContext()).fps==120,"Full profile must stay independent");
+        BeamProfiles.options(getTargetContext()).edit().putBoolean("work",false).commit();
+    }
+    private void screenshot(String name) throws Exception {
+        File directory=new File(getTargetContext().getFilesDir(),"beam-ui"); directory.mkdirs();
+        Bitmap bitmap=getUiAutomation().takeScreenshot(); check(bitmap!=null,"Screenshot missing");
+        try(FileOutputStream output=new FileOutputStream(new File(directory,name+".png"))) { bitmap.compress(Bitmap.CompressFormat.PNG,100,output); } bitmap.recycle();
+    }
+    private static void bounds(View root) {
+        check(root.getWidth()>0,"Unmeasured toolbar");
+        if(root instanceof ViewGroup) for(int i=0;i<((ViewGroup)root).getChildCount();i++) {
+            View child=((ViewGroup)root).getChildAt(i);check(child.getRight()<=root.getWidth()+2,"Toolbar overlaps edge"); bounds(child);
+        }
+    }
+    private static void check(boolean value,String description) {if(!value)throw new AssertionError(description);}
+}

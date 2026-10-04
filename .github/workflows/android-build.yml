@@ -25,7 +25,7 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;29.0.14206865"
       - name: Compile, shrink, and test
-        run: bash gradlew --no-daemon --max-workers=2 assembleRelease testDebugUnitTest
+        run: bash gradlew --no-daemon --max-workers=2 assembleRelease testDebugUnitTest assembleDebug assembleDebugAndroidTest
       - name: Package Beam APKs
         run: python3 scripts/package.py
       - name: Inspect manifest and native architectures
@@ -35,6 +35,8 @@ jobs:
           grep "io.beam.android" dist/manifest.txt
           python3 -c "import re; s=open('dist/manifest.txt').read(); line=next(l for l in s.splitlines() if l.startswith('native-code:')); assert set(re.findall(r'\x27([^\x27]+)\x27', line)) == {'armeabi-v7a','arm64-v8a','x86','x86_64'}"
           cp "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" dist/
+      - name: Check Android UI in an isolated emulator
+        run: bash tests/emulator.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: beam-android-unsigned

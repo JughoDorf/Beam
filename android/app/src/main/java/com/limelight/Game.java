@@ -538,6 +538,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     public void statistics() { prefConfig.enablePerfOverlay = !prefConfig.enablePerfOverlay; performanceOverlayView.setVisibility(prefConfig.enablePerfOverlay ? View.VISIBLE : View.GONE); }
                     public void stretch() {
                         prefConfig.stretchVideo = !prefConfig.stretchVideo;
+                        android.preference.PreferenceManager.getDefaultSharedPreferences(com.limelight.beam.BeamProfiles.context(Game.this)).edit().putBoolean("checkbox_stretch_video",prefConfig.stretchVideo).apply();
                         streamView.setDesiredAspectRatio(prefConfig.stretchVideo ? 0 : (double)prefConfig.width / prefConfig.height);
                         if (prefConfig.stretchVideo) streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height); else streamView.getHolder().setSizeFromLayout();
                         streamView.requestLayout();

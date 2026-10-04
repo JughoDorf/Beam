@@ -46,12 +46,15 @@ public final class BeamApi {
     private final HttpUrl base;
     private final LimelightCryptoProvider crypto;
     private final OkHttpClient client;
+    private final String pairingId;
     private volatile X509Certificate pinned;
     private volatile boolean firstLoginRequest;
     private volatile X509Certificate observed;
 
     public BeamApi(ComputerDetails pc, LimelightCryptoProvider crypto) throws IOException {
         this.crypto = crypto;
+        try { pairingId = BeamCrypto.hex(BeamCrypto.hash(crypto.getClientCertificate().getEncoded())).substring(0, 32); }
+        catch (Exception e) { throw new IOException("Не удалось прочитать сертификат клиента", e); }
         pinned = pc.serverCert;
         base = pc.httpsPort > 0 ? new HttpUrl.Builder().scheme("https").host(pc.activeAddress.address).port(pc.httpsPort).build()
                 : new NvHTTP(pc.activeAddress, 0, "", pc.serverCert, crypto).getHttpsUrl(true);
@@ -90,7 +93,7 @@ public final class BeamApi {
 
     private byte[] request(String path, String query, byte[] post, int limit) throws IOException {
         HttpUrl url = base.newBuilder().addPathSegments(path).query(query)
-                .addQueryParameter("uniqueid", "0123456789ABCDEF").addQueryParameter("uuid", UUID.randomUUID().toString()).build();
+                .addQueryParameter("uniqueid", pairingId).addQueryParameter("uuid", UUID.randomUUID().toString()).build();
         Request.Builder builder = new Request.Builder().url(url);
         if (post != null) builder.post(RequestBody.create(post, MediaType.get("text/plain; charset=utf-8")));
         try (Response response = client.newCall(builder.build()).execute()) {
