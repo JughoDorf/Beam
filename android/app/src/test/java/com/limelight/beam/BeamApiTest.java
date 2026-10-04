@@ -109,7 +109,7 @@ public class BeamApiTest {
         void start() {
             Thread thread=new Thread(() -> {
                 while(!socket.isClosed()) try {
-                    SSLSocket connection=(SSLSocket)socket.accept(); connection.setSoTimeout(5000);
+                    SSLSocket connection=(SSLSocket)socket.accept(); connection.setSoTimeout(15000);
                     Thread request=new Thread(() -> {
                         try(connection) { handle(new TestExchange(connection)); }
                         catch(Throwable error) { if(!socket.isClosed()) error.printStackTrace(); }
@@ -122,11 +122,13 @@ public class BeamApiTest {
     private static final class TestExchange {
         final SSLSocket connection; final String method; final java.net.URI uri; final byte[] body;
         TestExchange(SSLSocket connection) throws Exception {
-            this.connection=connection; java.io.InputStream input=connection.getInputStream();
+            this.connection=connection; java.io.InputStream input=new java.io.BufferedInputStream(connection.getInputStream());
             String[] request=line(input).split(" "); method=request[0]; uri=java.net.URI.create(request[1]);
+            System.out.println("Beam TLS fixture: " + method + " " + uri.getPath());
             String header; int length=0;
             while(!(header=line(input)).isEmpty()) if(header.toLowerCase(Locale.ROOT).startsWith("content-length:")) length=Integer.parseInt(header.substring(15).trim());
-            if(length>65536) throw new IOException("Oversized test request"); body=input.readNBytes(length);
+            if(length>65536) throw new IOException("Oversized test request");
+            body=new byte[length]; new java.io.DataInputStream(input).readFully(body);
         }
         java.net.URI getRequestURI(){return uri;} String getRequestMethod(){return method;}
         java.io.InputStream getRequestBody(){return new java.io.ByteArrayInputStream(body);}
