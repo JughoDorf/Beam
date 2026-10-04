@@ -25,7 +25,7 @@ public class BeamApiTest {
     private TestServer server;
     private BeamApi api;
     private Identity host, device;
-    private byte[] aes, challenge, proof, secret;
+    private byte[] aes, challenge, proof, secret, passwordKey;
     private final byte[] userSalt = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
     private final String password = "Пароль🔑 & +";
     private boolean authenticated, wrongCertificate, hugePreview;
@@ -33,6 +33,7 @@ public class BeamApiTest {
     private String clipboard = "Текст\r\nBeam", view;
     @Before public void setup() throws Exception {
         host = new Identity(); device = new Identity(); secret=BeamCrypto.random(16);
+        passwordKey=BeamCrypto.passwordKey(password.toCharArray(),userSalt,1000);
         KeyStore keys=KeyStore.getInstance("PKCS12"); keys.load(null);
         keys.setKeyEntry("host",host.key.getPrivate(),"test".toCharArray(),new java.security.cert.Certificate[]{host.cert});
         KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()); km.init(keys,"test".toCharArray());
@@ -57,7 +58,7 @@ public class BeamApiTest {
             if("getservercert".equals(args.get("phrase"))) {
                 assertEquals("пользователь + &",args.get("beamuser"));
                 assertFalse(query.contains(password)); assertFalse(args.containsKey("beampass"));
-                aes=Arrays.copyOf(BeamCrypto.hash(BeamCrypto.concat(BeamCrypto.unhex(args.get("salt")),BeamCrypto.hex(BeamCrypto.passwordKey(password.toCharArray(),userSalt,1000)).getBytes(StandardCharsets.US_ASCII))),16);
+                aes=Arrays.copyOf(BeamCrypto.hash(BeamCrypto.concat(BeamCrypto.unhex(args.get("salt")),BeamCrypto.hex(passwordKey).getBytes(StandardCharsets.US_ASCII))),16);
                 value="<plaincert>"+BeamCrypto.hex((wrongCertificate ? device : host).getPemEncodedClientCertificate())+"</plaincert><beamsalt>"+BeamCrypto.hex(userSalt)+"</beamsalt><beamiterations>1000</beamiterations>";
             } else if(args.containsKey("clientchallenge")) {
                 byte[] random=BeamCrypto.aes(BeamCrypto.unhex(args.get("clientchallenge")),aes,false); challenge=BeamCrypto.random(16);
@@ -114,6 +115,10 @@ public class BeamApiTest {
                         try(connection) { handle(new TestExchange(connection)); }
                         catch(Throwable error) { if(!socket.isClosed()) error.printStackTrace(); }
                     }); request.setDaemon(true); request.start();
+                    Thread watchdog=new Thread(() -> {
+                        try { Thread.sleep(4000); } catch(InterruptedException ignored) { return; }
+                        if(request.isAlive()) System.out.println("Slow Beam TLS fixture: " + Arrays.toString(request.getStackTrace()));
+                    }); watchdog.setDaemon(true); watchdog.start();
                 } catch(IOException error) { if(!socket.isClosed()) throw new RuntimeException(error); }
             }); thread.setDaemon(true); thread.start();
         }
@@ -127,6 +132,7 @@ public class BeamApiTest {
             System.out.println("Beam TLS fixture: " + method + " " + uri.getPath());
             String header; int length=0;
             while(!(header=line(input)).isEmpty()) if(header.toLowerCase(Locale.ROOT).startsWith("content-length:")) length=Integer.parseInt(header.substring(15).trim());
+            System.out.println("Beam TLS fixture headers complete; body bytes: " + length);
             if(length>65536) throw new IOException("Oversized test request");
             body=new byte[length]; new java.io.DataInputStream(input).readFully(body);
         }
