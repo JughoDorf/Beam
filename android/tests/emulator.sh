@@ -4,13 +4,18 @@ mkdir -p dist/ui
 sudo chmod 666 /dev/kvm
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' > dist/ui/sdk.log
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
+export ANDROID_USER_HOME="$RUNNER_TEMP/beam-android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
+test -f "$ANDROID_AVD_HOME/beam-ui.ini"
+"$ANDROID_HOME/emulator/emulator" -list-avds
 "$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > dist/ui/emulator.log 2>&1 &
 emulator_pid=$!
 cleanup() {
-  adb logcat -d > dist/ui/logcat.txt || true
+  timeout 5 adb logcat -d > dist/ui/logcat.txt || true
   for name in home-portrait home-landscape session-menu; do
-    adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "dist/ui/$name.png" || true
+    timeout 5 adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "dist/ui/$name.png" || true
   done
   kill "$emulator_pid" || true
 }
