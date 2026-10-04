@@ -36,10 +36,10 @@ public final class BeamUiChecks extends Instrumentation {
             activity=startActivitySync(new Intent(getTargetContext(),PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             for(int i=0;i<100;i++) {
                 waitForIdleSync(); AtomicReference<View> controls=new AtomicReference<>();
-                runOnMainSync(() -> controls.set(activity.findViewById(R.id.beamControls)));
-                if(controls.get()!=null) break; SystemClock.sleep(100);
+                onUi(() -> controls.set(activity.findViewById(R.id.beamControls)));
+                if(controls.get()!=null && controls.get().getWidth()>0) break; SystemClock.sleep(100);
             }
-            runOnMainSync(() -> {
+            onUi(() -> {
                 check(activity.findViewById(R.id.beamControls)!=null,"Home did not initialize");
                 try {
                     java.lang.reflect.Field field=PcView.class.getDeclaredField("pcGridAdapter"); field.setAccessible(true); PcGridAdapter adapter=(PcGridAdapter)field.get(activity);
@@ -54,16 +54,16 @@ public final class BeamUiChecks extends Instrumentation {
                     adapter.notifyDataSetChanged(); activity.findViewById(R.id.no_pc_found_layout).setVisibility(View.GONE);
                 } catch(Exception e) { throw new AssertionError(e); }
             });
-            waitForIdleSync(); SystemClock.sleep(350);
-            runOnMainSync(() -> { bounds(activity.findViewById(R.id.beamControls)); activity.findViewById(R.id.settingsButton).requestFocus(); });
+            waitForIdleSync(); waitLayout();
+            onUi(() -> { bounds(activity.findViewById(R.id.beamControls)); activity.findViewById(R.id.settingsButton).requestFocus(); });
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); waitForIdleSync();
-            runOnMainSync(() -> check(activity.getCurrentFocus()!=null,"D-pad lost focus"));
+            onUi(() -> check(activity.getCurrentFocus()!=null,"D-pad lost focus"));
             screenshot("home-portrait");
-            runOnMainSync(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
-            waitForIdleSync(); SystemClock.sleep(700);
-            runOnMainSync(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
+            onUi(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            waitForIdleSync(); waitLayout();
+            onUi(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
-            runOnMainSync(() -> {
+            onUi(() -> {
                 activity.getIntent().putExtra(Game.EXTRA_PC_NAME,"Тестовый компьютер");
                 FrameLayout parent=new FrameLayout(activity); activity.setContentView(parent); layer.set(parent);
                 overlay.set(new BeamOverlay(activity,parent,null,true,false,new BeamOverlay.Actions(){
@@ -72,10 +72,10 @@ public final class BeamUiChecks extends Instrumentation {
                 })); overlay.get().connected(true);
             });
             waitForIdleSync(); SystemClock.sleep(200);
-            runOnMainSync(() -> { View button=layer.get().getChildAt(0); check(button.getWidth()==button.getHeight(),"Overlay must be square"); check(button.getAlpha()>.4f && button.getAlpha()<.7f,"Overlay opacity"); check(button.getX()>=0 && button.getY()>=0,"Overlay position"); overlay.get().show(); check(overlay.get().blocked(),"Menu must block input"); });
+            onUi(() -> { View button=layer.get().getChildAt(0); check(button.getWidth()==button.getHeight(),"Overlay must be square"); check(button.getAlpha()>.4f && button.getAlpha()<.7f,"Overlay opacity"); check(button.getX()>=0 && button.getY()>=0,"Overlay position"); overlay.get().show(); check(overlay.get().blocked(),"Menu must block input"); });
             waitForIdleSync(); screenshot("session-menu");
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
-            runOnMainSync(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();activity.finish();});
+            onUi(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();activity.finish();});
             protocol();
             result.putString("stream","PASS: profiles, native TLS login, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
             finish(Activity.RESULT_OK,result);
@@ -83,6 +83,23 @@ public final class BeamUiChecks extends Instrumentation {
             java.io.StringWriter details=new java.io.StringWriter(); error.printStackTrace(new java.io.PrintWriter(details));
             result.putString("stream","FAIL: "+details); finish(Activity.RESULT_CANCELED,result);
         }
+    }
+    private void onUi(Runnable action) {
+        AtomicReference<Throwable> failure=new AtomicReference<>();
+        runOnMainSync(() -> { try { action.run(); } catch(Throwable error) { failure.set(error); } });
+        if(failure.get()!=null) throw new AssertionError("UI check failed",failure.get());
+    }
+    private void waitLayout() {
+        for(int attempt=0;attempt<200;attempt++) {
+            AtomicReference<Boolean> ready=new AtomicReference<>(false);
+            onUi(() -> {
+                View view=activity.findViewById(R.id.beamControls);
+                ready.set(view!=null && view.isShown() && view.getWidth()>0 && view.getHeight()>0);
+            });
+            if(ready.get()) return;
+            SystemClock.sleep(100); waitForIdleSync();
+        }
+        throw new AssertionError("Home layout did not become visible");
     }
     private void protocol() throws Exception {
         for(int scenario=0;scenario<4;scenario++) {
