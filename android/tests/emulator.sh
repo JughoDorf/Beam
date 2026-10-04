@@ -2,15 +2,15 @@
 set -euo pipefail
 mkdir -p dist/ui
 sudo chmod 666 /dev/kvm
-"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' > dist/ui/sdk.log
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' 'system-images;android-35;default;x86_64' > dist/ui/sdk.log
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 export ANDROID_USER_HOME="$RUNNER_TEMP/beam-android"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
+printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k 'system-images;android-35;default;x86_64' --device pixel_6
 test -f "$ANDROID_AVD_HOME/beam-ui.ini"
 "$ANDROID_HOME/emulator/emulator" -list-avds
-"$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > dist/ui/emulator.log 2>&1 &
+"$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > dist/ui/emulator.log 2>&1 &
 emulator_pid=$!
 cleanup() {
   timeout 5 adb logcat -d > dist/ui/logcat.txt || true
@@ -30,9 +30,15 @@ adb shell settings put system screen_off_timeout 1800000
 adb shell svc power stayon true
 adb shell input keyevent 224
 adb shell wm dismiss-keyguard
+adb shell wm size 720x1280
+adb shell wm density 320
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
+adb logcat -c
 adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-timeout 180 adb shell am instrument -w io.beam.android.debug.test/com.limelight.beam.BeamUiChecks | tee dist/ui/result.txt
+timeout 360 adb shell am instrument -w io.beam.android.debug.test/com.limelight.beam.BeamUiChecks | tee dist/ui/result.txt
 grep 'PASS: profiles' dist/ui/result.txt
 for name in home-portrait home-landscape session-menu; do
   adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "dist/ui/$name.png"

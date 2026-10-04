@@ -33,7 +33,7 @@ public final class BeamUiChecks extends Instrumentation {
     @Override public void onStart() {
         Bundle result=new Bundle();
         try {
-            profiles();
+            profiles(); System.out.println("Beam UI: profiles passed, launching home");
             homeMonitor=addMonitor(PcView.class.getName(),null,false);
             activity=startActivitySync(new Intent(getTargetContext(),PcView.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             for(int i=0;i<100;i++) {
@@ -56,13 +56,13 @@ public final class BeamUiChecks extends Instrumentation {
                     adapter.notifyDataSetChanged(); activity.findViewById(R.id.no_pc_found_layout).setVisibility(View.GONE);
                 } catch(Exception e) { throw new AssertionError(e); }
             });
-            waitForIdleSync(); waitLayout();
+            waitForIdleSync(); waitLayout(false);
             onUi(() -> { bounds(activity.findViewById(R.id.beamControls)); activity.findViewById(R.id.settingsButton).requestFocus(); });
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); waitForIdleSync();
             onUi(() -> check(activity.getCurrentFocus()!=null,"D-pad lost focus"));
             screenshot("home-portrait");
             onUi(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
-            waitForIdleSync(); waitLayout();
+            waitForIdleSync(); waitLayout(true);
             onUi(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
             onUi(() -> {
@@ -75,10 +75,11 @@ public final class BeamUiChecks extends Instrumentation {
             });
             waitForIdleSync(); SystemClock.sleep(200);
             onUi(() -> { View button=layer.get().getChildAt(0); check(button.getWidth()==button.getHeight(),"Overlay must be square"); check(button.getAlpha()>.4f && button.getAlpha()<.7f,"Overlay opacity"); check(button.getX()>=0 && button.getY()>=0,"Overlay position"); overlay.get().show(); check(overlay.get().blocked(),"Menu must block input"); });
-            waitForIdleSync(); screenshot("session-menu");
+            waitForIdleSync(); waitMenu(overlay.get()); screenshot("session-menu");
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
-            onUi(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();activity.finish();});
+            onUi(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();});
             protocol();
+            onUi(() -> activity.finish());
             result.putString("stream","PASS: profiles, native TLS login, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable error) {
@@ -97,23 +98,41 @@ public final class BeamUiChecks extends Instrumentation {
         });
         if(failure.get()!=null) throw new AssertionError("UI check failed",failure.get());
     }
-    private void waitLayout() {
+    private void waitLayout(boolean landscape) {
         for(int attempt=0;attempt<200;attempt++) {
             AtomicReference<Boolean> ready=new AtomicReference<>(false);
             onUi(() -> {
                 View view=activity.findViewById(R.id.beamControls);
-                ready.set(view!=null && view.isShown() && view.getWidth()>0 && view.getHeight()>0);
+                View decor=activity.getWindow().getDecorView();
+                ready.set(view!=null && view.isShown() && view.getWidth()>0 && view.getHeight()>0 &&
+                        (landscape ? decor.getWidth()>decor.getHeight() : decor.getHeight()>decor.getWidth()));
             });
             if(ready.get()) return;
             SystemClock.sleep(100); waitForIdleSync();
         }
         throw new AssertionError("Home layout did not become visible");
     }
+    private void waitMenu(BeamOverlay overlay) {
+        for(int attempt=0;attempt<100;attempt++) {
+            AtomicReference<Boolean> ready=new AtomicReference<>(false);
+            onUi(() -> {
+                try {
+                    java.lang.reflect.Field field=BeamOverlay.class.getDeclaredField("dialog"); field.setAccessible(true);
+                    android.app.AlertDialog dialog=(android.app.AlertDialog)field.get(overlay);
+                    View decor=dialog==null ? null : dialog.getWindow().getDecorView();
+                    ready.set(dialog!=null && dialog.isShowing() && decor.isShown() && decor.getWidth()>0 && decor.hasWindowFocus());
+                } catch(Exception error) { throw new AssertionError(error); }
+            });
+            if(ready.get()) return;
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("Session menu did not become visible");
+    }
     private void protocol() throws Exception {
         for(int scenario=0;scenario<4;scenario++) {
             BeamApiTest test=new BeamApiTest();
             try {
-                test.setup();
+                System.out.println("Beam UI: native TLS scenario " + scenario); test.setup();
                 switch(scenario) {
                     case 0: test.unicodeLoginScreensModeAndClipboard(); break;
                     case 1: test.wrongPasswordCannotCompletePairing(); break;
@@ -132,9 +151,11 @@ public final class BeamUiChecks extends Instrumentation {
         BeamProfiles.options(getTargetContext()).edit().putBoolean("work",false).commit();
     }
     private void screenshot(String name) throws Exception {
+        // Window measurement can precede the compositor's first frame after rotation/dialog creation.
+        SystemClock.sleep(1000);
         File directory=new File(getTargetContext().getFilesDir(),"beam-ui"); directory.mkdirs();
         Bitmap bitmap=getUiAutomation().takeScreenshot(); check(bitmap!=null,"Screenshot missing");
-        try(FileOutputStream output=new FileOutputStream(new File(directory,name+".png"))) { bitmap.compress(Bitmap.CompressFormat.PNG,100,output); } bitmap.recycle();
+        try(FileOutputStream output=new FileOutputStream(new File(directory,name+".png"))) { bitmap.compress(Bitmap.CompressFormat.PNG,100,output); } bitmap.recycle(); System.out.println("Beam UI: captured " + name);
     }
     private static void bounds(View root) {
         check(root.getWidth()>0,"Unmeasured toolbar");
