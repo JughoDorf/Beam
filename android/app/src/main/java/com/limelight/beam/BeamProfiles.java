@@ -103,7 +103,8 @@ public final class BeamProfiles {
         RadioGroup group = new RadioGroup(activity); group.setOrientation(LinearLayout.HORIZONTAL);
         RadioButton full = new RadioButton(activity); full.setText(R.string.beam_full); full.setId(android.view.View.generateViewId());
         RadioButton work = new RadioButton(activity); work.setText(R.string.beam_work); work.setId(android.view.View.generateViewId());
-        group.addView(full, new LinearLayout.LayoutParams(0, -2, 1)); group.addView(work, new LinearLayout.LayoutParams(0, -2, 1));
+        // Android 5 loses LinearLayout's weight when RadioGroup converts generic parameters.
+        group.addView(full, new RadioGroup.LayoutParams(0, -2, 1)); group.addView(work, new RadioGroup.LayoutParams(0, -2, 1));
         group.check(work(activity, uuid) ? work.getId() : full.getId()); root.addView(group, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout modes = new LinearLayout(activity);
         boolean narrow = activity.getResources().getConfiguration().screenWidthDp < 480;

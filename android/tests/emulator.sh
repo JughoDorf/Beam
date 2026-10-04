@@ -38,6 +38,11 @@ cleanup() {
   cp "$BEAM_TLS_FIXTURE_DIR/server.log" "$report/openssl-emulator.log" || true
   kill "$BEAM_TLS_FIXTURE_PID" || true
   wait "$BEAM_TLS_FIXTURE_PID" || true
+  # Each image/AVD is private to this disposable runner and this check. Free it before
+  # installing the next image so phone, legacy and TV checks fit on the same runner.
+  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --uninstall "$image" >> "$report/sdk.log" 2>&1 || true
+  expected_avd="$(realpath "$RUNNER_TEMP")/beam-android-$api-$flavor"
+  if [[ "$(realpath -m "$ANDROID_USER_HOME")" == "$expected_avd" ]]; then rm -rf -- "$ANDROID_USER_HOME"; fi
 }
 trap cleanup EXIT
 timeout 240 adb wait-for-device
