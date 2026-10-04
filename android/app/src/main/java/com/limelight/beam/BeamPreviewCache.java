@@ -21,9 +21,11 @@ public final class BeamPreviewCache {
     private final Map<String, Entry> entries = new HashMap<>();
     private final java.util.Set<BeamApi> calls = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<BeamApi, Boolean>());
     private volatile boolean visible = true;
+    private volatile boolean closed;
     private volatile int generation;
     public BeamPreviewCache(Activity activity, Runnable changed) { this.activity=activity; this.changed=changed; }
     public Entry get(ComputerDetails pc) {
+        if (closed) return null;
         boolean permitted = pc.beamServer && pc.state == ComputerDetails.State.ONLINE && pc.pairState == PairingManager.PairState.PAIRED && pc.serverCert != null;
         if (!permitted) { entries.remove(pc.uuid); return null; }
         Entry entry = entries.get(pc.uuid);
@@ -64,8 +66,9 @@ public final class BeamPreviewCache {
         return entry;
     }
     public void visible(boolean value) {
+        if (closed || value == visible) return;
         visible=value; generation++;
         if (!value) { for (BeamApi call:calls) call.close(); entries.clear(); }
     }
-    public void close() { visible(false); worker.shutdownNow(); }
+    public void close() { visible(false); closed = true; worker.shutdownNow(); }
 }

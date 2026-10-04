@@ -38,7 +38,13 @@ import java.lang.reflect.Method;
 import java.util.Arrays;
 
 public class StreamSettings extends Activity {
-    @Override protected void attachBaseContext(android.content.Context base) { super.attachBaseContext(com.limelight.beam.BeamProfiles.context(base)); }
+    @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+        if ((getPackageName() + "_preferences").equals(name)) {
+            return com.limelight.beam.BeamProfiles.preferences(getApplicationContext(),
+                    getIntent() == null ? null : getIntent().getStringExtra(com.limelight.beam.BeamProfiles.UUID_EXTRA));
+        }
+        return super.getSharedPreferences(name, mode);
+    }
 
     private PreferenceConfiguration previousPrefs;
     private int previousDisplayPixelCount;
@@ -63,7 +69,9 @@ public class StreamSettings extends Activity {
         previousPrefs = PreferenceConfiguration.readPreferences(this);
 
         UiHelper.setLocale(this);
-        setTitle(getString(R.string.beam_settings_profile, getString(com.limelight.beam.BeamProfiles.work(this) ? R.string.beam_work : R.string.beam_full)));
+        String profileUuid = getIntent().getStringExtra(com.limelight.beam.BeamProfiles.UUID_EXTRA);
+        setTitle(getString(R.string.beam_settings_profile, getString(com.limelight.beam.BeamProfiles.work(this, profileUuid) ? R.string.beam_work : R.string.beam_full))
+                + (profileUuid == null ? "" : " · " + getIntent().getStringExtra(com.limelight.beam.BeamProfiles.NAME_EXTRA)));
 
         setContentView(R.layout.activity_stream_settings);
 

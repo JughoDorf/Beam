@@ -64,6 +64,7 @@ public final class BeamUiChecks extends Instrumentation {
             onUi(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
             waitForIdleSync(); waitLayout(true);
             onUi(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
+            pcSettings();
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
             onUi(() -> {
                 activity.getIntent().putExtra(Game.EXTRA_PC_NAME,"Тестовый компьютер");
@@ -74,13 +75,21 @@ public final class BeamUiChecks extends Instrumentation {
                 })); overlay.get().connected(true);
             });
             waitForIdleSync(); SystemClock.sleep(200);
-            onUi(() -> { View button=layer.get().getChildAt(0); check(button.getWidth()==button.getHeight(),"Overlay must be square"); check(button.getAlpha()>.4f && button.getAlpha()<.7f,"Overlay opacity"); check(button.getX()>=0 && button.getY()>=0,"Overlay position"); overlay.get().show(); check(overlay.get().blocked(),"Menu must block input"); });
+            onUi(() -> {
+                View button=layer.get().getChildAt(0); button.clearFocus();
+                check(button.getWidth()==button.getHeight(),"Overlay must be square");
+                check(button.getWidth()==BeamUi.dp(activity,64),"Overlay size setting");
+                check(Math.abs(button.getAlpha()-.7f)<.001f,"Overlay opacity setting");
+                check(button.getX()>=0 && button.getY()>=0 && button.getX()+button.getWidth()<=layer.get().getWidth(),"Overlay position");
+                overlay.get().show(); check(overlay.get().blocked(),"Menu must block input");
+                check(!overlay.get().viewOnly(),"Opening a menu must not change the next session to view-only");
+            });
             waitForIdleSync(); waitMenu(overlay.get()); screenshot("session-menu");
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); waitForIdleSync();
             onUi(() -> {check(!overlay.get().isMenuOpen(),"Back must close menu");check(!overlay.get().blocked(),"Closing menu restores controller input");overlay.get().close();});
             protocol();
             onUi(() -> activity.finish());
-            result.putString("stream","PASS: profiles, native TLS login, OpenSSL repeated connections and pinning, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
+            result.putString("stream","PASS: profiles, native TLS login, OpenSSL repeated connections and pinning, per-PC migration and settings activity, wrong password, certificate validation, cancellation, safe error status, clipboard, cards, phone/landscape bounds, D-pad focus, configurable square overlay, next-session rights, menu input isolation");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable error) {
             try { screenshot("failure"); } catch(Exception ignored) {}
@@ -131,7 +140,7 @@ public final class BeamUiChecks extends Instrumentation {
     private void protocol() throws Exception {
         System.out.println("Beam UI: native OpenSSL repeated TLS connections");
         BeamOpenSslTest.run(new File(getTargetContext().getFilesDir(), "openssl-host.pem").getAbsolutePath(), "10.0.2.2");
-        for(int scenario=0;scenario<4;scenario++) {
+        for(int scenario=0;scenario<6;scenario++) {
             BeamApiTest test=new BeamApiTest();
             try {
                 System.out.println("Beam UI: native TLS scenario " + scenario); test.setup();
@@ -140,6 +149,8 @@ public final class BeamUiChecks extends Instrumentation {
                     case 1: test.wrongPasswordCannotCompletePairing(); break;
                     case 2: test.tlsCertificateMustMatchReportedCertificate(); break;
                     case 3: test.rejectOversizedPreviewsAndXmlEntities(); break;
+                    case 4: test.statusErrorsAreTypedWithoutServerPayload(); break;
+                    case 5: test.closingApiCancelsInflightAndFutureRequests(); break;
                 }
             } finally { test.cleanup(); }
         }
@@ -151,6 +162,36 @@ public final class BeamUiChecks extends Instrumentation {
         check(PreferenceConfiguration.readPreferences(work).fps==30,"Work profile FPS");
         check(PreferenceConfiguration.readPreferences(getTargetContext()).fps==120,"Full profile must stay independent");
         BeamProfiles.options(getTargetContext()).edit().putBoolean("work",false).commit();
+        SharedPreferences a = BeamProfiles.preferences(getTargetContext(), "test-pc-a");
+        a.edit().putString("list_fps", "144").commit();
+        SharedPreferences b = BeamProfiles.preferences(getTargetContext(), "test-pc-b");
+        check(b.getString("list_fps", "").equals("120"), "PC profile inherits existing settings");
+        original.edit().putString("list_fps", "240").commit();
+        check(a.getString("list_fps", "").equals("144") && b.getString("list_fps", "").equals("120"), "PC profiles must stay independent of global changes");
+        BeamProfiles.options(getTargetContext(), "test-pc-a").edit().putBoolean("work", true).putBoolean("viewOnly", true).commit();
+        SharedPreferences aWork = BeamProfiles.preferences(getTargetContext(), "test-pc-a");
+        check(aWork.getString("list_fps", "").equals("30"), "Existing Work profile migration");
+        aWork.edit().putString("list_fps", "90").commit();
+        check(!BeamProfiles.work(getTargetContext(), "test-pc-b") && !BeamProfiles.viewOnly(getTargetContext(), "test-pc-b"), "Modes must not leak across PCs");
+        BeamProfiles.options(getTargetContext(), "test-pc-a").edit().putBoolean("work", false).commit();
+        check(PreferenceConfiguration.readPreferences(BeamProfiles.context(getTargetContext(), "test-pc-a")).fps == 144, "Full profile survived Work edits");
+        original.edit().putString("list_fps", "120").putString("beam_overlay_size", "64").putString("beam_overlay_opacity", "70").commit();
+    }
+    private void pcSettings() {
+        com.limelight.preferences.StreamSettings settings = (com.limelight.preferences.StreamSettings) startActivitySync(
+                new Intent(getTargetContext(), com.limelight.preferences.StreamSettings.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(BeamProfiles.UUID_EXTRA, "test-pc-a").putExtra(BeamProfiles.NAME_EXTRA, "Настройки ПК"));
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            SharedPreferences mapped = PreferenceManager.getDefaultSharedPreferences(settings);
+            check(mapped.getString("list_fps", "").equals("144"), "Settings activity mapped to PC");
+            mapped.edit().putString("list_fps", "120").commit();
+            check(BeamProfiles.preferences(getTargetContext(), "test-pc-b").getString("list_fps", "").equals("120"), "Settings must leave other PC untouched");
+            check(settings.getTitle().toString().contains("Настройки ПК"), "Settings title identifies the PC");
+            String report = BeamDiagnostics.report(settings, "test-pc-a", null, "SSLHandshakeException");
+            check(report.contains("120 FPS") && !report.contains("test-pc-a") && !report.contains("Настройки ПК"), "Diagnostic report avoids pairing identity");
+            settings.finish();
+        }); waitForIdleSync();
     }
     private void screenshot(String name) throws Exception {
         // Window measurement can precede the compositor's first frame after rotation/dialog creation.

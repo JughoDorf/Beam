@@ -54,9 +54,11 @@ public final class BeamApi {
     private volatile boolean firstLoginRequest;
     private volatile X509Certificate observed;
     private volatile boolean closed;
+    private final java.util.Set<okhttp3.Call> calls = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     public BeamApi(ComputerDetails pc, LimelightCryptoProvider crypto) throws IOException {
         this.crypto = crypto;
+        if (pc.activeAddress == null) throw new java.net.ConnectException("Beam address unavailable");
         try { pairingId = BeamCrypto.hex(BeamCrypto.hash(crypto.getClientCertificate().getEncoded())).substring(0, 32); }
         catch (Exception e) { throw new IOException("Не удалось прочитать сертификат клиента", e); }
         pinned = pc.serverCert;
@@ -90,7 +92,11 @@ public final class BeamApi {
                     .proxy(java.net.Proxy.NO_PROXY).build();
     }
 
-    public void close() { closed = true; client.dispatcher().cancelAll(); client.connectionPool().evictAll(); }
+    public synchronized void close() {
+        closed = true;
+        for (okhttp3.Call call : calls) call.cancel();
+        client.dispatcher().cancelAll(); client.connectionPool().evictAll();
+    }
 
     private OkHttpClient requestClient() throws IOException {
         try {
@@ -111,8 +117,13 @@ public final class BeamApi {
                 .addQueryParameter("uniqueid", pairingId).addQueryParameter("uuid", UUID.randomUUID().toString()).build();
         Request.Builder builder = new Request.Builder().url(url);
         if (post != null) builder.post(RequestBody.create(post, MediaType.get("text/plain; charset=utf-8")));
-        try (Response response = requestClient().newCall(builder.build()).execute()) {
-            if (!response.isSuccessful()) throw new IOException("Beam: запрос отклонён (" + response.code() + ")");
+        okhttp3.Call call = requestClient().newCall(builder.build());
+        synchronized (this) {
+            if (closed) throw new IOException("Запрос Beam отменён");
+            calls.add(call);
+        }
+        try (Response response = call.execute()) {
+            if (!response.isSuccessful()) throw new BeamErrors.Status(response.code());
             if (response.body() == null || response.body().contentLength() > limit) throw new IOException("Слишком большой ответ Beam");
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             byte[] buffer = new byte[4096];
@@ -122,7 +133,7 @@ public final class BeamApi {
                 output.write(buffer, 0, count);
             }
             return output.toByteArray();
-        }
+        } finally { calls.remove(call); }
     }
 
     private String xml(String path, String query) throws Exception {
@@ -130,8 +141,7 @@ public final class BeamApi {
         Element root = document(response).getDocumentElement();
         if (!"root".equals(root.getTagName())) throw new IOException("Некорректный ответ Beam");
         if (!"200".equals(root.getAttribute("status_code"))) {
-            String message = root.getAttribute("status_message");
-            throw new IOException(message.isEmpty() ? "Запрос Beam отклонён" : message);
+            throw new BeamErrors.Status(number(root.getAttribute("status_code")));
         }
         return response;
     }
@@ -162,7 +172,7 @@ public final class BeamApi {
             finally { firstLoginRequest = false; }
             requirePaired(first);
             X509Certificate reported = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(BeamCrypto.unhex(tag(first, "plaincert"))));
-            if (!reported.equals(observed)) throw new IOException("Сертификат TLS не совпадает с ответом Beam");
+            if (!reported.equals(observed)) throw new IOException("Сертификат TLS не совпадает с ответом Beam", new CertificateException());
             pinned = reported;
             passwordKey = BeamCrypto.passwordKey(password, BeamCrypto.unhex(tag(first, "beamsalt")), number(tag(first, "beamiterations")));
             aesKey = Arrays.copyOf(BeamCrypto.hash(BeamCrypto.concat(salt, BeamCrypto.hex(passwordKey).getBytes(StandardCharsets.US_ASCII))), 16);
@@ -181,7 +191,7 @@ public final class BeamApi {
             Signature verifier = Signature.getInstance(signatureAlgorithm(reported.getPublicKey().getAlgorithm()));
             verifier.initVerify(reported); verifier.update(serverSecret);
             if (!verifier.verify(Arrays.copyOfRange(signedSecret, 16, signedSecret.length))) throw new IOException("Не удалось проверить сервер Beam");
-            if (!MessageDigest.isEqual(Arrays.copyOf(response, 32), BeamCrypto.hash(BeamCrypto.concat(challenge, reported.getSignature(), serverSecret)))) throw new IOException("Неверное имя пользователя или пароль");
+            if (!MessageDigest.isEqual(Arrays.copyOf(response, 32), BeamCrypto.hash(BeamCrypto.concat(challenge, reported.getSignature(), serverSecret)))) throw new BeamErrors.Credentials();
             Signature signer = Signature.getInstance(signatureAlgorithm(crypto.getClientPrivateKey().getAlgorithm()));
             signer.initSign(crypto.getClientPrivateKey()); signer.update(secret);
             requirePaired(xml("pair", device + "clientpairingsecret=" + BeamCrypto.hex(BeamCrypto.concat(secret, signer.sign()))));

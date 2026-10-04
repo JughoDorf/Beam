@@ -6,7 +6,7 @@
     <string name="beam_login_description">Вход в учётную запись сервера Beam. Пароль остаётся на этом устройстве.</string>
     <string name="beam_username">Пользователь</string><string name="beam_password">Пароль</string><string name="beam_login">Войти</string>
     <string name="beam_login_empty">Укажите пользователя и пароль.</string><string name="beam_back">Назад</string>
-    <string name="beam_screen_hint">Выберите экран. Параметры потока берутся из профиля, выбранного на главной странице.</string>
+    <string name="beam_screen_hint">Выберите экран. Профиль и параметры потока сохраняются отдельно для этого ПК.</string>
     <string name="beam_no_screens">Для этого пользователя нет доступных экранов.</string>
     <string name="beam_refresh">Обновить</string><string name="beam_change_account">Сменить пользователя</string>
     <string name="beam_logout">Выйти из учётной записи</string><string name="beam_logout_question">Выйти из учётной записи этого сервера Beam на данном устройстве?</string>
@@ -24,4 +24,21 @@
     <string name="beam_ping">Отклик: %1$d мс</string><string name="beam_online">В сети</string><string name="beam_offline">Не в сети</string><string name="beam_login_needed">Нужен вход</string>
     <string name="beam_session_count">Сессий: %1$d</string><string name="beam_screen_count">Экранов: %1$d</string>
     <string name="beam_settings_profile">Настройки · %1$s</string>
+    <string name="beam_pc_settings">Настройки потока для этого ПК</string>
+    <string name="beam_last_screen">Последний выбранный экран</string>
+    <string name="beam_retry">Повторить</string>
+    <string name="beam_diagnostics">Скопировать отчёт диагностики</string>
+    <string name="beam_report_copied">Отчёт скопирован. В нём устройство и параметры потока, без учётных записей и данных сопряжения.</string>
+    <string name="beam_overlay_size">Размер кнопки сессии</string>
+    <string name="beam_overlay_opacity">Непрозрачность кнопки сессии</string>
+    <string name="beam_fps_targets">Настройки: %1$d FPS · Запрос потока: %2$d FPS · Дисплей: %3$.2f Гц</string>
+    <string name="beam_error_credentials">Неверное имя пользователя или пароль. Проверьте учётную запись на сервере Beam.</string>
+    <string name="beam_error_sign_in">Сервер больше не разрешает доступ этому устройству. Войдите в учётную запись или повторите сопряжение по PIN.</string>
+    <string name="beam_error_permission">Учётная запись сервера не разрешает это действие.</string>
+    <string name="beam_error_busy">Сервер занят. Немного подождите и повторите попытку.</string>
+    <string name="beam_error_timeout">Сервер не ответил вовремя. Проверьте ПК, сеть и VPN, затем повторите попытку.</string>
+    <string name="beam_error_address">Не удалось определить адрес сервера. Проверьте адрес или добавьте ПК по IP.</string>
+    <string name="beam_error_network">ПК недоступен. Проверьте, что сервер Beam работает и его порты доступны через вашу сеть или VPN.</string>
+    <string name="beam_error_certificate">Не удалось проверить сертификат сервера. Если Beam переустановлен, удалите этот ПК и выполните сопряжение заново. В остальных случаях проверьте, что подключаетесь к нужному ПК.</string>
+    <string name="beam_error_tls">Не удалось установить защищённое соединение. Обновите клиент и сервер Beam и повторите попытку. Если ошибка остаётся, скопируйте отчёт диагностики.</string>
 </resources>

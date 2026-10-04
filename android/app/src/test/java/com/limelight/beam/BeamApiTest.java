@@ -31,6 +31,8 @@ public class BeamApiTest {
     private boolean authenticated, wrongCertificate, hugePreview;
     private int accepted;
     private String clipboard = "Текст\r\nBeam", view;
+    private int failureStatus, xmlFailureStatus;
+    private java.util.concurrent.CountDownLatch arrived, release;
     @Before public void setup() throws Exception {
         host = new Identity(); device = new Identity(); secret=BeamCrypto.random(16);
         passwordKey=BeamCrypto.passwordKey(password.toCharArray(),userSalt,1000);
@@ -53,6 +55,11 @@ public class BeamApiTest {
         String query=exchange.getRequestURI().getRawQuery();
         if(query!=null) for(String item:query.split("&")){String[] parts=item.split("=",2);args.put(parts[0],parts.length==2 ? URLDecoder.decode(parts[1],"UTF-8") : "");}
         String path=exchange.getRequestURI().getPath();
+        if ("/serverinfo".equals(path)) {
+            if (arrived != null) { arrived.countDown(); release.await(5, java.util.concurrent.TimeUnit.SECONDS); }
+            if (failureStatus != 0) { reply(exchange, "untrusted password=private payload", failureStatus); return; }
+            if (xmlFailureStatus != 0) { reply(exchange, "<root status_code=\"" + xmlFailureStatus + "\" status_message=\"private token\"/>", 200); return; }
+        }
         if("/pair".equals(path)) {
             String value;
             if("getservercert".equals(args.get("phrase"))) {
@@ -106,6 +113,24 @@ public class BeamApiTest {
     @Test public void rejectOversizedPreviewsAndXmlEntities() throws Exception {
         api.login("пользователь + &",password.toCharArray()); hugePreview=true; try{api.preview(100);fail();}catch(IOException expected){}
         try{BeamApi.tag("<!DOCTYPE root [<!ENTITY x SYSTEM 'file:///private'>]><root>&x;</root>","root");fail();}catch(IOException expected){}
+    }
+    @Test public void statusErrorsAreTypedWithoutServerPayload() throws Exception {
+        api.login("пользователь + &", password.toCharArray());
+        failureStatus = 403;
+        try { api.serverInfo(); fail(); } catch (BeamErrors.Status error) { assertEquals(403, error.code); assertFalse(error.getMessage().contains("private")); }
+        failureStatus = 0; xmlFailureStatus = 401;
+        try { api.serverInfo(); fail(); } catch (BeamErrors.Status error) { assertEquals(401, error.code); assertFalse(error.getMessage().contains("private")); }
+    }
+    @Test public void closingApiCancelsInflightAndFutureRequests() throws Exception {
+        api.login("пользователь + &", password.toCharArray());
+        arrived = new java.util.concurrent.CountDownLatch(1); release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<Boolean> request = worker.submit(() -> { try { api.serverInfo(); return false; } catch (IOException expected) { return true; } });
+            assertTrue(arrived.await(3, java.util.concurrent.TimeUnit.SECONDS)); api.close();
+            assertTrue(request.get(2, java.util.concurrent.TimeUnit.SECONDS));
+            try { api.serverInfo(); fail(); } catch (IOException expected) {}
+        } finally { release.countDown(); worker.shutdownNow(); }
     }
     private final class TestServer {
         final SSLServerSocket socket;

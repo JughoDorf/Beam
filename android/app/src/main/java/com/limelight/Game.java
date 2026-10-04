@@ -120,6 +120,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private NvConnection conn;
     private com.limelight.beam.BeamOverlay beamOverlay;
     private Intent beamNextSession;
+    private int beamStreamFps;
+    private String beamLastStatistics;
+    private String beamProfileUuid() { return getIntent().getBooleanExtra("BeamSession", false) ? getIntent().getStringExtra(EXTRA_PC_UUID) : null; }
     private SpinnerDialog spinner;
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
@@ -219,7 +222,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 getResources().getString(R.string.conn_establishing_msg), true);
 
         // Read the stream preferences
-        prefConfig = PreferenceConfiguration.readPreferences(com.limelight.beam.BeamProfiles.context(this));
+        prefConfig = PreferenceConfiguration.readPreferences(com.limelight.beam.BeamProfiles.context(this, beamProfileUuid()));
         tombstonePrefs = Game.this.getSharedPreferences("DecoderTombstone", 0);
 
         // Enter landscape unless we're on a square screen
@@ -465,6 +468,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             }
         }
 
+        beamStreamFps = chosenFrameRate;
         StreamConfiguration config = new StreamConfiguration.Builder()
                 .setResolution(prefConfig.width, prefConfig.height)
                 .setLaunchRefreshRate(prefConfig.fps)
@@ -538,17 +542,19 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     public void statistics() { prefConfig.enablePerfOverlay = !prefConfig.enablePerfOverlay; performanceOverlayView.setVisibility(prefConfig.enablePerfOverlay ? View.VISIBLE : View.GONE); }
                     public void stretch() {
                         prefConfig.stretchVideo = !prefConfig.stretchVideo;
-                        android.preference.PreferenceManager.getDefaultSharedPreferences(com.limelight.beam.BeamProfiles.context(Game.this)).edit().putBoolean("checkbox_stretch_video",prefConfig.stretchVideo).apply();
+                        android.preference.PreferenceManager.getDefaultSharedPreferences(com.limelight.beam.BeamProfiles.context(Game.this, beamProfileUuid())).edit().putBoolean("checkbox_stretch_video",prefConfig.stretchVideo).apply();
                         streamView.setDesiredAspectRatio(prefConfig.stretchVideo ? 0 : (double)prefConfig.width / prefConfig.height);
                         if (prefConfig.stretchVideo) streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height); else streamView.getHolder().setSizeFromLayout();
                         streamView.requestLayout();
                     }
                     public void keyboard() { toggleKeyboard(); }
+                    public void diagnostics() { com.limelight.beam.BeamDiagnostics.copy(Game.this, beamProfileUuid(), beamLastStatistics, null); }
                     public void disconnect() { finish(); }
                     public void reconnect(com.limelight.beam.BeamApi.Screen screen) {
                         beamNextSession = new Intent(getIntent()); beamNextSession.putExtra(EXTRA_APP_ID, screen.id);
                         beamNextSession.putExtra(EXTRA_APP_NAME, screen.title); beamNextSession.putExtra(EXTRA_APP_HDR, screen.hdr);
-                        beamNextSession.putExtra("BeamViewOnly", beamOverlay.blocked());
+                        beamNextSession.putExtra("BeamViewOnly", beamOverlay.viewOnly());
+                        com.limelight.beam.BeamProfiles.options(Game.this, beamProfileUuid()).edit().putInt("lastScreen", screen.id).apply();
                         stopConnection();
                     }
                 });
@@ -2292,7 +2298,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             new Thread() {
                 public void run() {
                     conn.stop();
-                    if (beamNextSession != null) runOnUiThread(() -> { Intent next = beamNextSession; beamNextSession = null; finish(); startActivity(next); });
+                    if (beamNextSession != null) runOnUiThread(() -> {
+                        Intent next = beamNextSession; beamNextSession = null;
+                        if (isFinishing() || isDestroyed()) return;
+                        finish(); startActivity(next);
+                    });
                 }
             }.start();
         }
@@ -2462,7 +2472,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
 
                 connected = true;
-                if (beamOverlay != null) beamOverlay.connected(android.preference.PreferenceManager.getDefaultSharedPreferences(com.limelight.beam.BeamProfiles.context(Game.this)).getBoolean("checkbox_beam_overlay", true));
+                if (beamOverlay != null) beamOverlay.connected(android.preference.PreferenceManager.getDefaultSharedPreferences(com.limelight.beam.BeamProfiles.context(Game.this, beamProfileUuid())).getBoolean("checkbox_beam_overlay", true));
                 connecting = false;
                 updatePipAutoEnter();
 
@@ -2716,7 +2726,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                performanceOverlayView.setText(text);
+                if (isFinishing() || isDestroyed()) return;
+                beamLastStatistics = getString(R.string.beam_fps_targets, prefConfig.fps, beamStreamFps,
+                        getWindowManager().getDefaultDisplay().getRefreshRate()) + "\n" + text;
+                performanceOverlayView.setText(beamLastStatistics);
             }
         });
     }

@@ -6,7 +6,7 @@
     <string name="beam_login_description">Sign in with your Beam server account. Your password stays on this device.</string>
     <string name="beam_username">Username</string><string name="beam_password">Password</string><string name="beam_login">Sign in</string>
     <string name="beam_login_empty">Enter your username and password.</string><string name="beam_back">Back</string>
-    <string name="beam_screen_hint">Choose a screen. Stream settings use the selected profile on the home screen.</string>
+    <string name="beam_screen_hint">Choose a screen. The selected profile and stream settings are saved for this PC.</string>
     <string name="beam_no_screens">No screens are permitted for this account.</string>
     <string name="beam_refresh">Refresh</string><string name="beam_change_account">Change account</string>
     <string name="beam_logout">Sign out</string><string name="beam_logout_question">Sign out from this Beam server on this device?</string>
@@ -24,4 +24,23 @@
     <string name="beam_ping">Response: %1$d ms</string><string name="beam_online">Online</string><string name="beam_offline">Offline</string><string name="beam_login_needed">Sign in required</string>
     <string name="beam_session_count">Sessions: %1$d</string><string name="beam_screen_count">Screens: %1$d</string>
     <string name="beam_settings_profile">Settings · %1$s</string>
+    <string name="beam_pc_settings">Stream settings for this PC</string>
+    <string name="beam_last_screen">Last selected screen</string>
+    <string name="beam_retry">Try again</string>
+    <string name="beam_diagnostics">Copy diagnostic report</string>
+    <string name="beam_report_copied">Report copied. It contains device and stream settings, without accounts or pairing data.</string>
+    <string name="beam_overlay_size">Session button size</string>
+    <string name="beam_overlay_opacity">Session button opacity</string>
+    <string-array name="beam_overlay_sizes"><item>40</item><item>48</item><item>64</item><item>80</item></string-array>
+    <string-array name="beam_overlay_opacities"><item>40</item><item>55</item><item>70</item><item>90</item></string-array>
+    <string name="beam_fps_targets">Settings: %1$d FPS · Stream request: %2$d FPS · Display: %3$.2f Hz</string>
+    <string name="beam_error_credentials">Incorrect username or password. Check the account on your Beam server.</string>
+    <string name="beam_error_sign_in">The server no longer authorizes this device. Sign in or pair by PIN again.</string>
+    <string name="beam_error_permission">Your server account does not permit this action.</string>
+    <string name="beam_error_busy">The server is busy. Wait a moment and try again.</string>
+    <string name="beam_error_timeout">The server did not respond in time. Check the PC, network and VPN, then try again.</string>
+    <string name="beam_error_address">The server address could not be resolved. Check the address or add the PC by IP.</string>
+    <string name="beam_error_network">The PC is unreachable. Check that Beam server is running and its ports are allowed through your network or VPN.</string>
+    <string name="beam_error_certificate">The server certificate could not be verified. If Beam was reinstalled, remove this PC and pair again. Otherwise check that you are connecting to the correct PC.</string>
+    <string name="beam_error_tls">The secure connection failed. Update Beam client and server, and try again. Copy the diagnostic report if this continues.</string>
 </resources>
