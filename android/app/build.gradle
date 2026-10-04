@@ -110,5 +110,9 @@ dependencies {
 }
 
 tasks.withType(Test).configureEach {
+    // Native TLS fixtures use fresh certificates and a live server on every run.
+    // Cache compilation only; a cached test result must not replace these checks.
+    outputs.upToDateWhen { false }
+    outputs.cacheIf { false }
     testLogging { events 'failed'; exceptionFormat 'full'; showStandardStreams true }
 }
