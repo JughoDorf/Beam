@@ -1,6 +1,6 @@
 # Beam Android 0.2.0
 
-Первая Android-версия на базе Moonlight Android v12.2. Минимум — Android 5.0
+Android-клиент на базе Moonlight Android v12.2. Минимум — Android 5.0
 (API 21), target API 36. Один проект для телефонов, планшетов и Android TV,
 Google TV/Chromecast и совместимых приставок; сенсорный экран не обязателен.
 Планируемые устройства для проверки: Pixel 10, Sony TV, Chromecast и Xiaomi.

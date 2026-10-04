@@ -19,7 +19,7 @@ public final class BeamPreviewCache {
     private final Runnable changed;
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Map<String, Entry> entries = new HashMap<>();
-    private final java.util.Set<BeamApi> calls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final java.util.Set<BeamApi> calls = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<BeamApi, Boolean>());
     private volatile boolean visible = true;
     private volatile int generation;
     public BeamPreviewCache(Activity activity, Runnable changed) { this.activity=activity; this.changed=changed; }
