@@ -80,6 +80,7 @@ public final class BeamUiChecks extends Instrumentation {
             result.putString("stream","PASS: profiles, native TLS login, wrong password, certificate validation, clipboard, cards, phone/landscape bounds, D-pad focus, square translucent overlay, menu input isolation");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable error) {
+            try { screenshot("failure"); } catch(Exception ignored) {}
             java.io.StringWriter details=new java.io.StringWriter(); error.printStackTrace(new java.io.PrintWriter(details));
             result.putString("stream","FAIL: "+details); finish(Activity.RESULT_CANCELED,result);
         }

@@ -14,7 +14,7 @@ test -f "$ANDROID_AVD_HOME/beam-ui.ini"
 emulator_pid=$!
 cleanup() {
   timeout 5 adb logcat -d > dist/ui/logcat.txt || true
-  for name in home-portrait home-landscape session-menu; do
+  for name in home-portrait home-landscape session-menu failure; do
     timeout 5 adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "dist/ui/$name.png" || true
   done
   kill "$emulator_pid" || true
@@ -26,7 +26,10 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-adb shell input keyevent 82
+adb shell settings put system screen_off_timeout 1800000
+adb shell svc power stayon true
+adb shell input keyevent 224
+adb shell wm dismiss-keyguard
 adb install -r app/build/outputs/apk/debug/app-universal-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 timeout 180 adb shell am instrument -w io.beam.android.debug.test/com.limelight.beam.BeamUiChecks | tee dist/ui/result.txt
