@@ -16,6 +16,8 @@ public final class BeamUi {
         button.setTextColor(Color.WHITE); button.setTextSize(16); button.setMinHeight(dp(activity, 52));
         button.setPadding(dp(activity, 16), dp(activity, 12), dp(activity, 16), dp(activity, 12));
         button.setBackgroundResource(R.drawable.beam_card);
+        // Material's default button tint would recolor our focus border and dark background.
+        button.setBackgroundTintList(null);
         return button;
     }
     public static LinearLayout.LayoutParams row(Activity activity) {

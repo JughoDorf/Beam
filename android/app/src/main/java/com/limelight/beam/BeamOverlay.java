@@ -152,7 +152,9 @@ public final class BeamOverlay {
         item(items,R.string.beam_continue,this::dismiss);
         dialog = new AlertDialog.Builder(activity).setTitle("Beam · " + activity.getIntent().getStringExtra(com.limelight.Game.EXTRA_PC_NAME)).setView(scroll).create();
         dialog.setOnDismissListener(d -> { closeChildren(); dialog = null; policy.menu(false); updateGate(); actions.menuCapture(false); });
-        dialog.show(); items.getChildAt(0).requestFocus();
+        dialog.show();
+        dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.rgb(23,29,40)));
+        items.getChildAt(0).requestFocus();
     }
     private void item(LinearLayout list,int label,Runnable action) {
         Button row = BeamUi.button(activity, activity.getString(label)); list.addView(row, BeamUi.row(activity));

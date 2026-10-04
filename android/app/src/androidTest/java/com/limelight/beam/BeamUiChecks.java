@@ -86,6 +86,18 @@ public final class BeamUiChecks extends Instrumentation {
                 check(!overlay.get().viewOnly(),"Opening a menu must not change the next session to view-only");
             });
             settle(); waitMenu(overlay.get()); screenshot("session-menu");
+            for (int i = 0; i < 6; i++) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); settle(); }
+            onUi(() -> {
+                try {
+                    java.lang.reflect.Field field = BeamOverlay.class.getDeclaredField("dialog"); field.setAccessible(true);
+                    android.app.AlertDialog menu = (android.app.AlertDialog) field.get(overlay.get());
+                    View focus = menu.getCurrentFocus();
+                    check(focus instanceof android.widget.Button && ((android.widget.Button)focus).getText().toString().equals(activity.getString(R.string.beam_continue)), "D-pad must reach the final menu action through scrolling");
+                } catch (Exception error) { throw new AssertionError(error); }
+            });
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER); settle();
+            onUi(() -> { check(!overlay.get().isMenuOpen() && !overlay.get().blocked(), "Remote OK must close menu and restore input"); overlay.get().show(); });
+            settle(); waitMenu(overlay.get());
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); settle();
             onUi(() -> {
                 check(!overlay.get().isMenuOpen(),"Back must close menu"); check(!overlay.get().blocked(),"Closing menu restores controller input");
