@@ -118,8 +118,10 @@ public final class BeamComputerActivity extends Activity {
                 java.security.cert.X509Certificate certificate = openApi(token).login(account, secret);
                 runOnUiThread(() -> {
                     if (!gate.accepts(token) || manager == null || isFinishing()) return;
-                    manager.storeBeamCertificate(pc.uuid, certificate); pc.serverCert = certificate; pc.pairState = PairingManager.PairState.PAIRED;
-                    loginMode = false; busy = false; refresh();
+                    try {
+                        manager.storeBeamCertificate(pc.uuid, certificate); pc.serverCert = certificate; pc.pairState = PairingManager.PairState.PAIRED;
+                        loginMode = false; busy = false; refresh();
+                    } catch (java.io.IOException error) { error(token, error); }
                 });
             } catch (Exception error) { error(token, error); }
             finally { Arrays.fill(secret, '\0'); }

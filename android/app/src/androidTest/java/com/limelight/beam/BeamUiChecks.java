@@ -56,12 +56,13 @@ public final class BeamUiChecks extends Instrumentation {
                     adapter.notifyDataSetChanged(); activity.findViewById(R.id.no_pc_found_layout).setVisibility(View.GONE);
                 } catch(Exception e) { throw new AssertionError(e); }
             });
-            waitForIdleSync(); waitLayout(false);
+            boolean tv = getTargetContext().getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+            waitForIdleSync(); waitLayout(tv);
             onUi(() -> { bounds(activity.findViewById(R.id.beamControls)); activity.findViewById(R.id.settingsButton).requestFocus(); });
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT); waitForIdleSync();
             onUi(() -> check(activity.getCurrentFocus()!=null,"D-pad lost focus"));
             screenshot("home-portrait");
-            onUi(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            if (!tv) onUi(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
             waitForIdleSync(); waitLayout(true);
             onUi(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
             pcSettings();
@@ -185,11 +186,11 @@ public final class BeamUiChecks extends Instrumentation {
         runOnMainSync(() -> {
             SharedPreferences mapped = PreferenceManager.getDefaultSharedPreferences(settings);
             check(mapped.getString("list_fps", "").equals("144"), "Settings activity mapped to PC");
-            mapped.edit().putString("list_fps", "120").commit();
+            mapped.edit().putString("list_fps", "90").commit();
             check(BeamProfiles.preferences(getTargetContext(), "test-pc-b").getString("list_fps", "").equals("120"), "Settings must leave other PC untouched");
             check(settings.getTitle().toString().contains("Настройки ПК"), "Settings title identifies the PC");
             String report = BeamDiagnostics.report(settings, "test-pc-a", null, "SSLHandshakeException");
-            check(report.contains("120 FPS") && !report.contains("test-pc-a") && !report.contains("Настройки ПК"), "Diagnostic report avoids pairing identity");
+            check(report.contains("90 FPS") && !report.contains("test-pc-a") && !report.contains("Настройки ПК"), "Diagnostic report avoids pairing identity");
             settings.finish();
         }); waitForIdleSync();
     }

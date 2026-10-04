@@ -47,6 +47,10 @@ jobs:
           cp "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" dist/
       - name: Check Android UI in an isolated emulator
         run: bash tests/emulator.sh
+      - name: Check Android 5.0 compatibility
+        run: BEAM_TEST_API=21 bash tests/emulator.sh
+      - name: Check Android TV remote navigation
+        run: BEAM_TEST_API=31 BEAM_TEST_FLAVOR=android-tv bash tests/emulator.sh
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
