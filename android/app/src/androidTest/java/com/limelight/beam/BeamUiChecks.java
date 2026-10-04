@@ -86,7 +86,14 @@ public final class BeamUiChecks extends Instrumentation {
                 check(!overlay.get().viewOnly(),"Opening a menu must not change the next session to view-only");
             });
             settle(); waitMenu(overlay.get()); screenshot("session-menu");
-            for (int i = 0; i < 6; i++) { sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); settle(); }
+            // ScrollView can consume a press to reveal an offscreen row before moving focus.
+            // Check reachability, rather than assuming one key press for each item.
+            for (int i = 0; i < 20; i++) {
+                AtomicReference<Boolean> reached = new AtomicReference<>(false);
+                onUi(() -> reached.set(continueFocused(overlay.get())));
+                if (reached.get()) break;
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); settle();
+            }
             onUi(() -> {
                 try {
                     java.lang.reflect.Field field = BeamOverlay.class.getDeclaredField("dialog"); field.setAccessible(true);
@@ -125,6 +132,14 @@ public final class BeamUiChecks extends Instrumentation {
         if(failure.get()!=null) throw new AssertionError("UI check failed",failure.get());
     }
     private void settle() { SystemClock.sleep(100); runOnMainSync(() -> {}); }
+    private boolean continueFocused(BeamOverlay overlay) {
+        try {
+            java.lang.reflect.Field field = BeamOverlay.class.getDeclaredField("dialog"); field.setAccessible(true);
+            android.app.AlertDialog menu = (android.app.AlertDialog) field.get(overlay);
+            View focus = menu.getCurrentFocus();
+            return focus instanceof android.widget.Button && ((android.widget.Button)focus).getText().toString().equals(activity.getString(R.string.beam_continue));
+        } catch (Exception error) { throw new AssertionError(error); }
+    }
     private Activity launch(Class<? extends Activity> type, Intent intent) {
         // Android 5's startActivitySync()/waitForIdleSync() may wait forever on animated views.
         // Wait for the actual window/layout instead, with a deadline.
