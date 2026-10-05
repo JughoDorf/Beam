@@ -21,10 +21,6 @@ device=()
 if [[ "$flavor" == default ]]; then device=(--device pixel_6); fi
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k "$image" "${device[@]}"
 test -f "$ANDROID_AVD_HOME/beam-ui.ini"
-# The TV image defaults to a multi-gigabyte userdata disk; these isolated checks
-# install two small APKs and need only a 1 GB partition on the shared runner.
-sed -i '/^disk\.dataPartition\.size=/d' "$ANDROID_AVD_HOME/beam-ui.avd/config.ini"
-printf '\ndisk.dataPartition.size=1G\n' >> "$ANDROID_AVD_HOME/beam-ui.avd/config.ini"
 adb kill-server
 "$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$report/emulator.log" 2>&1 &
 emulator_pid=$!
@@ -49,6 +45,9 @@ cleanup() {
   if [[ "$(realpath -m "$ANDROID_USER_HOME")" == "$expected_avd" ]]; then rm -rf -- "$ANDROID_USER_HOME"; fi
 }
 trap cleanup EXIT
+# Surface startup failures immediately instead of waiting four minutes for adb.
+sleep 2
+if ! kill -0 "$emulator_pid" 2>/dev/null; then cat "$report/emulator.log"; exit 1; fi
 timeout 240 adb wait-for-device
 for attempt in $(seq 1 90); do
   if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi

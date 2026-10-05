@@ -51,6 +51,10 @@ jobs:
           grep "io.beam.android" dist/manifest.txt
           python3 -c "import re; s=open('dist/manifest.txt').read(); line=next(l for l in s.splitlines() if l.startswith('native-code:')); assert set(re.findall(r'\x27([^\x27]+)\x27', line)) == {'armeabi-v7a','arm64-v8a','x86','x86_64'}"
           cp "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" dist/
+      - name: Free completed build toolchain space
+        run: |
+          # All APKs are complete; emulator and OpenSSL checks use no NDK tools.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --uninstall "ndk;29.0.14206865"
       - name: Check Android UI in an isolated emulator
         run: bash tests/emulator.sh
       - name: Check Android 5.0 compatibility
