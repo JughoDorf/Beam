@@ -69,6 +69,9 @@ public final class BeamUiChecks extends Instrumentation {
                 check("ru".equals(activity.getResources().getConfiguration().locale.getLanguage()), "Selected language must survive rotation");
             }); screenshot("home-landscape");
             pcSettings();
+            // Returning from settings can still deliver the phone's portrait-to-landscape
+            // configuration callback. Wait for it before replacing the home with our test layer.
+            settle(); waitLayout(true);
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
             onUi(() -> {
                 activity.getIntent().putExtra(Game.EXTRA_PC_NAME,"Тестовый компьютер");
@@ -78,7 +81,7 @@ public final class BeamUiChecks extends Instrumentation {
                     public void keyboard(){} public void disconnect(){} public void reconnect(BeamApi.Screen screen){}
                 })); overlay.get().connected(true);
             });
-            settle(); SystemClock.sleep(200);
+            waitOverlayLayout(layer.get());
             onUi(() -> {
                 View button=layer.get().getChildAt(0); button.clearFocus();
                 check(button.getWidth()==button.getHeight(),"Overlay must be square");
@@ -162,12 +165,27 @@ public final class BeamUiChecks extends Instrumentation {
                 View view=activity.findViewById(R.id.beamControls);
                 View decor=activity.getWindow().getDecorView();
                 ready.set(view!=null && view.isShown() && view.getWidth()>0 && view.getHeight()>0 &&
+                        decor.hasWindowFocus() &&
+                        activity.getResources().getConfiguration().orientation == (landscape ? android.content.res.Configuration.ORIENTATION_LANDSCAPE : android.content.res.Configuration.ORIENTATION_PORTRAIT) &&
                         (landscape ? decor.getWidth()>decor.getHeight() : decor.getHeight()>decor.getWidth()));
             });
             if(ready.get()) return;
             SystemClock.sleep(100); settle();
         }
         throw new AssertionError("Home layout did not become visible");
+    }
+    private void waitOverlayLayout(FrameLayout parent) {
+        for (int attempt=0; attempt<100; attempt++) {
+            AtomicReference<Boolean> ready=new AtomicReference<>(false);
+            onUi(() -> {
+                View button=parent.getChildAt(0);
+                ready.set(parent.isShown() && parent.getWidth()>0 && parent.getHeight()>0 &&
+                        button.getWidth()>0 && button.getHeight()>0 && activity.getWindow().getDecorView().hasWindowFocus());
+            });
+            if (ready.get()) return;
+            settle();
+        }
+        throw new AssertionError("Overlay test layer did not become visible");
     }
     private void waitMenu(BeamOverlay overlay) {
         for(int attempt=0;attempt<100;attempt++) {
