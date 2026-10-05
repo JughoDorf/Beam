@@ -53,6 +53,16 @@ Function .onInit
 FunctionEnd
 
 Section "Клиент Beam"
+  ; Only obsolete vendor runtime files in Client are removed on upgrade.
+  ; Settings, certificates, caches and the separate Server folder are preserved.
+  RMDir /r "$INSTDIR\Client\qml\QtQuick\Controls\Fusion"
+  RMDir /r "$INSTDIR\Client\qml\QtQuick\Controls\Imagine"
+  RMDir /r "$INSTDIR\Client\qml\QtQuick\Controls\Universal"
+  RMDir /r "$INSTDIR\Client\qml\QtQuick\Controls\Windows"
+  RMDir /r "$INSTDIR\Client\qml\QtQuick\Controls\FluentWinUI3"
+  RMDir /r "$INSTDIR\Client\qml\QtQuick\NativeStyle"
+  RMDir /r "$INSTDIR\Client\translations"
+  Delete "$INSTDIR\Client\avformat-63.dll"
   SetOutPath "$INSTDIR\Client"
   File /r "${STAGE}\client\*"
   SetOutPath "$INSTDIR"
@@ -69,7 +79,7 @@ Section "Клиент Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Beam"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\beam-client.ico"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-client.exe"'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall-client.exe" /S'

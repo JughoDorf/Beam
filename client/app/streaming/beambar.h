@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QImage>
 #include <QVector>
 
 #include "SDL_compat.h"
@@ -45,6 +46,7 @@ public:
                         int maxWidth, int maxHeight, const QString& subtitle,
                         bool expanded, int& scrollRow);
     static int visibleRows(float scale, int maxHeight);
+    static int launcherSize(float scale, int maxWidth, int maxHeight);
 
     // Index of the button at a point relative to the bar, or -1
     static int hitTest(const QVector<Button>& buttons, int x, int y);
@@ -55,4 +57,5 @@ private:
     QByteArray m_FontData;
     TTF_Font* m_Font;
     int m_FontSize;
+    QImage m_Icon;
 };

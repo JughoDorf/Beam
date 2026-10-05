@@ -20,6 +20,9 @@ for path in (stage/'client').rglob('*'):
     assert path.name not in ['Beam.ini','portable.dat']
 licenses=stage/'client/licenses';licenses.mkdir(exist_ok=True)
 shutil.copyfile(repo/'LICENSE',licenses/'Beam-Moonlight-GPL.txt')
+pruner=repo.parent/'server/scripts/beam/prune-runtime.ps1'
+assert pruner.is_file(), 'Use the complete Beam repository for packaging'
+subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(pruner),'-StageRoot',str(stage)],check=True)
 shutil.copyfile(repo/'app/moonlight.ico',stage/'beam.ico')
 out=build/f'BeamClientSetup-{version}.exe'
 subprocess.run([args.makensis,'-V2','-INPUTCHARSET','UTF8',f'-DVERSION={version}',f'-DSTAGE={stage}',f'-DOUTFILE={out}',str(repo/'scripts/beam/installer/client.nsi')],check=True)

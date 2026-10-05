@@ -1067,8 +1067,7 @@ void Session::beamRenderBar()
     SDL_Surface* surface = m_BeamBar->render(buttons, m_BeamBarHover, beamUiScale(),
         windowWidth, windowHeight, subtitle, m_BeamBarShown, m_BeamBarScrollRow);
     if (surface == nullptr) return;
-    const int buttonSize = (int)std::lround(44 * SDL_max(0.5f, SDL_min(beamUiScale(),
-        SDL_min(windowWidth / 300.0f, windowHeight / 220.0f))));
+    const int buttonSize = BeamBar::launcherSize(beamUiScale(), windowWidth, windowHeight);
     m_BeamOverlayDrag.constrain(windowWidth, windowHeight, buttonSize);
     const SDL_Point position = m_BeamBarShown
         ? m_BeamOverlayDrag.menuPosition(windowWidth, windowHeight, surface->w, surface->h, buttonSize)
@@ -1114,7 +1113,16 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
     // Dragging keeps all movement and its closing release in this window.
     if (m_BeamOverlayDrag.pressed && event.type == SDL_MOUSEMOTION) {
         m_BeamOverlayDrag.move(event.motion.x, event.motion.y, SDL_max(4, (int)(6 * beamUiScale())));
-        if (m_BeamOverlayDrag.moved) beamRenderBar();
+        if (m_BeamOverlayDrag.moved) {
+            int width, height;
+            SDL_GetWindowSize(m_Window, &width, &height);
+            m_BeamOverlayDrag.constrain(width, height, m_BeamBarRect.w);
+            m_BeamBarRect.x = m_BeamOverlayDrag.position.x;
+            m_BeamBarRect.y = m_BeamOverlayDrag.position.y;
+            // Renderers sample the latest position at frame time. Keep the
+            // existing image/texture while dragging, even with a 1000 Hz mouse.
+            m_OverlayManager.setBeamPosition(m_BeamOverlayDrag.position);
+        }
         return true;
     }
     if (m_BeamOverlayDrag.pressed && event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {

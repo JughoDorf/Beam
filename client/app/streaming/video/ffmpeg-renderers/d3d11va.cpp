@@ -870,6 +870,30 @@ void D3D11VARenderer::renderOverlay(Overlay::OverlayType type)
     SDL_assert(overlayVertexBuffer);
     SDL_assert(overlayTextureResourceView);
 
+    if (type == Overlay::OverlayBeamBar) {
+        const SDL_Point pos = Session::get()->getOverlayManager().beamPosition();
+        if (overlayVertexBuffer.Get() != m_BeamPositionBuffer ||
+            pos.x != m_BeamLastPosition.x || pos.y != m_BeamLastPosition.y) {
+            D3D11_TEXTURE2D_DESC desc;
+            overlayTexture->GetDesc(&desc);
+            SDL_FRect rect = {(float)pos.x, (float)(m_DisplayHeight - pos.y - (int)desc.Height),
+                              (float)desc.Width, (float)desc.Height};
+            StreamUtils::screenSpaceToNormalizedDeviceCoords(&rect, m_DisplayWidth, m_DisplayHeight);
+            const VERTEX vertices[] = {
+                {rect.x, rect.y, 0, 1}, {rect.x, rect.y + rect.h, 0, 0},
+                {rect.x + rect.w, rect.y, 1, 1}, {rect.x + rect.w, rect.y + rect.h, 1, 0},
+            };
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            const HRESULT hr = m_RenderDeviceContext->Map(overlayVertexBuffer.Get(), 0,
+                                                          D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+            if (FAILED(hr)) return;
+            memcpy(mapped.pData, vertices, sizeof(vertices));
+            m_RenderDeviceContext->Unmap(overlayVertexBuffer.Get(), 0);
+            m_BeamPositionBuffer = overlayVertexBuffer.Get();
+            m_BeamLastPosition = pos;
+        }
+    }
+
     // Bind vertex buffer
     UINT stride = sizeof(VERTEX);
     UINT offset = 0;
@@ -1214,9 +1238,9 @@ bool D3D11VARenderer::createOverlayVertexBuffer(Overlay::OverlayType type, int w
 
     D3D11_BUFFER_DESC vbDesc = {};
     vbDesc.ByteWidth = sizeof(verts);
-    vbDesc.Usage = D3D11_USAGE_IMMUTABLE;
+    vbDesc.Usage = type == Overlay::OverlayBeamBar ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_IMMUTABLE;
     vbDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-    vbDesc.CPUAccessFlags = 0;
+    vbDesc.CPUAccessFlags = type == Overlay::OverlayBeamBar ? D3D11_CPU_ACCESS_WRITE : 0;
     vbDesc.MiscFlags = 0;
     vbDesc.StructureByteStride = sizeof(VERTEX);
 

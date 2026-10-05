@@ -40,6 +40,8 @@ private:
     AVBufferRef* m_HwDeviceContext;
 
     SDL_SpinLock m_OverlayLock;
+    IDirect3DVertexBuffer9* m_BeamPositionBuffer = nullptr; // Identity only; never dereferenced.
+    SDL_Point m_BeamLastPosition = {};
     std::array<Microsoft::WRL::ComPtr<IDirect3DVertexBuffer9>, Overlay::OverlayMax> m_OverlayVertexBuffers;
     std::array<Microsoft::WRL::ComPtr<IDirect3DTexture9>, Overlay::OverlayMax> m_OverlayTextures;
 

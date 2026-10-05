@@ -73,10 +73,15 @@ int main(int argc, char** argv)
     SDL_Surface* surface=bar.render(launcher,-1,1,640,480,{},false,row);
     require(surface && surface->w<120 && surface->h<60,"launcher stays compact");
     require(surface->w==surface->h,"launcher is square");
+    require(surface->w==48,"launcher matches Android default size");
     QImage image((const uchar*)surface->pixels,surface->w,surface->h,surface->pitch,QImage::Format_ARGB32);
     int maxAlpha=0;
     for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) maxAlpha=SDL_max(maxAlpha,qAlpha(image.pixel(x,y)));
     require(maxAlpha>100 && maxAlpha<200,"Beam icon is visible and translucent");
+    const QRgb background=image.pixel(2,image.height()/2);
+    require(qRed(background)==24 && qGreen(background)==32 && qBlue(background)==48 && qAlpha(background)==140,
+        "padded square background matches Android at 55 percent opacity");
+    require(qAlpha(image.pixel(0,0))==0,"rounded square keeps transparent corners");
     require(image.save("overlay-button.png"),"save launcher render");
     SDL_FreeSurface(surface);
 

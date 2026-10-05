@@ -266,6 +266,11 @@ void SdlRenderer::renderOverlay(Overlay::OverlayType type)
 
         // If we have an overlay texture, render it too
         if (m_OverlayTextures[type] != nullptr) {
+            if (type == Overlay::OverlayBeamBar) {
+                const SDL_Point pos = Session::get()->getOverlayManager().beamPosition();
+                m_OverlayRects[type].x = pos.x;
+                m_OverlayRects[type].y = pos.y;
+            }
             SDL_RenderCopy(m_Renderer, m_OverlayTextures[type], nullptr, &m_OverlayRects[type]);
         }
     }

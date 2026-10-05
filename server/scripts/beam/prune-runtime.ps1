@@ -4,11 +4,16 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $sourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $expectedStage = [IO.Path]::GetFullPath((Join-Path $sourceRoot 'cmake-build-release/beam2-stage'))
+$clientRoot = [IO.Path]::GetFullPath((Join-Path $sourceRoot '../client'))
+$clientStage = [IO.Path]::GetFullPath((Join-Path $clientRoot 'build/client-installer-stage'))
 $stage = (Resolve-Path -LiteralPath $StageRoot).ProviderPath.TrimEnd('\','/')
-if (![string]::Equals($stage, $expectedStage, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Only the fixed, generated beam2-stage directory may be pruned.'
+$clientOnly = [string]::Equals($stage, $clientStage, [StringComparison]::OrdinalIgnoreCase)
+if (!$clientOnly -and ![string]::Equals($stage, $expectedStage, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Only the fixed, generated beam2-stage or client-installer-stage directory may be pruned.'
 }
-foreach ($ancestor in @($sourceRoot,(Join-Path $sourceRoot 'cmake-build-release'),$stage)) {
+$stageSource = if ($clientOnly) {$clientRoot} else {$sourceRoot}
+$stageBuild = if ($clientOnly) {Join-Path $clientRoot 'build'} else {Join-Path $sourceRoot 'cmake-build-release'}
+foreach ($ancestor in @($stageSource,$stageBuild,$stage)) {
     if (((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
         throw "Linked stage ancestor: $ancestor"
     }
@@ -29,7 +34,10 @@ function Get-StagedPath([string]$relative) {
     }
     return $path
 }
-foreach ($relative in @('client/Beam.exe','server/beam-server.exe')) {
+$components = if ($clientOnly) {@('client')} else {@('client','server')}
+$requiredBinaries = @('client/Beam.exe')
+if (!$clientOnly) {$requiredBinaries += 'server/beam-server.exe'}
+foreach ($relative in $requiredBinaries) {
     if (!(Test-Path -LiteralPath (Get-StagedPath $relative) -PathType Leaf)) {throw 'Incomplete stage'}
 }
 # PE normal and delay imports: fail instead of removing a newly used DLL.
@@ -79,7 +87,7 @@ public static class BeamPackageImports {
 }
 '@
 $before = @{}
-foreach ($component in @('client','server')) {
+foreach ($component in $components) {
     $before[$component] = (Get-ChildItem -LiteralPath (Get-StagedPath $component) -File -Recurse | Measure-Object Length -Sum).Sum
 }
 $unusedDll = 'avformat-63.dll'
@@ -106,13 +114,13 @@ foreach ($file in Get-ChildItem -LiteralPath (Get-StagedPath 'client/qml') -File
 }
 if (Test-Path -LiteralPath $dllPath) {Remove-Item -LiteralPath $dllPath -Force}
 # Windows tray uses ICO; these status SVG/PNG variants belong to Linux/macOS.
-foreach ($name in @('beam-playing','beam-pausing','beam-locked')) {
+foreach ($name in $(if (!$clientOnly) {@('beam-playing','beam-pausing','beam-locked')})) {
     foreach ($suffix in @('.svg','.png','-16.png','-45.png')) {
         $path=Get-StagedPath ('server/assets/web/images/'+$name+$suffix)
         if (Test-Path -LiteralPath $path) {Remove-Item -LiteralPath $path -Force}
     }
 }
-foreach ($component in @('client','server')) {
+foreach ($component in $components) {
     $after=(Get-ChildItem -LiteralPath (Get-StagedPath $component) -File -Recurse | Measure-Object Length -Sum).Sum
-    Write-Host ('COMPACT RUNTIME: '+$component+' before='+$before[$component]+' after='+$after+' removed='+($before[$component]-$after))
+    Write-Host ('RUNTIME: '+$component+' before='+$before[$component]+' after='+$after+' removed='+($before[$component]-$after))
 }

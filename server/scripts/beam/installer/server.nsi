@@ -215,7 +215,7 @@ Section "-Registration"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\beam.ico"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Server"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-server.exe"'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall-server.exe" /S'
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
@@ -223,7 +223,12 @@ Section "-Registration"
   ; Marks the Sunshine/Moonlight based Beam, as opposed to the old Beam 0.x
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "BeamGeneration" 2
 
-  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  ; Count only this component. The shared Beam folder may contain the client.
+  ${GetSize} "$INSTDIR\Server" "/S=0K" $0 $1 $2
+  ${GetSize} "$INSTDIR" "/M=beam.ico /S=0K /G=0" $3 $1 $2
+  IntOp $0 $0 + $3
+  ${GetSize} "$INSTDIR" "/M=uninstall-server.exe /S=0K /G=0" $3 $1 $2
+  IntOp $0 $0 + $3
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" "$0"
 

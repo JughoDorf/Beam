@@ -86,8 +86,15 @@ void fillRoundedRect(SDL_Surface* surface, const SDL_Rect& rect, int radius, Rgb
 BeamBar::BeamBar()
     : m_FontData(Overlay::OverlayManager::readUiFontData()),
       m_Font(nullptr),
-      m_FontSize(0)
+      m_FontSize(0),
+      m_Icon(256, 256, QImage::Format_ARGB32_Premultiplied)
 {
+    m_Icon.fill(Qt::transparent);
+    {
+        QPainter painter(&m_Icon);
+        QSvgRenderer icon(QStringLiteral(":/res/moonlight.svg"));
+        icon.render(&painter);
+    }
     if (TTF_Init() != 0) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "TTF_Init() failed: %s",
@@ -137,6 +144,13 @@ int BeamBar::visibleRows(float scale, int maxHeight)
     return SDL_max(1, (maxHeight - header) / SDL_max(1, row));
 }
 
+int BeamBar::launcherSize(float scale, int maxWidth, int maxHeight)
+{
+    const float fitted = SDL_max(0.5f, SDL_min(scale,
+        SDL_min(maxWidth / 300.0f, maxHeight / 220.0f)));
+    return SDL_min(SDL_min(maxWidth, maxHeight), (int)std::lround(48 * fitted));
+}
+
 SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float scale,
                              int maxWidth, int maxHeight, const QString& subtitle,
                              bool expanded, int& scrollRow)
@@ -144,8 +158,7 @@ SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float sca
     // Small windows and high DPI must still keep the entire panel reachable.
     scale = SDL_min(scale, SDL_min(maxWidth / 300.0f, maxHeight / 220.0f));
     scale = SDL_max(0.5f, scale);
-    TTF_Font* font = fontFor(scale);
-    if (font == nullptr || buttons.isEmpty()) {
+    if (buttons.isEmpty() || maxWidth <= 0 || maxHeight <= 0) {
         return nullptr;
     }
     const int outer = (int)std::lround(8 * scale);
@@ -153,7 +166,8 @@ SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float sca
     const int header = expanded ? (int)std::lround(84 * scale) : outer;
     const int count = expanded ? SDL_min(buttons.size(), visibleRows(scale, maxHeight)) : 1;
     scrollRow = expanded ? SDL_clamp(scrollRow, 0, SDL_max(0, (int)buttons.size() - count)) : 0;
-    const int width = SDL_min(maxWidth, (int)std::lround((expanded ? 340 : 44) * scale));
+    const int width = expanded ? SDL_min(maxWidth, (int)std::lround(340 * scale))
+                               : launcherSize(scale, maxWidth, maxHeight);
     const int height = expanded ? SDL_min(maxHeight, header + count * row + outer) : width;
     SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_ARGB8888);
     if (surface == nullptr) {
@@ -164,8 +178,16 @@ SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float sca
         buttons[0].rect = {0, 0, width, height};
         QImage image((uchar*)surface->pixels, width, height, surface->pitch, QImage::Format_ARGB32);
         QPainter painter(&image);
-        QSvgRenderer icon(QStringLiteral(":/res/moonlight.svg"));
-        icon.render(&painter, QRectF(0, 0, width, height));
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(24, 32, 48));
+        const qreal radius = width / 6.0;
+        painter.drawRoundedRect(QRectF(0, 0, width, height), radius, radius);
+        const qreal padding = width * 7.0 / 48.0;
+        // The same padded square as Android. Parse the embedded logo once per
+        // session into a bounded image; hover reuses it and drag only moves it.
+        painter.drawImage(QRectF(padding, padding, width - 2 * padding, height - 2 * padding), m_Icon);
         painter.end();
         // Apply opacity once to the completed icon, not separately to overlapping
         // SVG shapes (which would make the arrow more opaque than its background).
@@ -178,6 +200,11 @@ SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float sca
             }
         }
         return surface;
+    }
+    TTF_Font* font = fontFor(scale);
+    if (font == nullptr) {
+        SDL_FreeSurface(surface);
+        return nullptr;
     }
     fillRoundedRect(surface, {0, 0, width, height}, (int)std::lround(12 * scale), kBarColor, false, true);
 

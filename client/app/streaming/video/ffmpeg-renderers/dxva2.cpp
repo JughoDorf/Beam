@@ -692,7 +692,7 @@ void DXVA2Renderer::notifyOverlayUpdated(Overlay::OverlayType type)
 
     ComPtr<IDirect3DVertexBuffer9> newVertexBuffer;
     hr = m_Device->CreateVertexBuffer(sizeof(verts),
-                                      D3DUSAGE_WRITEONLY,
+                                      D3DUSAGE_WRITEONLY | (type == Overlay::OverlayBeamBar ? D3DUSAGE_DYNAMIC : 0),
                                       D3DFVF_XYZRHW | D3DFVF_TEX1,
                                       D3DPOOL_DEFAULT,
                                       &newVertexBuffer,
@@ -744,6 +744,26 @@ void DXVA2Renderer::renderOverlay(Overlay::OverlayType type)
 
     if (overlayTexture == nullptr) {
         return;
+    }
+
+    if (type == Overlay::OverlayBeamBar) {
+        const SDL_Point pos = Session::get()->getOverlayManager().beamPosition();
+        if (overlayVertexBuffer.Get() != m_BeamPositionBuffer ||
+            pos.x != m_BeamLastPosition.x || pos.y != m_BeamLastPosition.y) {
+            D3DSURFACE_DESC desc;
+            if (FAILED(overlayTexture->GetLevelDesc(0, &desc))) return;
+            const float x = pos.x - 0.5f, y = pos.y - 0.5f;
+            const VERTEX vertices[] = {
+                {x, y, 0, 1, 0, 0}, {x, y + desc.Height, 0, 1, 0, 1},
+                {x + desc.Width, y + desc.Height, 0, 1, 1, 1}, {x + desc.Width, y, 0, 1, 1, 0},
+            };
+            void* mapped = nullptr;
+            if (FAILED(overlayVertexBuffer->Lock(0, 0, &mapped, D3DLOCK_DISCARD))) return;
+            memcpy(mapped, vertices, sizeof(vertices));
+            overlayVertexBuffer->Unlock();
+            m_BeamPositionBuffer = overlayVertexBuffer.Get();
+            m_BeamLastPosition = pos;
+        }
     }
 
     hr = m_Device->SetTexture(0, overlayTexture.Get());
