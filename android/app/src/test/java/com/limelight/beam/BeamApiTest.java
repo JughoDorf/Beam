@@ -86,7 +86,7 @@ public class BeamApiTest {
             assertTrue(authenticated);
             reply(exchange,"<root status_code=\"200\"><App><ID>100</ID><AppTitle>Экран &amp; 1</AppTitle><BeamWidth>1920</BeamWidth><BeamHeight>1080</BeamHeight><BeamRefresh>240</BeamRefresh><BeamPrimary>1</BeamPrimary></App><App><ID>101</ID><AppTitle>Виртуальный</AppTitle><BeamVirtual>1</BeamVirtual></App><App><ID>102</ID><BeamAll>1</BeamAll></App></root>",200);
         } else if("/beam/mode".equals(path)) { assertTrue(authenticated); view=args.get("view"); reply(exchange,"<root status_code=\"200\"/>",200); }
-        else if("/actions/clipboard".equals(path)) { assertTrue(authenticated); if("POST".equals(exchange.getRequestMethod())) clipboard=new String(exchange.getRequestBody().readAllBytes(),StandardCharsets.UTF_8); reply(exchange,clipboard,200); }
+        else if("/actions/clipboard".equals(path)) { assertTrue(authenticated); if("POST".equals(exchange.getRequestMethod())) clipboard=new String(exchange.body,StandardCharsets.UTF_8); reply(exchange,clipboard,200); }
         else if("/beam/preview".equals(path)) {
             char[] large=new char[128*1024+1]; Arrays.fill(large,'x');
             reply(exchange,hugePreview ? new String(large) : "invalid JPEG",200);

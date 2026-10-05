@@ -21,6 +21,10 @@ device=()
 if [[ "$flavor" == default ]]; then device=(--device pixel_6); fi
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k "$image" "${device[@]}"
 test -f "$ANDROID_AVD_HOME/beam-ui.ini"
+# The TV image defaults to a multi-gigabyte userdata disk; these isolated checks
+# install two small APKs and need only a 1 GB partition on the shared runner.
+sed -i '/^disk\.dataPartition\.size=/d' "$ANDROID_AVD_HOME/beam-ui.avd/config.ini"
+printf '\ndisk.dataPartition.size=1G\n' >> "$ANDROID_AVD_HOME/beam-ui.avd/config.ini"
 adb kill-server
 "$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$report/emulator.log" 2>&1 &
 emulator_pid=$!
