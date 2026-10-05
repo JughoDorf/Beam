@@ -2042,7 +2042,7 @@ namespace stream {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
       const auto user = beam::users::find(session.beam_user);
       // Re-read silent mode so changes during a session apply to its disconnect too.
-      const bool silent = user ? user->silent : session.beam_notification_silent;
+      const bool silent = user ? user->silent : (!session.beam_user.empty() || session.beam_notification_silent);
       if (beam::users::notifications().allows(disconnected, session.beam_moonlight, silent)) {
         if (disconnected) system_tray::update_tray_client_disconnected(session.connection_label);
         else system_tray::update_tray_client_connected(session.connection_label);

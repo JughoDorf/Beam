@@ -55,7 +55,7 @@
           </div>
           <p class="form-text mb-3">Резервный режим используется, если клиент не передал размер или частоту. Обычно Beam создаёт экран точно по настройкам клиента.</p>
           <h3 class="h5">Поведение во время сеанса</h3>
-          <div class="form-check form-switch mb-2"><input id="virtualPrimary" v-model="settings.virtual_display_primary" type="checkbox" class="form-check-input" :disabled="settings.virtual_display_only"><label for="virtualPrimary" class="form-check-label">Делать виртуальный экран основным</label></div>
+          <div class="form-check form-switch mb-2"><input id="virtualPrimary" v-model="virtualPrimary" type="checkbox" class="form-check-input" :disabled="settings.virtual_display_only"><label for="virtualPrimary" class="form-check-label">Делать виртуальный экран основным</label></div>
           <p class="form-text">Игры и новые окна смогут открываться на виртуальном экране. После завершения приложения возвращается прежний основной экран.</p>
           <div class="form-check form-switch mb-2"><input id="virtualOnly" v-model="settings.virtual_display_only" type="checkbox" class="form-check-input"><label for="virtualOnly" class="form-check-label">Отключать физические экраны на время виртуального сеанса</label></div>
           <p class="form-text mb-3">Физические экраны включатся обратно после завершения приложения. Если они нужны человеку за компьютером, оставьте этот режим выключенным.</p>
@@ -104,6 +104,10 @@ const app = createApp({
     settings: {}, headless: false, isolated: false, loading: false, loaded: false, busy: false, saved: false, error: '' }),
   created() { this.load() },
   computed: {
+    virtualPrimary: {
+      get() { return this.settings.virtual_display_only || this.settings.virtual_display_primary },
+      set(value) { this.settings.virtual_display_primary = value }
+    },
     mapViewBox() {
       if (!this.displays.length) return '0 0 1920 1080'
       const left = Math.min(...this.displays.map(d => d.x)), top = Math.min(...this.displays.map(d => d.y))

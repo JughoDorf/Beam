@@ -138,7 +138,7 @@ try:
     conf_file.write_text(original_conf, encoding='utf-8')
     notifications = json.loads(web('/api/beam/notifications')[2])['notifications']
     check(web('/api/beam/notifications', dict(beam=False, moonlight=True))[0] == 200, 'Connection notifications are configurable independently')
-    check(json.loads(web('/api/beam/notifications')[2])['notifications'] == dict(beam=False, moonlight=True), 'Notification settings persist')
+    check(json.loads(web('/api/beam/notifications')[2])['notifications'] == dict(beam=False, moonlight=True, connected=True, disconnected=True), 'Notification settings persist')
     check(web('/api/beam/notifications', dict(beam='false', moonlight=True))[0] == 400, 'Notification API rejects malformed values')
     web('/api/beam/notifications', notifications)
     check(web('/api/otp', dict(passphrase='disabled'))[0] in (400,404), 'OTP API is removed')

@@ -947,8 +947,8 @@ namespace confighttp {
       {"dd_configuration_option", setting("dd_configuration_option", "disabled")},
       {"dd_resolution_option", setting("dd_resolution_option", "auto")},
       {"dd_refresh_rate_option", setting("dd_refresh_rate_option", "auto")},
-      {"dd_manual_resolution", setting("dd_manual_resolution", "1920x1080")},
-      {"dd_manual_refresh_rate", setting("dd_manual_refresh_rate", "60")},
+      {"dd_manual_resolution", setting("dd_manual_resolution", "").empty() ? "1920x1080" : setting("dd_manual_resolution", "")},
+      {"dd_manual_refresh_rate", setting("dd_manual_refresh_rate", "").empty() ? "60" : setting("dd_manual_refresh_rate", "")},
       {"dd_config_revert_on_disconnect", enabled("dd_config_revert_on_disconnect")},
     };
     send_response(response, output_tree);
