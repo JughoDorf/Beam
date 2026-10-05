@@ -932,7 +932,7 @@ namespace confighttp {
     const auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
     const auto setting = [&](const std::string &key, const std::string &fallback) {
       const auto found = vars.find(key);
-      return found == vars.end() ? fallback : found->second;
+      return found == vars.end() || found->second.find_first_not_of(" \t\r\n") == std::string::npos ? fallback : found->second;
     };
     const auto enabled = [&](const std::string &key, bool fallback = false) {
       const auto value = setting(key, fallback ? "enabled" : "disabled");

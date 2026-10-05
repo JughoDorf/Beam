@@ -128,6 +128,12 @@ try:
     check('ready' in screens['virtual'] and 'status_text' in screens['virtual'], 'Virtual display status is reported')
     conf_file = CONF / 'sunshine.conf'
     original_conf = conf_file.read_text(encoding='utf-8')
+    # Legacy blank display values may contain spaces after the config separator.
+    blank_conf = re.sub(r'^dd_manual_(resolution|refresh_rate)\s*=.*$', '', original_conf, flags=re.M)
+    conf_file.write_text(blank_conf + '\ndd_manual_resolution = \t \ndd_manual_refresh_rate = \t \n', encoding='utf-8')
+    legacy_screens = json.loads(web('/api/beam/screens')[2])['settings']
+    check(legacy_screens['dd_manual_resolution'] == '1920x1080' and legacy_screens['dd_manual_refresh_rate'] == '60', 'Legacy whitespace-only display settings remain editable')
+    conf_file.write_text(original_conf, encoding='utf-8')
     body = dict(fallback_mode='1600x900x60', headless_mode=False, isolated_virtual_display_option=False, port=1)
     code, _, raw = web('/api/beam/screens', body)
     check(code == 200 and json.loads(raw)['restart_required'], 'Screen settings save requires restart and changes no live topology')
