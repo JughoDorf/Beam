@@ -21,7 +21,7 @@ export default async function() {
     }
     const i18n = createI18n({
         locale: locale, // set locale
-        fallbackLocale: 'ru', // set fallback locale
+        fallbackLocale: ['ru', 'en'], // Prefer Russian, then use English for untranslated keys.
         messages: messages
     })
     return i18n;
