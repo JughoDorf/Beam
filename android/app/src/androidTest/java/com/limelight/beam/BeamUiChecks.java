@@ -75,7 +75,10 @@ public final class BeamUiChecks extends Instrumentation {
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
             onUi(() -> {
                 activity.getIntent().putExtra(Game.EXTRA_PC_NAME,"Тестовый компьютер");
-                FrameLayout parent=new FrameLayout(activity); activity.setContentView(parent); layer.set(parent);
+                FrameLayout parent=new FrameLayout(activity); parent.setBackgroundColor(android.graphics.Color.rgb(13,17,24));
+                // Keep PcView's fragment container alive for deferred lifecycle transactions.
+                // Game also adds the overlay above its existing content rather than replacing it.
+                ((ViewGroup)activity.findViewById(android.R.id.content)).addView(parent,new FrameLayout.LayoutParams(-1,-1)); layer.set(parent);
                 overlay.set(new BeamOverlay(activity,parent,null,true,false,new BeamOverlay.Actions(){
                     public void inputBlocked(boolean value){} public void menuCapture(boolean value){} public void statistics(){} public void stretch(){}
                     public void keyboard(){} public void disconnect(){} public void reconnect(BeamApi.Screen screen){}
