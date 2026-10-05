@@ -64,7 +64,10 @@ public final class BeamUiChecks extends Instrumentation {
             screenshot("home-portrait");
             if (!tv) onUi(() -> activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
             settle(); waitLayout(true);
-            onUi(() -> bounds(activity.findViewById(R.id.beamControls))); screenshot("home-landscape");
+            onUi(() -> {
+                bounds(activity.findViewById(R.id.beamControls));
+                check("ru".equals(activity.getResources().getConfiguration().locale.getLanguage()), "Selected language must survive rotation");
+            }); screenshot("home-landscape");
             pcSettings();
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
             onUi(() -> {

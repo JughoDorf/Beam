@@ -617,6 +617,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        UiHelper.setLocale(this);
 
         // Set requested orientation for possible new screen size
         setPreferredOrientationForCurrentDisplay();
