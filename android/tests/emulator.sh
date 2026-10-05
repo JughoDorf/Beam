@@ -16,11 +16,12 @@ export PATH="$ANDROID_HOME/platform-tools:$PATH"
 export ANDROID_USER_HOME="$RUNNER_TEMP/beam-android-$api-$flavor"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-# TV images carry their own leanback configuration; the phone profile is not applied to TV.
-device=()
-if [[ "$flavor" == default ]]; then device=(--device pixel_6); fi
+# The matching TV hardware profile supplies landscape orientation and D-pad input.
+device=(--device pixel_6)
+if [[ "$flavor" == android-tv ]]; then device=(--device tv_720p); fi
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n beam-ui -k "$image" "${device[@]}"
 test -f "$ANDROID_AVD_HOME/beam-ui.ini"
+cp "$ANDROID_AVD_HOME/beam-ui.avd/config.ini" "$report/avd-config.txt"
 adb kill-server
 "$ANDROID_HOME/emulator/emulator" -avd beam-ui -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -cores 2 -memory 2048 > "$report/emulator.log" 2>&1 &
 emulator_pid=$!
@@ -62,13 +63,11 @@ adb shell settings put system screen_off_timeout 1800000
 adb shell svc power stayon true
 adb shell input keyevent 224
 if [[ "$api" != 21 ]]; then adb shell wm dismiss-keyguard; else adb shell input keyevent 82; fi
-if [[ "$flavor" == android-tv ]]; then
-  adb shell wm size 1280x720
-  adb shell wm density 213
-elif [[ "$api" != 21 ]]; then
+if [[ "$flavor" == default && "$api" != 21 ]]; then
   adb shell wm size 720x1280
   adb shell wm density 320
 fi
+adb shell am get-config > "$report/runtime-config.txt"
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
@@ -83,4 +82,4 @@ for name in home-portrait home-landscape session-menu; do
   adb exec-out run-as io.beam.android.debug cat "files/beam-ui/$name.png" > "$report/$name.png"
 done
 adb logcat -d > "$report/logcat.txt"
-if grep -A 4 'FATAL EXCEPTION' "$report/logcat.txt" | grep 'io.beam.android'; then exit 1; fi
+if grep -A 4 'FATAL EXCEPTION' "$report/logcat.txt" | grep -E 'Process: io\.beam\.android(\.debug)?([, ]|$)'; then exit 1; fi
