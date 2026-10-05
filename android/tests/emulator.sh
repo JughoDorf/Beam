@@ -66,7 +66,7 @@ if [[ "$api" != 21 ]]; then adb shell wm dismiss-keyguard; else adb shell input 
 if [[ "$flavor" == android-tv ]]; then
   adb shell wm size 1280x720
   adb shell wm density 213
-else
+elif [[ "$api" != 21 ]]; then
   adb shell wm size 720x1280
   adb shell wm density 320
 fi
