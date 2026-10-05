@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ru" data-bs-theme="auto">
+<head><%- header %></head>
+<body id="app" v-cloak>
+  <Navbar></Navbar>
+  <main class="container pb-5">
+    <div class="beam-hero d-flex align-items-center gap-3 my-4">
+      <div class="beam-feature-icon"><globe :size="28" aria-hidden="true"></globe></div>
+      <div><h1 class="mb-1">Подключение через интернет</h1><p class="text-body-secondary mb-0">Прямое соединение Beam · без собственного VPS</p></div>
+    </div>
+    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <div v-if="!loaded" class="card card-body">{{ error ? 'Настройки недоступны' : 'Получаем настройки…' }}
+      <button v-if="error" class="btn btn-outline-primary align-self-start mt-2" @click="load">Повторить</button></div>
+    <template v-else>
+      <div class="row g-4">
+        <div class="col-lg-6"><section class="card card-body h-100">
+          <h2 class="h4">Настроить доступ</h2>
+          <p class="text-body-secondary">Захват, кодеки и параметры потока остаются прежними. Для соединения используется ваш роутер.</p>
+          <div class="form-check form-switch mb-3">
+            <input id="internetUpnp" class="form-check-input" type="checkbox" v-model="settings.upnp">
+            <label for="internetUpnp" class="form-check-label fw-semibold">Автоматически настроить порты роутера</label>
+            <div class="form-text">UPnP должен быть разрешён на роутере. Beam открывает только порты сеанса; веб-панель настраивается отдельно.</div>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input id="internetIpv6" class="form-check-input" type="checkbox" v-model="ipv6">
+            <label for="internetIpv6" class="form-check-label fw-semibold">Принимать подключения по IPv6</label>
+            <div class="form-text">IPv6 нужен у обоих устройств. Доступ через межсетевой экран роутера может потребовать ручной настройки.</div>
+          </div>
+          <div class="d-flex flex-wrap gap-2 mt-auto">
+            <button class="btn btn-primary" :disabled="busy" @click="save">{{ busy ? 'Сохраняем…' : 'Сохранить настройки' }}</button>
+            <a class="btn btn-outline-secondary" href="./config#network">Все настройки сети</a>
+          </div>
+          <p v-if="saved" class="text-success mt-3 mb-0" role="status">Настройки сохранены.</p>
+          <div v-if="restartRequired" class="alert alert-info mt-3 mb-0">Настройки применятся после перезапуска сервера. Текущие сеансы продолжают работать.
+            <a href="./troubleshooting" class="d-block mt-1">Перейти к перезапуску</a></div>
+        </section></div>
+        <div class="col-lg-6"><section class="card card-body h-100">
+          <h2 class="h4">Проверить роутер</h2>
+          <p class="text-body-secondary">Проверка читает адрес и правила UPnP. Доступность из другой сети проверяется подключением клиента.</p>
+          <dl class="row mb-3">
+            <dt class="col-sm-5">Состояние</dt><dd class="col-sm-7">{{ phaseText }}</dd>
+            <dt class="col-sm-5">Адрес роутера в интернете</dt><dd class="col-sm-7 text-break">{{ router.external_address || 'Пока неизвестен' }}</dd>
+            <dt class="col-sm-5">Порты сеанса</dt><dd class="col-sm-7">{{ mappingText }}</dd>
+          </dl>
+          <div v-if="router.address_type === 'shared' || router.address_type === 'private'" class="alert alert-info">
+            {{ router.address_type === 'shared' ? 'Роутер сообщает адрес из диапазона CGNAT.' : 'Роутер сообщает частный адрес: возможен ещё один роутер или NAT провайдера.' }}
+            Проброса портов на этом роутере может быть недостаточно. Используйте доступный IPv6 или вашу сеть Tailscale, ZeroTier, WireGuard либо Radmin VPN.
+          </div>
+          <p v-else-if="router.address_type === 'public'" class="text-body-secondary">Роутер сообщает публичный IPv4. Это ещё не подтверждает доступность портов из интернета.</p>
+          <button class="btn btn-outline-primary mt-auto align-self-start" :disabled="probing" @click="probe">{{ probing ? 'Проверяем…' : 'Проверить роутер' }}</button>
+        </section></div>
+        <div class="col-lg-6"><section class="card card-body h-100">
+          <h2 class="h4">Адрес для клиента</h2>
+          <label for="internetHost" class="form-label">Внешний IP, IPv6 или имя DDNS</label>
+          <input id="internetHost" class="form-control" type="text" v-model="host" placeholder="Введите адрес этого компьютера" autocomplete="off">
+          <div v-if="host.trim() && !endpoint" class="text-danger small mt-1">Введите IP или имя компьютера без порта и https://.</div>
+          <div class="form-text mb-3">Внешний адрес роутера или DNS-имя, настроенное на нём. Для VPN введите VPN-адрес компьютера. Это поле помогает составить адрес и не меняет настройки сервера.</div>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <code class="fs-5 text-break">{{ endpoint || 'Адрес не указан' }}</code>
+            <button class="btn btn-outline-primary ms-sm-auto" :disabled="!endpoint" @click="copy">{{ copied ? 'Скопировано' : 'Копировать' }}</button>
+          </div>
+          <ol class="mt-3 mb-0"><li>Откройте «Добавить компьютер» в Beam на Windows или Android.</li><li>Введите этот адрес и войдите под пользователем Beam.</li><li>В Moonlight введите адрес вместе с портом и выполните <a href="./users#pin">сопряжение по PIN</a>.</li></ol>
+        </section></div>
+        <div class="col-lg-6"><section class="card card-body h-100">
+          <h2 class="h4">Порты для ручной настройки</h2>
+          <p class="text-body-secondary">Если UPnP недоступен, направьте эти порты на локальный адрес компьютера с Beam. На Keenetic используйте раздел переадресации портов.</p>
+          <div class="table-responsive"><table class="table mb-0"><thead><tr><th>Протокол</th><th>Порт</th><th>Назначение</th><th>UPnP</th></tr></thead>
+            <tbody><tr v-for="port in ports" :key="port.protocol + port.port"><td>{{ port.protocol }}</td><td>{{ port.port }}</td><td>{{ port.purpose }}</td><td>{{ mapped(port) }}</td></tr></tbody></table></div>
+        </section></div>
+      </div>
+      <p class="text-body-secondary small mt-4">Без службы связи и ретранслятора Beam не может гарантировать прямой маршрут из любой сети. Качество сеанса зависит от задержки, скорости исходящего интернета сервера и потерь пакетов.</p>
+    </template>
+  </main>
+</body>
+<script type="module">
+import { createApp } from 'vue'
+import { initApp } from './init'
+import Navbar from './Navbar.vue'
+import { Globe } from '@lucide/vue'
+import { connectionAddress } from './internet-address'
+const app = createApp({
+  components: { Navbar, Globe },
+  data: () => ({ settings: { upnp: false, address_family: 'ipv4' }, running: {}, ports: [], router: {},
+    loaded: false, busy: false, probing: false, saved: false, restartRequired: false, error: '', host: '', copied: false }),
+  created() { this.load() },
+  computed: {
+    ipv6: { get() { return this.settings.address_family === 'both' }, set(value) { this.settings.address_family = value ? 'both' : 'ipv4' } },
+    endpoint() { return connectionAddress(this.host, this.running.port) },
+    phaseText() { return ({ disabled: 'Автонастройка выключена', searching: 'Поиск роутера', mapping: 'Настройка портов', mapped: 'Порты настроены', partial: 'Часть портов не настроена', no_router: 'UPnP-роутер не найден', router_error: 'Роутер не предоставил данные', found: 'Роутер обнаружен', disconnected: 'Роутер сообщает об отключении', busy: 'Другая проверка уже выполняется', stopped: 'Автонастройка остановлена' })[this.router.phase] || 'Пока неизвестно' },
+    mappingText() { const ports = this.router.ports || []; return ports.length ? `${ports.filter(p => p.mapped).length} из ${this.ports.length} настроены` : 'Пока не проверены' }
+  },
+  methods: {
+    async request(path, body) {
+      const response = await fetch(`./api/beam/internet${path}`, { credentials: 'include',
+        ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) })
+      const result = await response.json(); if (!response.ok || !result.status) throw new Error(result.error || 'Не удалось выполнить запрос')
+      return result
+    },
+    async load() {
+      this.error = ''
+      try { const result = await this.request(''); this.settings = result.settings; this.running = result.running; this.ports = result.ports;
+        this.router = result.router; this.restartRequired = result.restart_required; this.host = result.running.external_ip ||
+          (this.router.address_type === 'public' ? this.router.external_address : ''); this.loaded = true
+      } catch (e) { this.error = e.message }
+    },
+    async save() {
+      this.busy = true; this.error = ''; this.saved = false
+      try { const result = await this.request('', this.settings); this.restartRequired = result.restart_required; this.saved = true }
+      catch (e) { this.error = e.message } finally { this.busy = false }
+    },
+    async probe() {
+      this.probing = true; this.error = ''
+      try { const result = await this.request('/router', {}); this.router = result.router;
+        if (!this.host && this.router.address_type === 'public') this.host = this.router.external_address }
+      catch (e) { this.error = e.message } finally { this.probing = false }
+    },
+    mapped(port) { const match = (this.router.ports || []).find(p => p.port === port.port && p.protocol === port.protocol); return match ? (match.mapped ? 'Настроен' : 'Не настроен') : '—' },
+    async copy() { try { await navigator.clipboard.writeText(this.endpoint); this.copied = true; setTimeout(() => { this.copied = false }, 1800) }
+      catch { this.error = 'Не удалось скопировать адрес. Выделите его и скопируйте вручную.' } }
+  }
+})
+initApp(app)
+</script>
+</html>

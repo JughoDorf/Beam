@@ -28,6 +28,10 @@ jobs:
           if errorlevel 1 exit /b 1
           session-policy.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++20 /EHsc /Iserver server\tests\network\internet.cc /Fe:internet-policy.exe
+          if errorlevel 1 exit /b 1
+          internet-policy.exe
+          if errorlevel 1 exit /b 1
   transport-baseline:
     runs-on: ubuntu-latest
     steps:
@@ -48,4 +52,4 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - run: node --test tests/web/theme.test.js
+      - run: node --test tests/web/theme.test.js tests/web/internet.test.js

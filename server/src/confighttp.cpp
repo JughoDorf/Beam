@@ -43,6 +43,8 @@
 #include "uuid.h"
 #include "src/beam/displays.h"
 #include "src/beam/users.h"
+#include "src/beam/internet.h"
+#include "upnp.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
@@ -1023,6 +1025,69 @@ namespace confighttp {
     }
   }
 
+  nlohmann::json internetRouter(const upnp::status_t &value) {
+    nlohmann::json ports = nlohmann::json::array();
+    for (const auto &port : value.ports)
+      ports.push_back({{"protocol", port.protocol}, {"port", port.port}, {"mapped", port.mapped}});
+    return {{"phase", value.phase}, {"local_address", value.local_address},
+      {"external_address", value.external_address}, {"address_type", beam::internet::ipv4_scope(value.external_address)},
+      {"ports", ports}};
+  }
+
+  /** @brief Internet settings and a passive snapshot of the original UPnP worker. */
+  void getBeamInternet(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) return;
+    const auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
+    const auto setting = [&](const char *key, const std::string &fallback) {
+      const auto found = vars.find(key);
+      return found == vars.end() || found->second.find_first_not_of(" \t\r\n") == std::string::npos ? fallback : found->second;
+    };
+    const auto upnp_value = setting("upnp", "disabled");
+    const bool enabled = upnp_value == "enabled" || upnp_value == "true" || upnp_value == "1";
+    const bool active = config::sunshine.flags[config::flag::UPNP];
+    const auto family = setting("address_family", "ipv4");
+    nlohmann::json ports = nlohmann::json::array();
+    for (const auto &port : beam::internet::ports(config::sunshine.port))
+      ports.push_back({{"protocol", port.protocol}, {"port", port.port}, {"purpose", port.purpose}});
+    send_response(response, {{"status", true}, {"settings", {{"upnp", enabled}, {"address_family", family}}},
+      {"running", {{"upnp", active}, {"address_family", config::sunshine.address_family},
+        {"port", config::sunshine.port}, {"external_ip", config::nvhttp.external_ip}}},
+      {"restart_required", enabled != active || family != config::sunshine.address_family},
+      {"ports", ports}, {"router", internetRouter(upnp::status())}});
+  }
+
+  /** @brief Read router WAN/mapping information without changing the router. */
+  void probeBeamInternet(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) return;
+    send_response(response, {{"status", true}, {"router", internetRouter(upnp::probe())}});
+  }
+
+  /** @brief Persist Internet switches only; do not change the running session. */
+  void saveBeamInternet(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) return;
+    try {
+      const auto input = nlohmann::json::parse(request->content.string());
+      if (!input.is_object()) throw std::invalid_argument("Ожидались настройки подключения");
+      for (const auto &[key, value] : input.items())
+        if (key != "upnp" && key != "address_family") throw std::invalid_argument("Неизвестная настройка подключения");
+      const bool enabled = input.at("upnp").get<bool>();
+      const auto family = input.at("address_family").get<std::string>();
+      if (family != "ipv4" && family != "both") throw std::invalid_argument("Некорректная настройка IPv6");
+      auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
+      vars["upnp"] = enabled ? "enabled" : "disabled";
+      vars["address_family"] = family;
+      std::ostringstream contents;
+      for (const auto &[key, value] : vars) contents << key << " = " << value << '\n';
+      if (file_handler::write_file(config::sunshine.config_file.c_str(), contents.str()) != 0) {
+        response->write(SimpleWeb::StatusCode::server_error_internal_server_error);
+        return;
+      }
+      send_response(response, {{"status", true}, {"restart_required", enabled != bool(config::sunshine.flags[config::flag::UPNP]) || family != config::sunshine.address_family}});
+    } catch (const std::exception &e) {
+      bad_request(response, request, e.what());
+    }
+  }
+
   /** @brief Read Moonlight compatibility and outstanding PIN requests. */
   void getBeamMoonlight(resp_https_t response, req_https_t request) {
     if (!authenticate(response, request)) {
@@ -1131,6 +1196,15 @@ namespace confighttp {
       return;
     }
     response->write(file_handler::read_file(WEB_DIR "screens.html"), {
+      {"Content-Type", "text/html; charset=utf-8"}, {"X-Frame-Options", "DENY"},
+      {"Content-Security-Policy", "frame-ancestors 'none';"},
+    });
+  }
+
+  /** @brief Direct Internet setup page. */
+  void getInternetPage(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request, true)) return;
+    response->write(file_handler::read_file(WEB_DIR "internet.html"), {
       {"Content-Type", "text/html; charset=utf-8"}, {"X-Frame-Options", "DENY"},
       {"Content-Security-Policy", "frame-ancestors 'none';"},
     });
@@ -1892,6 +1966,10 @@ namespace confighttp {
     server.resource["^/password/?$"]["GET"] = getPasswordPage;
     server.resource["^/users/?$"]["GET"] = getUsersPage;
     server.resource["^/screens/?$"]["GET"] = getScreensPage;
+    server.resource["^/internet/?$"]["GET"] = getInternetPage;
+    server.resource["^/api/beam/internet$"]["GET"] = getBeamInternet;
+    server.resource["^/api/beam/internet$"]["POST"] = saveBeamInternet;
+    server.resource["^/api/beam/internet/router$"]["POST"] = probeBeamInternet;
     server.resource["^/api/beam/screens$"]["GET"] = getBeamScreens;
     server.resource["^/api/beam/screens$"]["POST"] = saveBeamScreens;
     server.resource["^/api/beam/moonlight$"]["GET"] = getBeamMoonlight;

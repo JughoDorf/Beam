@@ -7,11 +7,13 @@
 
 // lib includes
 #include <cstddef>   // Needed to compile size_t in Windows
+#include <mutex>
 #include <miniupnpc/miniupnpc.h>
 #include <miniupnpc/upnpcommands.h>
 
 // local includes
 #include "config.h"
+#include "beam/internet.h"
 #include "confighttp.h"
 #include "globals.h"
 #include "logging.h"
@@ -25,6 +27,49 @@
 using namespace std::literals;
 
 namespace upnp {
+
+  namespace {
+    std::mutex status_mutex;
+    std::mutex probe_mutex;
+    status_t current_status;
+    void publish(status_t value) {
+      std::lock_guard lock(status_mutex);
+      current_status = std::move(value);
+    }
+  }
+
+  status_t status() {
+    std::lock_guard lock(status_mutex);
+    return current_status;
+  }
+
+  status_t probe() {
+    // Bound concurrent admin requests; reading router state never enables UPnP.
+    std::unique_lock lock(probe_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) return {"busy"};
+    int err = 0;
+    device_t device {upnpDiscover(1500, nullptr, nullptr, 0, IPv4, 2, &err)};
+    if (!device || err) return {"no_router"};
+    IGDdatas data {};
+    urls_t urls;
+    std::array<char, INET6_ADDRESS_STRLEN> local {};
+    const int found = UPNP_GetValidIGDStatus(device, &urls, &data, local);
+    if (found != 1 && found != 2) return {"router_error"};
+    status_t result {found == 1 ? "found" : "disconnected", local.data()};
+    char external[16] {};
+    if (UPNP_GetExternalIPAddress(urls->controlURL, data.first.servicetype, external) == UPNPCOMMAND_SUCCESS)
+      result.external_address = external;
+    for (const auto &port : beam::internet::ports(config::sunshine.port)) {
+      char client[16] {}, internal[6] {}, desc[80] {}, enabled[4] {}, lease[16] {};
+      const auto number = std::to_string(port.port);
+      const int query = UPNP_GetSpecificPortMappingEntry(urls->controlURL, data.first.servicetype,
+        number.c_str(), port.protocol, nullptr, client, internal, desc, enabled, lease);
+      const bool mapped = query == UPNPCOMMAND_SUCCESS && std::string(client) == result.local_address &&
+        std::string(internal) == number && std::string(enabled) == "1";
+      result.ports.push_back({port.protocol, port.port, mapped});
+    }
+    return result;
+  }
 
   struct mapping_t {
     struct {
@@ -72,21 +117,17 @@ namespace upnp {
       auto control = std::to_string(net::map_port(stream::CONTROL_PORT));
       auto gs_http = std::to_string(net::map_port(nvhttp::PORT_HTTP));
       auto gs_https = std::to_string(net::map_port(nvhttp::PORT_HTTPS));
-      auto wm_http = std::to_string(net::map_port(confighttp::PORT_HTTPS));
 
       mappings.assign({
-        {{rtsp, rtsp, "TCP"s}, "Sunshine - RTSP"s},
-        {{video, video, "UDP"s}, "Sunshine - Video"s},
-        {{audio, audio, "UDP"s}, "Sunshine - Audio"s},
-        {{control, control, "UDP"s}, "Sunshine - Control"s},
-        {{gs_http, gs_http, "TCP"s}, "Sunshine - Client HTTP"s},
-        {{gs_https, gs_https, "TCP"s}, "Sunshine - Client HTTPS"s},
+        {{rtsp, rtsp, "TCP"s}, "Beam - RTSP"s},
+        {{video, video, "UDP"s}, "Beam - Video"s},
+        {{audio, audio, "UDP"s}, "Beam - Audio"s},
+        {{control, control, "UDP"s}, "Beam - Control"s},
+        {{gs_http, gs_http, "TCP"s}, "Beam - Client HTTP"s},
+        {{gs_https, gs_https, "TCP"s}, "Beam - Client HTTPS"s},
       });
 
-      // Only map port for the Web Manager if it is configured to accept connection from WAN
-      if (net::from_enum_string(config::nvhttp.origin_web_ui_allowed) > net::LAN) {
-        mappings.emplace_back(mapping_t {{wm_http, wm_http, "TCP"s}, "Sunshine - Web UI"s});
-      }
+      // Stream access never requires publishing the administrator's web panel.
 
       // Start the mapping thread
       upnp_thread = std::thread {&deinit_t::upnp_thread_proc, this};
@@ -198,7 +239,8 @@ namespace upnp {
         BOOST_LOG(debug) << "Mapping entry not found for "sv << mapping.port.wan;
       } else if (err == UPNPCOMMAND_SUCCESS) {
         // Some routers change the description, so we can't check that here
-        if (!std::strcmp(intClient, lan_addr.c_str())) {
+        if (!std::strcmp(intClient, lan_addr.c_str()) &&
+            !std::strcmp(intPort, mapping.port.lan.c_str()) && !std::strcmp(enabled, "1")) {
           if (std::atoi(leaseDuration) == 0) {
             BOOST_LOG(debug) << "Static mapping entry found for "sv << mapping.port.wan;
 
@@ -309,11 +351,13 @@ namespace upnp {
       // Refresh UPnP rules every few minutes. They can be lost if the router reboots,
       // WAN IP address changes, or various other conditions.
       do {
+        publish({"searching"});
         int err = 0;
         device_t device {upnpDiscover(2000, nullptr, nullptr, 0, IPv4, 2, &err)};
         if (!device || err) {
           BOOST_LOG(warning) << "Couldn't discover any IPv4 UPNP devices"sv;
           mapped = false;
+          publish({"no_router"});
           continue;
         }
 
@@ -328,6 +372,7 @@ namespace upnp {
         if (status != 1 && status != 2) {
           BOOST_LOG(error) << status_string(status);
           mapped = false;
+          publish({"router_error"});
           continue;
         }
 
@@ -335,12 +380,24 @@ namespace upnp {
 
         BOOST_LOG(debug) << "Found valid IGD device: "sv << urls->rootdescURL;
 
+        status_t report {"mapping", lan_addr_str};
+        char external[16] {};
+        if (UPNP_GetExternalIPAddress(urls->controlURL, data.first.servicetype, external) == UPNPCOMMAND_SUCCESS)
+          report.external_address = external;
+        bool complete = true;
+
         for (auto it = std::begin(mappings); it != std::end(mappings) && !shutdown_event->peek(); ++it) {
-          map_upnp_port(data, urls, lan_addr_str, *it);
+          const bool success = map_upnp_port(data, urls, lan_addr_str, *it);
+          report.ports.push_back({it->port.proto, std::stoi(it->port.wan), success});
+          complete = complete && success;
         }
 
+        report.phase = complete && report.ports.size() == mappings.size() ? "mapped" : "partial";
+        publish(report);
+
         if (!mapped) {
-          BOOST_LOG(info) << "Completed UPnP port mappings to "sv << lan_addr_str << " via "sv << urls->rootdescURL;
+          BOOST_LOG(info) << "Beam UPnP: "sv << (report.phase == "mapped" ? "all streaming ports mapped to " : "some streaming ports failed for ")
+                          << lan_addr_str;
         }
 
         // If we are listening on IPv6 and the IGD has an IPv6 firewall enabled, try to create IPv6 firewall pinholes
@@ -360,6 +417,7 @@ namespace upnp {
         BOOST_LOG(info) << "Unmapping UPNP ports..."sv;
         unmap_all_upnp_ports(mapped_urls, data);
       }
+      publish({"stopped"});
     }
 
     std::vector<mapping_t> mappings;

@@ -14,11 +14,12 @@
 </template>
 <script setup>
 import ThemeToggle from './ThemeToggle.vue'
-import { House, Monitor, Users, Settings, Activity, Menu } from '@lucide/vue'
+import { House, Monitor, Users, Settings, Activity, Menu, Globe } from '@lucide/vue'
 const items = [
   { path: './', label: 'Главная', icon: House },
   { path: './screens', label: 'Экраны', icon: Monitor },
   { path: './users', label: 'Пользователи', icon: Users },
+  { path: './internet', label: 'Интернет', icon: Globe },
   { path: './config', label: 'Настройки', icon: Settings },
   { path: './troubleshooting', label: 'Диагностика', icon: Activity },
 ]

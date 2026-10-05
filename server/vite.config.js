@@ -72,6 +72,7 @@ export default defineConfig({
                 password: resolve(assetsSrcPath, 'password.html'),
                 users: resolve(assetsSrcPath, 'users.html'),
                 screens: resolve(assetsSrcPath, 'screens.html'),
+                internet: resolve(assetsSrcPath, 'internet.html'),
                 troubleshooting: resolve(assetsSrcPath, 'troubleshooting.html'),
                 welcome: resolve(assetsSrcPath, 'welcome.html'),
                 login: resolve(assetsSrcPath, 'login.html')

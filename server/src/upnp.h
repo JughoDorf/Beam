@@ -3,6 +3,8 @@
  * @brief Declarations for UPnP port mapping.
  */
 #pragma once
+#include <string>
+#include <vector>
 
 // lib includes
 #include <miniupnpc/miniupnpc.h>
@@ -14,6 +16,22 @@
  * @brief UPnP port mapping.
  */
 namespace upnp {
+  struct port_status_t {
+    std::string protocol;
+    int port;
+    bool mapped;
+  };
+  struct status_t {
+    std::string phase = "disabled";
+    std::string local_address;
+    std::string external_address;
+    std::vector<port_status_t> ports;
+  };
+  /** @brief Snapshot of the existing mapping worker; performs no network I/O. */
+  status_t status();
+  /** @brief Discover/query an IPv4 router without adding, changing or deleting mappings. */
+  status_t probe();
+
   constexpr auto INET6_ADDRESS_STRLEN = 46;
   constexpr auto IPv4 = 0;
   constexpr auto IPv6 = 1;

@@ -16,6 +16,11 @@ const effectivePort = computed(() => Number(config.value?.port) || defaultBeamPo
 
 <template>
   <div id="network" class="config-page">
+    <div class="card card-body mb-4">
+      <h3 class="h5">Подключение через интернет</h3>
+      <p class="mb-2">Проверка роутера, прямой доступ без собственного VPS и адрес для клиента.</p>
+      <a class="btn btn-outline-primary align-self-start" href="./internet">Открыть настройку подключения</a>
+    </div>
     <!-- UPnP -->
     <Checkbox class="mb-3"
               id="upnp"
