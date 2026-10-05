@@ -555,7 +555,11 @@ namespace nvhttp {
     client.named_devices.push_back(named_cert_p);
 
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-    system_tray::update_tray_paired(named_cert_p->name);
+    const auto notify = beam::users::notifications();
+    const auto account = beam::users::find(named_cert_p->beam_user);
+    if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !(account && account->silent)) {
+      system_tray::update_tray_paired(named_cert_p->name);
+    }
 #endif
 
     if (!config::sunshine.flags[config::flag::FRESH_STATE]) {
@@ -639,6 +643,7 @@ namespace nvhttp {
     launch_session->device_name = named_cert_p->name.empty() ? "BeamDisplay"s : named_cert_p->name;
     launch_session->unique_id = named_cert_p->uuid;
     launch_session->beam_user = named_cert_p->beam_user;
+    launch_session->beam_moonlight = is_moonlight(*named_cert_p);
     launch_session->perm = named_cert_p->perm;
     launch_session->enable_sops = util::from_view(get_arg(args, "sops", "0"));
     launch_session->surround_info = util::from_view(get_arg(args, "surroundAudioInfo", "196610"));
@@ -2015,13 +2020,6 @@ namespace nvhttp {
     tree.put("root.gamesession", 1);
 
     rtsp_stream::launch_session_raise(launch_session);
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-    const auto notify = beam::users::notifications();
-    const auto notify_user = beam_user_of(*named_cert_p);
-    if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !notify_user.silent) {
-      system_tray::update_tray_client_connected(beam::connections::label(notify_user.name, named_cert_p->name));
-    }
-#endif
   }
 
   void resume(bool &host_audio, resp_https_t response, req_https_t request) {
@@ -2143,13 +2141,6 @@ namespace nvhttp {
 
     rtsp_stream::launch_session_raise(launch_session);
 
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-    const auto notify = beam::users::notifications();
-    const auto notify_user = beam_user_of(*named_cert_p);
-    if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !notify_user.silent) {
-      system_tray::update_tray_client_connected(beam::connections::label(notify_user.name, named_cert_p->name));
-    }
-#endif
   }
 
   void cancel(resp_https_t response, req_https_t request) {

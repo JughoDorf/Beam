@@ -149,6 +149,8 @@ namespace config {
     std::string fallback_mode;
     bool isolated_virtual_display_option;
     bool ignore_encoder_probe_failure;
+    bool virtual_display_primary;
+    bool virtual_display_only;
   };
 
   struct audio_t {

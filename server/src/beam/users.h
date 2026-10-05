@@ -37,7 +37,7 @@ namespace beam::users {
     bool control = true;  ///< May send keyboard, mouse and gamepad input; otherwise view only.
     std::vector<std::string> displays;  ///< Allowed display device IDs; empty means all displays.
     bool enabled = true;  ///< Disabled users cannot log in or stream.
-    bool silent = false;  ///< Silent mode: no connection notifications on the server for this user.
+    bool silent = false;  ///< Silent mode: no session notifications on the server for this user.
   };
 
   /**
@@ -138,8 +138,14 @@ namespace beam::users {
    * @details A user in silent mode is never announced, whatever is set here.
    */
   struct notifications_t {
-    bool beam = true;  ///< A Beam client connected.
-    bool moonlight = true;  ///< A Moonlight client connected.
+    bool beam = true;  ///< Notifications for Beam password clients.
+    bool moonlight = true;  ///< Notifications for PIN clients.
+    bool connected = true;
+    bool disconnected = true;
+
+    constexpr bool allows(bool disconnect, bool pin_client, bool silent) const {
+      return !silent && (pin_client ? moonlight : beam) && (disconnect ? disconnected : connected);
+    }
   };
 
   /**

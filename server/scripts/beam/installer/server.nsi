@@ -125,7 +125,7 @@ Section "Сервер Beam" SecServer
   Call InstallService
 
   CreateDirectory "$SMPROGRAMS\Beam"
-  CreateShortCut "$SMPROGRAMS\Beam\Панель сервера Beam.lnk" "$INSTDIR\Server\beam-server.exe" "--shortcut" "$INSTDIR\Server\beam-server.exe" 0
+  CreateShortCut "$SMPROGRAMS\Beam\Панель сервера Beam.lnk" "$INSTDIR\Server\beam-server.exe" "--shortcut" "$INSTDIR\beam-server-${VERSION}.ico" 0
   WriteRegDWORD HKLM "${SETTINGS_KEY}" "Server" 1
 SectionEnd
 
@@ -207,14 +207,16 @@ SectionEnd
 
 Section "-Registration"
   SetOutPath "$INSTDIR"
-  File "/oname=$INSTDIR\beam.ico" "${STAGE}\beam.ico"
+  Delete "$INSTDIR\beam-server-*.ico"
+  File "/oname=$INSTDIR\beam-server-${VERSION}.ico" "${STAGE}\beam.ico"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   WriteUninstaller "$INSTDIR\uninstall-server.exe"
   CreateShortCut "$SMPROGRAMS\Beam\Удалить сервер Beam.lnk" "$INSTDIR\uninstall-server.exe"
 
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Server"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Beam"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\beam.ico"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-server-${VERSION}.ico",0'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Server"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-server.exe"'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall-server.exe" /S'
@@ -225,7 +227,7 @@ Section "-Registration"
 
   ; Count only this component. The shared Beam folder may contain the client.
   ${GetSize} "$INSTDIR\Server" "/S=0K" $0 $1 $2
-  ${GetSize} "$INSTDIR" "/M=beam.ico /S=0K /G=0" $3 $1 $2
+  ${GetSize} "$INSTDIR" "/M=beam-server-${VERSION}.ico /S=0K /G=0" $3 $1 $2
   IntOp $0 $0 + $3
   ${GetSize} "$INSTDIR" "/M=uninstall-server.exe /S=0K /G=0" $3 $1 $2
   IntOp $0 $0 + $3
@@ -452,6 +454,8 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Beam\Удалить сервер Beam.lnk"
   RMDir "$SMPROGRAMS\Beam"
 
+  Delete "$INSTDIR\beam-server-*.ico"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   Delete "$INSTDIR\uninstall-server.exe"
   RMDir "$INSTDIR"
 

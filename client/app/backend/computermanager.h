@@ -278,6 +278,8 @@ private slots:
 private:
     void saveHosts();
 
+    void reconcileHosts();
+
     void saveHost(NvComputer* computer);
 
     QHostAddress getBestGlobalAddressV6(QVector<QHostAddress>& addresses);
@@ -291,6 +293,9 @@ private:
     QReadWriteLock m_Lock;
     QMap<QString, NvComputer*> m_KnownHosts;
     QMap<QString, ComputerPollingEntry*> m_PollEntries;
+    // Keep replaced identities alive until shutdown: queued polls and open views can still hold their pointers.
+    QVector<NvComputer*> m_ReplacedHosts;
+    QVector<ComputerPollingEntry*> m_ReplacedPollEntries;
     QHash<QString, NvComputer> m_LastSerializedHosts; // Protected by m_DelayedFlushMutex
     QSharedPointer<QMdnsEngine::Server> m_MdnsServer;
     QMdnsEngine::Browser* m_MdnsBrowser;

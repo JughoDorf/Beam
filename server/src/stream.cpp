@@ -33,6 +33,7 @@ extern "C" {
 #include "process.h"
 #include "stream.h"
 #include "beam/connections.h"
+#include "beam/users.h"
 #include "src/beam/access.h"
 #include "sync.h"
 #include "system_tray.h"
@@ -419,6 +420,9 @@ namespace stream {
     std::string device_name;
     std::string device_uuid;
     std::string connection_label;  ///< Immutable account/device label captured at launch.
+    std::string beam_user;
+    bool beam_moonlight = false;
+    bool beam_notification_silent = false;
     std::atomic<crypto::PERM> permission {crypto::PERM::_no};  ///< Effective session rights shared with HTTP handlers.
     std::atomic<bool> beam_view_only {false};  ///< Client-requested view-only restriction.
 
@@ -2034,6 +2038,18 @@ namespace stream {
     std::atomic_uint running_sessions;
     static beam::connections::registry active_connections;
 
+    static void notify_session(const session_t &session, bool disconnected) {
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+      const auto user = beam::users::find(session.beam_user);
+      // Re-read silent mode so changes during a session apply to its disconnect too.
+      const bool silent = user ? user->silent : session.beam_notification_silent;
+      if (beam::users::notifications().allows(disconnected, session.beam_moonlight, silent)) {
+        if (disconnected) system_tray::update_tray_client_disconnected(session.connection_label);
+        else system_tray::update_tray_client_connected(session.connection_label);
+      }
+#endif
+    }
+
     std::vector<std::string> connected_users() {
       return active_connections.snapshot();
     }
@@ -2174,7 +2190,7 @@ namespace stream {
       }
 
       // If this is the last session, invoke the platform callbacks
-      active_connections.remove(&session);
+      const bool was_connected = active_connections.remove(&session);
       if (--running_sessions == 0) {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
         if (proc::proc.running()) {
@@ -2191,6 +2207,7 @@ namespace stream {
         platf::streaming_will_stop();
       }
 
+      if (was_connected) notify_session(session, true);
       BOOST_LOG(debug) << "Session ended"sv;
     }
 
@@ -2231,6 +2248,7 @@ namespace stream {
         platf::streaming_will_start();
         proc::proc.resume();
       }
+      notify_session(session, false);
 
       if (!session.do_cmds.empty()) {
         auto exec_thread = std::thread([cmd_list = session.do_cmds]{
@@ -2264,6 +2282,9 @@ namespace stream {
       session->device_name = launch_session.device_name;
       session->device_uuid = launch_session.unique_id;
       session->connection_label = beam::connections::label(launch_session.beam_user, launch_session.device_name);
+      session->beam_user = launch_session.beam_user;
+      session->beam_moonlight = launch_session.beam_moonlight;
+      if (const auto user = beam::users::find(session->beam_user)) session->beam_notification_silent = user->silent;
       session->beam_view_only.store(launch_session.beam_view_only);
       session->permission.store(beam::access::effective_permissions(launch_session.perm, launch_session.beam_view_only));
 

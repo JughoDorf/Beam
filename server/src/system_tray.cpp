@@ -397,9 +397,8 @@ namespace system_tray {
     });
   }
 
-  void
-  update_tray_client_connected(std::string client_name) {
-    post_tray_update([client_name] {
+  static void update_tray_client_session(std::string client_name, bool disconnected) {
+    post_tray_update([client_name, disconnected] {
       if (!tray_initialized) {
         return;
       }
@@ -410,15 +409,23 @@ namespace system_tray {
       tray.notification_icon = NULL;
       tray.icon = TRAY_ICON;
       update_status_tray();
-      const auto msg = client_name + " подключился к сеансу.";
-      tray.notification_title = "Подключение к Beam";
+      const auto msg = client_name + (disconnected ? " отключился от сеанса." : " подключился к сеансу.");
+      tray.notification_title = disconnected ? "Отключение от Beam" : "Подключение к Beam";
       tray.notification_text = msg.c_str();
       tray.notification_icon = TRAY_ICON_PLAYING;
       tray.tooltip = PROJECT_NAME;
       update_status_tray();
-      BOOST_LOG(info) << "Beam: connection notification submitted for [" << client_name << ']';
+      BOOST_LOG(info) << "Beam: " << (disconnected ? "disconnect" : "connect") << " notification submitted for [" << client_name << ']';
 
     });
+  }
+
+  void update_tray_client_connected(std::string client_name) {
+    update_tray_client_session(std::move(client_name), false);
+  }
+
+  void update_tray_client_disconnected(std::string client_name) {
+    update_tray_client_session(std::move(client_name), true);
   }
 
   static void update_status_tray() {

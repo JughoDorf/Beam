@@ -1,10 +1,16 @@
 <template>
   <section class="card card-body" aria-labelledby="notificationTitle">
-    <h2 id="notificationTitle" class="h4">Уведомления о подключении</h2>
-    <p class="text-body-secondary">Показываются на компьютере с сервером. Тихий режим конкретного пользователя имеет приоритет над этими настройками.</p>
+    <h2 id="notificationTitle" class="h4">Уведомления о сеансах</h2>
+    <p class="text-body-secondary">Показываются на компьютере с сервером. Режим «Без уведомлений» у пользователя отключает оба события, независимо от общих настроек.</p>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="saved" class="alert alert-success" role="status">Настройки уведомлений сохранены.</div>
     <form @submit.prevent="save">
+      <h3 class="h6">События</h3>
+      <div class="form-check form-switch mb-2"><input id="notifyConnected" v-model="settings.connected" type="checkbox" class="form-check-input" :disabled="loading">
+        <label for="notifyConnected" class="form-check-label">Подключение к сеансу</label></div>
+      <div class="form-check form-switch mb-4"><input id="notifyDisconnected" v-model="settings.disconnected" type="checkbox" class="form-check-input" :disabled="loading">
+        <label for="notifyDisconnected" class="form-check-label">Отключение от сеанса</label></div>
+      <h3 class="h6">Клиенты</h3>
       <div class="form-check form-switch mb-2"><input id="notifyBeam" v-model="settings.beam" type="checkbox" class="form-check-input" :disabled="loading">
         <label for="notifyBeam" class="form-check-label">Клиенты Beam, вошедшие по имени и паролю</label></div>
       <div class="form-check form-switch mb-4"><input id="notifyPin" v-model="settings.moonlight" type="checkbox" class="form-check-input" :disabled="loading">
@@ -15,7 +21,7 @@
 </template>
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-const settings = reactive({ beam: true, moonlight: true })
+const settings = reactive({ beam: true, moonlight: true, connected: true, disconnected: true })
 const error = ref(''), saved = ref(false), loading = ref(true), busy = ref(false)
 async function request(body) {
   const r = await fetch('./api/beam/notifications', {

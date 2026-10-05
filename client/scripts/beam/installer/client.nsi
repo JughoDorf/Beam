@@ -66,12 +66,15 @@ Section "Клиент Beam"
   SetOutPath "$INSTDIR\Client"
   File /r "${STAGE}\client\*"
   SetOutPath "$INSTDIR"
-  File "/oname=beam-client.ico" "${STAGE}\beam.ico"
+  Delete "$INSTDIR\beam-client-*.ico"
+  Delete "$INSTDIR\beam-client.ico"
+  File "/oname=beam-client-${VERSION}.ico" "${STAGE}\beam.ico"
   WriteUninstaller "$INSTDIR\uninstall-client.exe"
   CreateDirectory "$SMPROGRAMS\Beam"
-  CreateShortCut "$SMPROGRAMS\Beam\Beam.lnk" "$INSTDIR\Client\Beam.exe"
+  CreateShortCut "$SMPROGRAMS\Beam\Beam.lnk" "$INSTDIR\Client\Beam.exe" "" "$INSTDIR\beam-client-${VERSION}.ico" 0
   CreateShortCut "$SMPROGRAMS\Beam\Удалить клиент Beam.lnk" "$INSTDIR\uninstall-client.exe"
-  CreateShortCut "$DESKTOP\Beam.lnk" "$INSTDIR\Client\Beam.exe"
+  CreateShortCut "$DESKTOP\Beam.lnk" "$INSTDIR\Client\Beam.exe" "" "$INSTDIR\beam-client-${VERSION}.ico" 0
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Client"'
   Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Beam Client" dir=in action=allow program="$INSTDIR\Client\Beam.exe" enable=yes profile=any'
@@ -80,7 +83,7 @@ Section "Клиент Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Client"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\beam-client.ico"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-client-${VERSION}.ico",0'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-client.exe"'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall-client.exe" /S'
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
@@ -108,6 +111,8 @@ Section "Uninstall"
   Delete "$DESKTOP\Beam.lnk"
   Delete "$INSTDIR\uninstall-client.exe"
   Delete "$INSTDIR\beam-client.ico"
+  Delete "$INSTDIR\beam-client-*.ico"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
 SectionEnd

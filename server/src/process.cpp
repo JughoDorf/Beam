@@ -27,6 +27,7 @@
 #include "config.h"
 #include "crypto.h"
 #include "display_device.h"
+#include "beam/display_policy.h"
 #include "file_handler.h"
 #include "logging.h"
 #include "platform/common.h"
@@ -334,13 +335,8 @@ namespace proc {
       }
     }
 
-    display_device::configure_display(config::video, *launch_session);
-
-    // We should not preserve display state when using virtual display.
-    // It is already handled by Windows properly.
-    if (this->virtual_display) {
-      display_device::reset_persistence();
-    }
+    const auto display_config = beam::screens::session_config(config::video, this->virtual_display);
+    display_device::configure_display(display_config, *launch_session);
 
 #else
 
@@ -757,7 +753,10 @@ namespace proc {
     }
 
     bool used_virtual_display = vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK && _launch_session && _launch_session->virtual_display;
+    bool virtual_settings_restored = false;
     if (used_virtual_display) {
+      virtual_settings_restored = display_device::revert_configuration_now();
+      if (!virtual_settings_restored) BOOST_LOG(warning) << "Beam: display restoration will be retried after virtual display removal";
       if (VDISPLAY::removeVirtualDisplay(_launch_session->display_guid)) {
         BOOST_LOG(info) << "Virtual Display removed successfully";
       } else if (this->virtual_display) {
@@ -770,7 +769,7 @@ namespace proc {
     // Only show the Stopped notification if we actually have an app to stop
     // Since terminate() is always run when a new app has started
     if (proc::proc.get_last_run_app_name().length() > 0 && has_run) {
-      if (used_virtual_display) {
+      if (used_virtual_display && virtual_settings_restored) {
         display_device::reset_persistence();
       } else {
         display_device::revert_configuration();

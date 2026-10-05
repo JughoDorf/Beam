@@ -101,6 +101,9 @@ namespace display_device {
    */
   void revert_configuration();
 
+  /** @brief Restore synchronously before removing a temporary virtual display. */
+  bool revert_configuration_now();
+
   /**
    * @brief Reset the persistence and currently held initial display state.
    *

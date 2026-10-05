@@ -36,6 +36,21 @@ public final class BeamProfiles {
     public static SharedPreferences options(Context context, String uuid) {
         return storage(context).getSharedPreferences("BeamOptions" + suffix(uuid), Context.MODE_PRIVATE);
     }
+    public static synchronized void migrateHost(Context context, String previous, String current) {
+        Context raw = storage(context);
+        // Only profile choices move. Server certificates and login state are never inherited.
+        String[] names = {"BeamOptions", "BeamProfile"};
+        for (String name : names) {
+            String[] modes = name.equals("BeamOptions") ? new String[]{""} : new String[]{"_full", "_work"};
+            for (String mode : modes) {
+                SharedPreferences old = raw.getSharedPreferences(name + suffix(previous) + mode, Context.MODE_PRIVATE);
+                SharedPreferences next = raw.getSharedPreferences(name + suffix(current) + mode, Context.MODE_PRIVATE);
+                if (next.getAll().isEmpty() && !old.getAll().isEmpty()) { SharedPreferences.Editor editor = next.edit(); copy(old, editor); editor.apply(); }
+                old.edit().clear().apply();
+            }
+        }
+    }
+
     public static boolean work(Context context) { return work(context, null); }
     public static boolean work(Context context, String uuid) {
         return options(context, uuid).getBoolean("work", options(context).getBoolean("work", false));

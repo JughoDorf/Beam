@@ -704,7 +704,8 @@ namespace display_device {
   std::unique_ptr<platf::deinit_t> init(const std::filesystem::path &persistence_filepath, const config::video_t &video_config) {
     std::lock_guard lock {DD_DATA.mutex};
     // We can support re-init without any issues, however we should make sure to clean up first!
-    if (video_config.dd.configuration_option == config::video_t::dd_t::config_option_e::disabled) {
+    if (video_config.dd.configuration_option == config::video_t::dd_t::config_option_e::disabled &&
+        !video_config.virtual_display_primary && !video_config.virtual_display_only) {
       if (!persistence_filepath.empty() && std::filesystem::exists(persistence_filepath)) {
         std::filesystem::remove(persistence_filepath);
       }
@@ -816,6 +817,18 @@ namespace display_device {
   void revert_configuration() {
     std::lock_guard lock {DD_DATA.mutex};
     revert_configuration_unlocked(revert_option_e::try_indefinitely_with_delay);
+  }
+
+  bool revert_configuration_now() {
+    std::lock_guard lock {DD_DATA.mutex};
+    if (!DD_DATA.sm_instance) return true;
+    // Stop any delayed apply/revert before Windows removes the device from its topology.
+    bool restored = false;
+    DD_DATA.sm_instance->schedule([&restored](auto &settings_iface, auto &stop_token) {
+      restored = settings_iface.revertSettings() == SettingsManagerInterface::RevertResult::Ok;
+      stop_token.requestStop();
+    }, SchedulerOptions {});
+    return restored;
   }
 
   bool reset_persistence() {

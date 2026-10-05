@@ -54,9 +54,34 @@
             <div class="col-md-4"><label for="virtualFps" class="form-label">Резервная частота, Гц</label><input id="virtualFps" type="number" min="1" max="1000" step="1" class="form-control" v-model.number="fps" required></div>
           </div>
           <p class="form-text mb-3">Резервный режим используется, если клиент не передал размер или частоту. Обычно Beam создаёт экран точно по настройкам клиента.</p>
+          <h3 class="h5">Поведение во время сеанса</h3>
+          <div class="form-check form-switch mb-2"><input id="virtualPrimary" v-model="settings.virtual_display_primary" type="checkbox" class="form-check-input" :disabled="settings.virtual_display_only"><label for="virtualPrimary" class="form-check-label">Делать виртуальный экран основным</label></div>
+          <p class="form-text">Игры и новые окна смогут открываться на виртуальном экране. После завершения приложения возвращается прежний основной экран.</p>
+          <div class="form-check form-switch mb-2"><input id="virtualOnly" v-model="settings.virtual_display_only" type="checkbox" class="form-check-input"><label for="virtualOnly" class="form-check-label">Отключать физические экраны на время виртуального сеанса</label></div>
+          <p class="form-text mb-3">Физические экраны включатся обратно после завершения приложения. Если они нужны человеку за компьютером, оставьте этот режим выключенным.</p>
           <div class="form-check form-switch mb-2"><input id="headlessMode" v-model="headless" type="checkbox" class="form-check-input"><label for="headlessMode" class="form-check-label">Использовать виртуальный экран для клиентов с управлением, даже если выбран физический</label></div>
           <div class="form-check form-switch mb-2"><input id="isolatedMode" v-model="isolated" type="checkbox" class="form-check-input"><label for="isolatedMode" class="form-check-label">Изолировать виртуальный экран от физических</label></div>
           <p class="form-text mb-4">По умолчанию оба режима выключены. Изоляция размещает виртуальный экран отдельно, справа внизу от остальных экранов, чтобы курсор оставался в сеансе.</p>
+          <hr class="my-4">
+          <h3 class="h5">Выбранный физический экран</h3>
+          <label for="physicalPreparation" class="form-label">Во время подключения</label>
+          <select id="physicalPreparation" class="form-select mb-3" v-model="settings.dd_configuration_option">
+            <option value="disabled">Сохранить настройки Windows</option>
+            <option value="verify_only">Проверить доступность экрана</option>
+            <option value="ensure_active">Включить выбранный экран</option>
+            <option value="ensure_primary">Сделать выбранный экран основным</option>
+            <option value="ensure_only_display">Оставить включённым только выбранный экран</option>
+          </select>
+          <fieldset :disabled="settings.dd_configuration_option === 'disabled'">
+            <div class="row g-3 mb-3">
+              <div class="col-md-6"><label for="physicalResolution" class="form-label">Разрешение</label><select id="physicalResolution" class="form-select" v-model="settings.dd_resolution_option"><option value="disabled">Сохранить текущее</option><option value="auto">По настройкам клиента</option><option value="manual">Указать вручную</option></select>
+                <input v-if="settings.dd_resolution_option === 'manual'" class="form-control mt-2" aria-label="Разрешение физического экрана" placeholder="1920x1080" pattern="[0-9]{3,5}x[0-9]{3,5}" v-model="settings.dd_manual_resolution" required></div>
+              <div class="col-md-6"><label for="physicalRefresh" class="form-label">Частота, Гц</label><select id="physicalRefresh" class="form-select" v-model="settings.dd_refresh_rate_option"><option value="disabled">Сохранить текущую</option><option value="auto">По настройкам клиента</option><option value="manual">Указать вручную</option></select>
+                <input v-if="settings.dd_refresh_rate_option === 'manual'" class="form-control mt-2" aria-label="Частота физического экрана" type="number" min="1" max="1000" step="0.001" v-model="settings.dd_manual_refresh_rate" required></div>
+            </div>
+          </fieldset>
+          <p class="form-text">Изменение разрешения и частоты по клиенту требует включённой оптимизации игр в клиенте (SOPS). Windows применяет только режимы, поддерживаемые монитором.</p>
+          <div class="form-check form-switch mb-3"><input id="restoreOnDisconnect" v-model="settings.dd_config_revert_on_disconnect" type="checkbox" class="form-check-input"><label for="restoreOnDisconnect" class="form-check-label">Восстанавливать настройки после отключения последнего клиента</label></div>
           <button class="btn btn-primary" :disabled="busy || loading">Сохранить настройки экранов</button>
         </form>
       </section>
@@ -76,7 +101,7 @@ import Navbar from './Navbar.vue'
 const app = createApp({
   components: { Navbar },
   data: () => ({ displays: [], virtual: {}, activeDisplay: '', width: 1920, height: 1080, fps: 60,
-    headless: false, isolated: false, loading: false, loaded: false, busy: false, saved: false, error: '' }),
+    settings: {}, headless: false, isolated: false, loading: false, loaded: false, busy: false, saved: false, error: '' }),
   created() { this.load() },
   computed: {
     mapViewBox() {
@@ -95,7 +120,7 @@ const app = createApp({
         if (!response.ok || !result.status) throw new Error('Не удалось получить экраны')
         this.displays = result.displays; this.virtual = result.virtual; this.activeDisplay = result.active_display
         ;[this.width, this.height, this.fps] = result.settings.fallback_mode.split('x').map(Number)
-        this.headless = result.settings.headless_mode; this.isolated = result.settings.isolated_virtual_display_option
+        this.settings = result.settings; this.headless = result.settings.headless_mode; this.isolated = result.settings.isolated_virtual_display_option
         this.loaded = true
       } catch (e) { this.error = e.message } finally { this.loading = false }
     },
@@ -104,7 +129,7 @@ const app = createApp({
       try {
         const response = await fetch('./api/beam/screens', { credentials: 'include', method: 'POST',
           headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-            fallback_mode: `${this.width}x${this.height}x${this.fps}`, headless_mode: this.headless,
+            ...this.settings, dd_manual_refresh_rate: String(this.settings.dd_manual_refresh_rate), fallback_mode: `${this.width}x${this.height}x${this.fps}`, headless_mode: this.headless,
             isolated_virtual_display_option: this.isolated
           }) })
         const result = await response.json()

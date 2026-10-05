@@ -117,7 +117,7 @@ namespace beam::users {
       nlohmann::json root {
         {"version", 1},
         {"secret", secret},
-        {"notify", {{"beam", notify.beam}, {"moonlight", notify.moonlight}}},
+        {"notify", {{"beam", notify.beam}, {"moonlight", notify.moonlight}, {"connected", notify.connected}, {"disconnected", notify.disconnected}}},
         {"moonlight", moonlight},
         {"users", std::move(users)},
       };
@@ -175,6 +175,8 @@ namespace beam::users {
         if (const auto it = root.find("notify"); it != root.end() && it->is_object()) {
           notify.beam = it->value("beam", true);
           notify.moonlight = it->value("moonlight", true);
+          notify.connected = it->value("connected", true);
+          notify.disconnected = it->value("disconnected", true);
         }
         for (const auto &node : root.value("users", nlohmann::json::array())) {
           user_t user;

@@ -11,6 +11,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -933,14 +934,22 @@ namespace confighttp {
       const auto found = vars.find(key);
       return found == vars.end() ? fallback : found->second;
     };
-    const auto enabled = [&](const std::string &key) {
-      const auto value = setting(key, "disabled");
+    const auto enabled = [&](const std::string &key, bool fallback = false) {
+      const auto value = setting(key, fallback ? "enabled" : "disabled");
       return value == "enabled" || value == "true" || value == "1";
     };
     output_tree["settings"] = {
       {"fallback_mode", setting("fallback_mode", "1920x1080x60")},
       {"headless_mode", enabled("headless_mode")},
       {"isolated_virtual_display_option", enabled("isolated_virtual_display_option")},
+      {"virtual_display_primary", enabled("virtual_display_primary", true)},
+      {"virtual_display_only", enabled("virtual_display_only")},
+      {"dd_configuration_option", setting("dd_configuration_option", "disabled")},
+      {"dd_resolution_option", setting("dd_resolution_option", "auto")},
+      {"dd_refresh_rate_option", setting("dd_refresh_rate_option", "auto")},
+      {"dd_manual_resolution", setting("dd_manual_resolution", "1920x1080")},
+      {"dd_manual_refresh_rate", setting("dd_manual_refresh_rate", "60")},
+      {"dd_config_revert_on_disconnect", enabled("dd_config_revert_on_disconnect")},
     };
     send_response(response, output_tree);
   }
@@ -970,6 +979,33 @@ namespace confighttp {
       const bool headless = input.at("headless_mode").get<bool>();
       const bool isolated = input.at("isolated_virtual_display_option").get<bool>();
       auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
+      // Validate all new values before writing any of the configuration.
+      for (const auto &key : {"virtual_display_primary", "virtual_display_only", "dd_config_revert_on_disconnect"}) {
+        if (input.contains(key)) vars[key] = input.at(key).get<bool>() ? "enabled" : "disabled";
+      }
+      const auto enum_setting = [&](const char *key, const std::vector<std::string> &allowed) {
+        if (!input.contains(key)) return;
+        const auto value = input.at(key).get<std::string>();
+        if (std::find(allowed.begin(), allowed.end(), value) == allowed.end()) throw std::invalid_argument("Некорректная настройка экрана");
+        vars[key] = value;
+      };
+      enum_setting("dd_configuration_option", {"disabled", "verify_only", "ensure_active", "ensure_primary", "ensure_only_display"});
+      enum_setting("dd_resolution_option", {"disabled", "auto", "manual"});
+      enum_setting("dd_refresh_rate_option", {"disabled", "auto", "manual"});
+      if (input.contains("dd_manual_resolution")) {
+        const auto value = input.at("dd_manual_resolution").get<std::string>();
+        std::smatch match;
+        if (!std::regex_match(value, match, std::regex("^([0-9]{3,5})x([0-9]{3,5})$")) ||
+            std::stoi(match[1]) < 320 || std::stoi(match[1]) > 16384 || std::stoi(match[2]) < 200 || std::stoi(match[2]) > 16384)
+          throw std::invalid_argument("Недопустимое разрешение физического экрана");
+        vars["dd_manual_resolution"] = value;
+      }
+      if (input.contains("dd_manual_refresh_rate")) {
+        const auto value = input.at("dd_manual_refresh_rate").get<std::string>();
+        if (!std::regex_match(value, std::regex("^[0-9]{1,4}(\\.[0-9]{1,3})?$")) || std::stod(value) < 1 || std::stod(value) > 1000)
+          throw std::invalid_argument("Недопустимая частота физического экрана");
+        vars["dd_manual_refresh_rate"] = value;
+      }
       vars["fallback_mode"] = mode;
       vars["headless_mode"] = headless ? "enabled" : "disabled";
       vars["isolated_virtual_display_option"] = isolated ? "enabled" : "disabled";
@@ -1062,7 +1098,7 @@ namespace confighttp {
       return;
     }
     const auto settings = beam::users::notifications();
-    send_response(response, {{"status", true}, {"notifications", {{"beam", settings.beam}, {"moonlight", settings.moonlight}}}});
+    send_response(response, {{"status", true}, {"notifications", {{"beam", settings.beam}, {"moonlight", settings.moonlight}, {"connected", settings.connected}, {"disconnected", settings.disconnected}}}});
   }
 
   /**
@@ -1075,9 +1111,11 @@ namespace confighttp {
     }
     try {
       const auto input = nlohmann::json::parse(request->content.string());
-      beam::users::notifications_t settings;
+      auto settings = beam::users::notifications();
       settings.beam = input.at("beam").get<bool>();
       settings.moonlight = input.at("moonlight").get<bool>();
+      settings.connected = input.value("connected", settings.connected);
+      settings.disconnected = input.value("disconnected", settings.disconnected);
       beam::users::set_notifications(settings);
       send_response(response, {{"status", true}});
     } catch (const std::exception &e) {

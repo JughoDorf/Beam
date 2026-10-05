@@ -254,12 +254,16 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
             freezeUpdates = false;
             managerBinder.startPolling(new ComputerManagerListener() {
                 @Override
+                public void notifyComputerRemoved(final ComputerDetails details) {
+                    PcView.this.runOnUiThread(() -> removeComputerFromView(details));
+                }
+                @Override
                 public void notifyComputerUpdated(final ComputerDetails details) {
                     if (!freezeUpdates) {
                         PcView.this.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                updateComputer(details);
+                                if (managerBinder != null && managerBinder.getComputer(details.uuid) != null) updateComputer(details);
                             }
                         });
 
@@ -694,7 +698,10 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
     
     private void removeComputer(ComputerDetails details) {
         managerBinder.removeComputer(details);
+        removeComputerFromView(details);
+    }
 
+    private void removeComputerFromView(ComputerDetails details) {
         new DiskAssetLoader(this).deleteAssetsForComputer(details.uuid);
 
         // Delete hidden games preference value

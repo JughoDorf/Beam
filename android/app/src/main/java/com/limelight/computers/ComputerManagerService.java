@@ -59,6 +59,50 @@ public class ComputerManagerService extends Service {
 
     private IdentityManager idManager;
     private final LinkedList<PollingTuple> pollingTuples = new LinkedList<>();
+    private final android.os.Handler reconcileHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.Set<String> replacedHosts = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<String, Boolean>());
+    private final java.util.concurrent.atomic.AtomicBoolean reconcileQueued = new java.util.concurrent.atomic.AtomicBoolean();
+
+    private void persistComputerIfCurrent(ComputerDetails details) {
+        synchronized (dbManager) {
+            // A late poll must never resurrect a replaced row.
+            if (!replacedHosts.contains(details.uuid)) dbManager.updateComputer(details);
+        }
+    }
+
+    private void queueHostReconciliation() {
+        if (!reconcileQueued.compareAndSet(false, true)) return;
+        reconcileHandler.post(() -> {
+            reconcileQueued.set(false);
+            if (!getLocalDatabaseReference()) return;
+            try {
+                java.util.List<ComputerDetails> removed = new java.util.ArrayList<>();
+                synchronized (pollingTuples) {
+                    java.util.List<PollingTuple> tuples = new java.util.ArrayList<>(pollingTuples);
+                    for (PollingTuple current : tuples) {
+                        ComputerDetails authenticated = new ComputerDetails();
+                        authenticated.update(current.computer);
+                        if (authenticated.state != ComputerDetails.State.ONLINE || authenticated.serverCert == null) continue;
+                        for (PollingTuple old : tuples) {
+                            if (old == current || !pollingTuples.contains(old)) continue;
+                            if (!com.limelight.beam.BeamHostIdentity.supersedes(old.computer, authenticated)) continue;
+                            synchronized (dbManager) {
+                                replacedHosts.add(old.computer.uuid);
+                                dbManager.deleteComputer(old.computer);
+                            }
+                            if (old.thread != null) { old.thread.interrupt(); old.thread = null; }
+                            pollingTuples.remove(old);
+                            com.limelight.beam.BeamProfiles.migrateHost(ComputerManagerService.this, old.computer.uuid, authenticated.uuid);
+                            removed.add(old.computer);
+                        }
+                    }
+                }
+                for (ComputerDetails old : removed) {
+                    if (listener != null) listener.notifyComputerRemoved(old);
+                }
+            } finally { releaseLocalDatabaseReference(); }
+        });
+    }
     private ComputerManagerListener listener = null;
     private final AtomicInteger activePolls = new AtomicInteger(0);
     private boolean pollingActive = false;
@@ -133,7 +177,7 @@ public class ComputerManagerService extends Service {
             // write to the DB without doing this first, we can overwrite our existing data.
             if (existingComputer != null) {
                 existingComputer.update(details);
-                dbManager.updateComputer(existingComputer);
+                persistComputerIfCurrent(existingComputer);
             }
             else {
                 try {
@@ -148,14 +192,15 @@ public class ComputerManagerService extends Service {
                     }
                 } catch (UnknownHostException ignored) {}
 
-                dbManager.updateComputer(details);
+                persistComputerIfCurrent(details);
             }
         }
 
         // Don't call the listener if this is a failed lookup of a new PC
-        if ((!newPc || details.state == ComputerDetails.State.ONLINE) && listener != null) {
+        if (!replacedHosts.contains(details.uuid) && (!newPc || details.state == ComputerDetails.State.ONLINE) && listener != null) {
             listener.notifyComputerUpdated(details);
         }
+        queueHostReconciliation();
 
         releaseLocalDatabaseReference();
         return true;

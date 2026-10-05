@@ -1,4 +1,5 @@
 #include "computermanager.h"
+#include "beamhostidentity.h"
 #include "boxartmanager.h"
 #include "nvhttp.h"
 #include "nvpairingmanager.h"
@@ -318,6 +319,9 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
     // while quitting, however this is a one time signal - additional
     // requests would not be aborted and block termination.
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, &ComputerManager::handleAboutToQuit);
+    connect(this, &ComputerManager::pairingCompleted, this, [this](NvComputer* computer, const QString& error) {
+        if (error.isEmpty()) handleComputerStateChanged(computer);
+    });
 }
 
 ComputerManager::~ComputerManager()
@@ -361,6 +365,9 @@ ComputerManager::~ComputerManager()
     for (ComputerPollingEntry* entry : std::as_const(m_PollEntries)) {
         delete entry;
     }
+
+    for (auto* entry : std::as_const(m_ReplacedPollEntries)) delete entry;
+    for (auto* computer : std::as_const(m_ReplacedHosts)) delete computer;
 
     // Destroy all NvComputer objects now that polling is halted
     for (NvComputer* computer : std::as_const(m_KnownHosts)) {
@@ -619,6 +626,12 @@ void ComputerManager::saveHost(NvComputer *computer)
 
 void ComputerManager::handleComputerStateChanged(NvComputer* computer)
 {
+    {
+        QReadLocker lock(&m_Lock);
+        // Late events from a replaced identity must not bring its card back.
+        if (!m_KnownHosts.values().contains(computer)) return;
+    }
+    reconcileHosts();
     emit computerStateChanged(computer);
 
     if (computer->pendingQuit && computer->currentGameId == 0) {
@@ -628,6 +641,42 @@ void ComputerManager::handleComputerStateChanged(NvComputer* computer)
 
     // Save updates to this host
     saveHost(computer);
+}
+
+void ComputerManager::reconcileHosts()
+{
+    bool changed = false;
+    {
+        QWriteLocker lock(&m_Lock);
+        const auto hosts = m_KnownHosts.values();
+        for (auto* replacement : hosts) {
+            NvComputer current;
+            { QReadLocker hostLock(&replacement->lock); current = *replacement; }
+            // Require a new, independently pinned login before retiring an old identity.
+            if (!current.isBeamServer || current.state != NvComputer::CS_ONLINE ||
+                current.pairState != NvComputer::PS_PAIRED || current.serverCert.isNull()) continue;
+            for (auto* previous : hosts) {
+                if (previous == replacement || !m_KnownHosts.contains(previous->uuid)) continue;
+                NvComputer old;
+                { QReadLocker hostLock(&previous->lock); old = *previous; }
+                if (old.state != NvComputer::CS_OFFLINE ||
+                    !beamSameHost(old.macAddress, current.macAddress,
+                        {old.localAddress, old.manualAddress, old.ipv6Address},
+                        {current.localAddress, current.manualAddress, current.ipv6Address, current.activeAddress})) continue;
+                if (old.hasCustomName && !current.hasCustomName) {
+                    QWriteLocker hostLock(&replacement->lock);
+                    replacement->name = old.name; replacement->hasCustomName = true;
+                }
+                auto* entry = m_PollEntries.take(old.uuid);
+                if (entry) { entry->interrupt(); m_ReplacedPollEntries.append(entry); }
+                m_KnownHosts.remove(old.uuid);
+                m_ReplacedHosts.append(previous);
+                qInfo() << "Replaced reinstalled Beam host" << old.uuid << "with" << current.uuid;
+                changed = true;
+            }
+        }
+    }
+    if (changed) saveHosts();
 }
 
 QVector<NvComputer*> ComputerManager::getComputers()

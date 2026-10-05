@@ -35,9 +35,9 @@ namespace beam::connections {
       sessions_.insert_or_assign(session, name);
     }
 
-    void remove(const void *session) {
+    bool remove(const void *session) {
       std::lock_guard lock(mutex_);
-      sessions_.erase(session);
+      return sessions_.erase(session) != 0;
     }
 
     std::vector<std::string> snapshot() const {

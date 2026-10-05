@@ -36,6 +36,7 @@ namespace rtsp_stream {
 
     std::string device_name;
     std::string beam_user;  ///< Account assigned by password login or Moonlight PIN pairing.
+    bool beam_moonlight = false;
     std::string unique_id;
     crypto::PERM perm;
 
