@@ -56,7 +56,7 @@ Var NewAccounts
 Var AdminPasswordSet
 
 !define MUI_WELCOMEPAGE_TITLE "Установка сервера Beam ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ к рабочему столу по локальной сети и VPN.$\r$\n$\r$\nСервер Beam ставится на компьютер, к которому подключаются. Клиент устанавливается отдельно программой BeamClientSetup.$\r$\n$\r$\nНажмите «Далее», чтобы продолжить."
+!define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ к рабочему столу по локальной сети, VPN и интернету.$\r$\n$\r$\nСервер Beam ставится на компьютер, к которому подключаются. Для прямого интернет-доступа настройте роутер в разделе «Интернет» веб-панели Beam. Клиент устанавливается отдельно программой BeamClientSetup.$\r$\n$\r$\nНажмите «Далее», чтобы продолжить."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY

@@ -5,12 +5,57 @@ The standard fixture owns 47000/46995/47001/47100 and has UPnP disabled.
 """
 import json
 import os
+import subprocess
+import time
 from pathlib import Path
 import moonlight_accounts as fixture
 
 root = Path(os.environ['BEAM_TEST_ROOT']).resolve()
 conf = root / 'server/config/sunshine.conf'
 process = None
+
+def windows_hostname_login():
+    """Exercise the shipping Windows client against localhost DNS and a real server.
+
+    Optional: prepare BEAM_TEST_ROOT/client as a fresh portable runtime. Never use
+    an installed client: the portable marker and empty settings are required.
+    """
+    client = root / 'client/Beam.exe'
+    if not client.is_file():
+        return
+    assert (client.parent / 'portable.dat').is_file(), 'Only a disposable portable client is allowed'
+    settings = client.parent / 'Beam/Beam.ini'
+    assert not settings.exists(), 'Hostname login needs a fresh disposable client identity'
+    previous = fixture.api('clients/list')['named_certs']
+    before_viewers = sum(c.get('beam_user') == 'internet-viewer' for c in previous)
+    env = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'BEAM_PASSWORD': 'Disposable-Viewer-Only'}
+    with (root / 'client-hostname-login.log').open('wb') as log:
+        peer = subprocess.Popen([str(client), 'pair', 'localhost:47000', '--user', 'internet-viewer'],
+                                cwd=client.parent, env=env, stdout=log, stderr=log)
+        try:
+            deadline = time.monotonic() + 35
+            while time.monotonic() < deadline:
+                saved = settings.read_text(encoding='utf-8', errors='replace') if settings.is_file() else ''
+                certificate_saved = 'srvcert=@ByteArray(' in saved or 'srvcert="@ByteArray(' in saved
+                if 'manualaddress=localhost' in saved and 'beamuser=internet-viewer' in saved and certificate_saved:
+                    break
+                assert peer.poll() is None, 'Windows client exited before saving hostname login'
+                time.sleep(.2)
+            else:
+                raise AssertionError('Windows hostname login timed out; inspect client-hostname-login.log')
+            registered = fixture.api('clients/list')['named_certs']
+            fixture.check(len(registered) == len(previous) + 1 and
+                          sum(c.get('beam_user') == 'internet-viewer' for c in registered) == before_viewers + 1,
+                          'Shipping Windows client authenticates via DNS hostname with the viewer account')
+            fixture.check('manualaddress=localhost' in saved and 'manualport=47000' in saved,
+                          'Windows keeps the DNS hostname and custom port instead of replacing them with an IP')
+        finally:
+            if peer.poll() is None:
+                peer.terminate(); peer.wait(10)
+    result = subprocess.run([str(client), 'list', 'localhost:47000', '--verbose'], cwd=client.parent,
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25)
+    (root / 'client-hostname-reconnect.log').write_bytes(result.stdout + result.stderr)
+    fixture.check(result.returncode == 0, 'Windows reconnects by hostname using the saved certificate')
 
 try:
     process = fixture.start()
@@ -52,6 +97,7 @@ try:
     fixture.check(info.findtext('BeamUser') == 'internet-viewer' and info.findtext('BeamControl') == '0',
                   'Viewer account permissions still apply')
     fixture.check(peer.device('/beam/mode?view=0').get('status_code') == '403', 'Viewer cannot enable control')
+    windows_hostname_login()
     output = os.environ.get('BEAM_INTERNET_RESULTS')
     if output: Path(output).write_text(json.dumps(fixture.RESULTS, ensure_ascii=False, indent=2), encoding='utf-8')
 finally:

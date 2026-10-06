@@ -2,7 +2,7 @@
 # Stage and build independent Beam 2.0 server and client installers.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-VERSION="${VERSION:-2.0.11}"
+VERSION="${VERSION:-$(sed -n 's/^project(Beam VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)}"
 BUILD=cmake-build-release
 CLIENT="${CLIENT:-$(cd .. && pwd)/client/build/deploy-x64-release}"
 STAGE="$(pwd)/$BUILD/beam2-stage"

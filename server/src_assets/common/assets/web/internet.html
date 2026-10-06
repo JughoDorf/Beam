@@ -42,6 +42,7 @@
             <dt class="col-sm-5">Адрес роутера в интернете</dt><dd class="col-sm-7 text-break">{{ router.external_address || 'Пока неизвестен' }}</dd>
             <dt class="col-sm-5">Порты сеанса</dt><dd class="col-sm-7">{{ mappingText }}</dd>
           </dl>
+          <p class="small text-body-secondary">Отображаются правила UPnP. Ручная переадресация может не отображаться в этой проверке.</p>
           <div v-if="router.address_type === 'shared' || router.address_type === 'private'" class="alert alert-info">
             {{ router.address_type === 'shared' ? 'Роутер сообщает адрес из диапазона CGNAT.' : 'Роутер сообщает частный адрес: возможен ещё один роутер или NAT провайдера.' }}
             Проброса портов на этом роутере может быть недостаточно. Используйте доступный IPv6 или вашу сеть Tailscale, ZeroTier, WireGuard либо Radmin VPN.
@@ -51,8 +52,8 @@
         </section></div>
         <div class="col-lg-6"><section class="card card-body h-100">
           <h2 class="h4">Адрес для клиента</h2>
-          <label for="internetHost" class="form-label">Внешний IP, IPv6 или имя DDNS</label>
-          <input id="internetHost" class="form-control" type="text" v-model="host" placeholder="Введите адрес этого компьютера" autocomplete="off">
+          <label for="internetHost" class="form-label">Внешний IP, IPv6, имя KeenDNS или другого DDNS</label>
+          <input id="internetHost" class="form-control" type="text" v-model="host" placeholder="Например, mybeam.keenetic.link" autocomplete="off" spellcheck="false">
           <div v-if="host.trim() && !endpoint" class="text-danger small mt-1">Введите IP или имя компьютера без порта и https://.</div>
           <div class="form-text mb-3">Внешний адрес роутера или DNS-имя, настроенное на нём. Для VPN введите VPN-адрес компьютера. Это поле помогает составить адрес и не меняет настройки сервера.</div>
           <div class="d-flex flex-wrap align-items-center gap-2">
@@ -66,6 +67,22 @@
           <p class="text-body-secondary">Если UPnP недоступен, направьте эти порты на локальный адрес компьютера с Beam. На Keenetic используйте раздел переадресации портов.</p>
           <div class="table-responsive"><table class="table mb-0"><thead><tr><th>Протокол</th><th>Порт</th><th>Назначение</th><th>UPnP</th></tr></thead>
             <tbody><tr v-for="port in ports" :key="port.protocol + port.port"><td>{{ port.protocol }}</td><td>{{ port.port }}</td><td>{{ port.purpose }}</td><td>{{ mapped(port) }}</td></tr></tbody></table></div>
+        </section></div>
+        <div class="col-12"><section class="card card-body">
+          <h2 class="h4">Подключение через Keenetic / KeenDNS</h2>
+          <p class="text-body-secondary">Постоянное имя помогает подключаться при смене внешнего IP. Видео и звук передаются напрямую между вашими устройствами.</p>
+          <ol class="mb-3">
+            <li class="mb-2">В роутере откройте «Сетевые правила → Доменное имя → KeenDNS», зарегистрируйте имя и выберите <strong>«Прямой доступ»</strong>. Провайдер должен выдать публичный («белый») IPv4. Динамический адрес тоже подходит.</li>
+            <li class="mb-2">Закрепите локальный IP компьютера с Beam. Разрешите UPnP на роутере и сохраните его включение здесь либо вручную переадресуйте указанные выше TCP/UDP-порты на этот компьютер, сохранив номера портов.</li>
+            <li>После применения настроек введите имя KeenDNS в поле «Адрес для клиента», скопируйте адрес с портом и добавьте компьютер в Beam или Moonlight. Пароль и PIN относятся к пользователям Beam.</li>
+          </ol>
+          <div class="alert alert-warning mb-3"><strong>Режим KeenDNS «Через облако» не передаёт сеанс Beam.</strong> Он обслуживает HTTP/HTTPS, а для видео, звука и управления нужен UDP. При «сером» IP используйте доступный IPv6 или уже настроенный VPN.</div>
+          <p class="small mb-0"><a href="https://support.keenetic.ua/4g/kn-1211/en/15882-dns-service.html" target="_blank" rel="noopener noreferrer">Режимы KeenDNS в документации Keenetic</a></p>
+        </section></div>
+        <div class="col-12"><section class="card card-body">
+          <h2 class="h4">Проверить подключение из другой сети</h2>
+          <p class="mb-2">На телефоне выключите Wi-Fi и подключитесь через мобильный интернет. Добавьте адрес сервера с портом, войдите или выполните PIN-сопряжение, затем запустите экран и проверьте видео, звук и управление с учётом прав пользователя.</p>
+          <p class="text-body-secondary mb-0">Успешный вход проверяет TCP, но ещё не подтверждает работу UDP-потока. Если вход работает, а экран не запускается, проверьте три UDP-порта в таблице и брандмауэр компьютера. Отключать брандмауэр целиком не требуется.</p>
         </section></div>
       </div>
       <p class="text-body-secondary small mt-4">Без службы связи и ретранслятора Beam не может гарантировать прямой маршрут из любой сети. Качество сеанса зависит от задержки, скорости исходящего интернета сервера и потерь пакетов.</p>

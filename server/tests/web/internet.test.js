@@ -5,6 +5,9 @@ import { connectionAddress } from '../../src_assets/common/assets/web/internet-a
 for (const [host, port, expected] of [
   [' 192.168.100.10 ', 49000, '192.168.100.10:49000'],
   ['my-pc.example.net', 47000, 'my-pc.example.net:47000'],
+  ['mybeam.keenetic.link', 49000, 'mybeam.keenetic.link:49000'],
+  ['home.keenetic.pro', 47000, 'home.keenetic.pro:47000'],
+  ['HOME.keenetic.name', 49000, 'HOME.keenetic.name:49000'],
   ['100.90.80.70', 49000, '100.90.80.70:49000'],
   ['2001:db8::1', 49000, '[2001:db8::1]:49000'],
   ['[2001:db8::1]', 47000, '[2001:db8::1]:47000'],
