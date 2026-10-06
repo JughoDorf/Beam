@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 # todo - set this conditionally
 
 # Beam: the Beam remote desktop server, built on Beam (itself a fork of Sunshine)
-project(Beam VERSION 2.0.12
+project(Beam VERSION 2.0.13
         DESCRIPTION "Beam remote desktop server"
         HOMEPAGE_URL "")
 
@@ -62,6 +62,15 @@ include(${CMAKE_MODULE_PATH}/compile_definitions/common.cmake)
 
 # target definitions
 include(${CMAKE_MODULE_PATH}/targets/common.cmake)
+if(WIN32)
+    target_link_libraries(sunshine bcrypt advapi32 shell32)
+    add_executable(beam-easytier-host "${CMAKE_SOURCE_DIR}/../common/easytier/host.cpp")
+    target_compile_features(beam-easytier-host PRIVATE cxx_std_17)
+    target_link_libraries(beam-easytier-host bcrypt advapi32 shell32 iphlpapi)
+    if(MINGW)
+        target_link_options(beam-easytier-host PRIVATE -municode -static -static-libgcc -static-libstdc++)
+    endif()
+endif()
 
 # packaging
 include(${CMAKE_MODULE_PATH}/packaging/common.cmake)

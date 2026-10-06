@@ -1,0 +1,43 @@
+--- a/easytier/src/rpc_service/api.rs
++++ b/easytier/src/rpc_service/api.rs
+@@ -68,7 +68,12 @@
+ impl<T: TunnelListener + 'static> ApiRpcServer<T> {
+     pub fn from_tunnel(tunnel: T, instance_manager: Arc<NetworkInstanceManager>) -> Self {
+         let rpc_server = StandAloneServer::new(tunnel);
+-        register_api_rpc_service(&instance_manager, rpc_server.registry(), None);
++        // Beam uses the local portal only to read its peer table. Network
++        // configuration and credentials stay in the protected Beam profile.
++        rpc_server.registry().register(
++            PeerManageRpcServer::new(PeerManageRpcService::new(instance_manager.clone())),
++            "",
++        );
+         Self {
+             rpc_server,
+             protected_tcp_port: None,
+--- a/easytier/src/rpc_service/peer_manage.rs
++++ b/easytier/src/rpc_service/peer_manage.rs
+@@ -35,6 +35,12 @@
+             .get_peer_manage_service()
+             .list_peer(ctrl, req)
+             .await
++            .map(|mut response| {
++                if let Some(info) = response.my_info.as_mut() {
++                    info.config.clear();
++                }
++                response
++            })
+     }
+ 
+     async fn list_public_ipv6_info(
+@@ -112,5 +118,11 @@
+             .get_peer_manage_service()
+             .show_node_info(ctrl, req)
+             .await
++            .map(|mut response| {
++                if let Some(info) = response.node_info.as_mut() {
++                    info.config.clear();
++                }
++                response
++            })
+     }
+ }

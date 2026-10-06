@@ -1,0 +1,55 @@
+#include "runtime_windows.h"
+#include <chrono>
+#include <thread>
+
+using namespace beam::easytier;
+int wmain(int argc, wchar_t **argv) {
+  if (argc != 3) return 2;
+  const fs::path directory = fs::path(argv[1]).parent_path();
+  try {
+    Handle lock(CreateFileW((directory / "host.lock").c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr));
+    if (lock.value == INVALID_HANDLE_VALUE) return 3;
+    const auto profile = parse(read(directory / "profile", 4096));
+    Handle parent(OpenProcess(SYNCHRONIZE, FALSE, number(std::string(argv[2], argv[2] + wcslen(argv[2])), 1, INT_MAX)));
+    if (!parent.value) throw std::runtime_error("Cannot track Beam lifetime");
+    const auto module = executable_directory();
+    if (!module_verified(module)) throw std::runtime_error("EasyTier module checksum mismatch");
+    write(directory / "core.toml", toml(profile));
+    Handle job(CreateJobObjectW(nullptr, nullptr));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits {};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job.value || !SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof limits))
+      throw std::runtime_error("Cannot create EasyTier job");
+    const auto rpc = L"127.0.0.1:" + std::to_wstring(profile.rpc);
+    if (WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT || fs::exists(directory / "stop")) return 0;
+    write(directory / "status.json", "{\"running\":true,\"ready\":false}");
+    Handle core(spawn(module / "easytier-core.exe", L"--disable-env-parsing --config-file " + quote((directory / "core.toml").wstring()) + L" --rpc-portal " + rpc, job.value));
+    const auto started = std::chrono::steady_clock::now();
+    while (WaitForSingleObject(parent.value, 0) == WAIT_TIMEOUT && !fs::exists(directory / "stop")) {
+      if (WaitForSingleObject(core.value, 0) != WAIT_TIMEOUT) {
+        write(directory / "status.json", "{\"running\":false,\"error\":\"EasyTier stopped. Check administrator rights and virtual adapter availability.\"}");
+        return 4;
+      }
+      SECURITY_ATTRIBUTES attributes {sizeof(attributes), nullptr, TRUE};
+      Handle output(CreateFileW((directory / "peer.tmp").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_ALWAYS, 0, nullptr));
+      Handle cli(spawn(module / "easytier-cli.exe", L"--rpc-portal " + rpc + L" --instance-name Beam --output json peer", job.value, output.value));
+      const bool queried = WaitForSingleObject(cli.value, 2500) == WAIT_OBJECT_0;
+      if (!queried) TerminateProcess(cli.value, 1);
+      DWORD code = 1; GetExitCodeProcess(cli.value, &code);
+      const auto info = queried && code == 0 ? read(directory / "peer.tmp") : "null";
+      const bool ready = info != "null" && adapter_ready(info) && info.find(profile.subnet.substr(0, profile.subnet.size() - 1)) != std::string::npos;
+      // A client may need time to reach its bootstrap node before DHCP completes.
+      if (!ready && std::chrono::steady_clock::now() - started > std::chrono::seconds(profile.server ? 20 : 90)) {
+        write(directory / "status.json", "{\"running\":false,\"error\":\"Virtual adapter unavailable or local RPC port busy. Check administrator rights.\"}"); return 5;
+      }
+      write(directory / "status.json", "{\"running\":true,\"ready\":" + std::string(ready ? "true" : "false") + ",\"peers\":" + info + "}");
+      for (int i = 0; i < 30 && WaitForSingleObject(parent.value, 0) == WAIT_TIMEOUT && !fs::exists(directory / "stop"); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    write(directory / "status.json", "{\"running\":false}");
+    return 0;
+  } catch (...) {
+    try { write(directory / "status.json", "{\"running\":false,\"error\":\"Cannot start EasyTier. Check the module, profile and administrator rights.\"}"); } catch (...) {}
+    return 1;
+  }
+}

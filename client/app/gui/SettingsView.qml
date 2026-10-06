@@ -100,6 +100,18 @@ Flickable {
         width: settingsPage.singleColumn ? settingsPage.width : settingsPage.width / 2
         spacing: 15
 
+        Button {
+            text: qsTr("Интернет через EasyTier")
+            visible: Qt.platform.os === "windows"
+            onClicked: easyTierDialog.open()
+        }
+        BeamEasyTierDialog {
+            id: easyTierDialog
+            parent: Overlay.overlay
+            viewportWidth: settingsPage.width
+            viewportHeight: settingsPage.height
+        }
+
         // Beam: these settings belong to the mode chosen on the main screen
         Label {
             width: (parent.width - (parent.leftPadding + parent.rightPadding))

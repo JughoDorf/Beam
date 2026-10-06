@@ -10,6 +10,7 @@
 **/.vs/
 *.log
 *.patch
+!common/easytier/*.patch
 *.bundle
 *.zip
 *.7z

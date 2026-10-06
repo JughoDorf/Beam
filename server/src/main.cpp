@@ -23,6 +23,7 @@
 #include "uuid.h"
 #include "video.h"
 #include "src/beam/users.h"
+#include "src/beam/easytier.h"
 
 #ifdef _WIN32
   #include "platform/windows/misc.h"
@@ -347,6 +348,7 @@ int main(int argc, char *argv[]) {
 
   // Beam: user accounts before the devices logged in as them are loaded (their rights come from the users)
   beam::users::load();
+  beam::easytier::Lifetime easytier_lifetime;
 
   // If any of the following fail, we log an error and continue event though sunshine will not function correctly.
   // This allows access to the UI to fix configuration problems or view the logs.

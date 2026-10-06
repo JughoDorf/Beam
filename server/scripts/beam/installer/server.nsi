@@ -434,6 +434,9 @@ Section "Uninstall"
 
     nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Server"'
     Pop $0
+    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam EasyTier Server"'
+    Pop $0
+    RMDir /r "$INSTDIR\Server\easytier"
 
     Call un.RemoveVirtualDisplay
 

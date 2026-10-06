@@ -13,6 +13,7 @@
       <button v-if="error" class="btn btn-outline-primary align-self-start mt-2" @click="load">Повторить</button></div>
     <template v-else>
       <div class="row g-4">
+        <div class="col-12"><easy-tier></easy-tier></div>
         <div class="col-lg-6"><section class="card card-body h-100">
           <h2 class="h4">Настроить доступ</h2>
           <p class="text-body-secondary">Захват, кодеки и параметры потока остаются прежними. Для соединения используется ваш роутер.</p>
@@ -93,10 +94,11 @@
 import { createApp } from 'vue'
 import { initApp } from './init'
 import Navbar from './Navbar.vue'
+import EasyTier from './EasyTier.vue'
 import { Globe } from '@lucide/vue'
 import { connectionAddress } from './internet-address'
 const app = createApp({
-  components: { Navbar, Globe },
+  components: { Navbar, Globe, EasyTier },
   data: () => ({ settings: { upnp: false, address_family: 'ipv4' }, running: {}, ports: [], router: {},
     loaded: false, busy: false, probing: false, saved: false, restartRequired: false, error: '', host: '', copied: false }),
   created() { this.load() },

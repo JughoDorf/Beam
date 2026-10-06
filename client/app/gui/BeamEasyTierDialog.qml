@@ -1,0 +1,54 @@
+import QtQuick 2.9
+import QtQuick.Controls 2.2
+import QtQuick.Layouts 1.2
+import BeamEasyTier 1.0
+import ComputerManager 1.0
+
+NavigableDialog {
+    id: dialog
+    title: qsTr("Интернет через EasyTier")
+    property real viewportWidth: 620
+    property real viewportHeight: 700
+    // Use the settings page's viewport, not the popup window's own overlay.
+    width: Math.min(viewportWidth - 32, 620)
+    height: Math.min(viewportHeight - 32, 700)
+    standardButtons: Dialog.Close
+    contentItem: ScrollView {
+      clip: true
+      implicitHeight: form.implicitHeight
+      contentWidth: availableWidth
+      contentHeight: form.implicitHeight
+    ColumnLayout {
+        id: form
+        width: dialog.availableWidth
+        spacing: 12
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("В веб-панели сервера откройте «Интернет → EasyTier», создайте приглашение и вставьте его здесь. После соединения войдите под своим пользователем Beam.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !BeamEasyTier.state.installed; text: qsTr("Установите дополнительный модуль Beam EasyTier рядом с клиентом. Он поставляется отдельно от основного установщика.") }
+        TextArea {
+            id: invitation
+            Layout.fillWidth: true; Layout.preferredHeight: 100
+            placeholderText: "beam-easytier:v1:…"
+            wrapMode: TextEdit.WrapAnywhere; selectByMouse: true
+        }
+        Button {
+            text: qsTr("Импортировать приглашение")
+            enabled: invitation.text.trim().length > 0 && !BeamEasyTier.state.running && !BeamEasyTier.state.busy
+            onClicked: { BeamEasyTier.importInvitation(invitation.text); if (BeamEasyTier.state.configured && !BeamEasyTier.state.error) invitation.clear() }
+        }
+        Label {
+            Layout.fillWidth: true; wrapMode: Text.Wrap; font.bold: true
+            text: BeamEasyTier.state.busy ? qsTr("Ожидаем подтверждения Windows…") :
+                  BeamEasyTier.state.running ? (BeamEasyTier.state.ready ? (BeamEasyTier.state.route || qsTr("Узел работает")) : qsTr("Запускаем сеть…")) : qsTr("Сеть отключена")
+        }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.address; text: qsTr("Адрес сервера: ") + (BeamEasyTier.state.address || "") + (BeamEasyTier.state.ping ? " · " + BeamEasyTier.state.ping + " мс" : "") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#ff9393"; visible: !!BeamEasyTier.state.error; text: BeamEasyTier.state.error || "" }
+        Flow {
+            Layout.fillWidth: true; spacing: 8
+            Button { text: qsTr("Подключить сеть"); enabled: BeamEasyTier.state.installed && BeamEasyTier.state.configured && !BeamEasyTier.state.running && !BeamEasyTier.state.busy; onClicked: BeamEasyTier.start() }
+            Button { text: qsTr("Отключить сеть"); enabled: BeamEasyTier.state.running && !BeamEasyTier.state.busy; onClicked: BeamEasyTier.stop() }
+            Button { text: qsTr("Добавить сервер в Beam"); enabled: BeamEasyTier.state.running && BeamEasyTier.state.ready && BeamEasyTier.state.server_connected; onClicked: { ComputerManager.addNewHostManually(BeamEasyTier.state.address); dialog.close() } }
+        }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Приглашение содержит ключ частной сети. Передавайте его своим устройствам. Запуск виртуального адаптера требует подтверждения Windows. При закрытии клиента сеть отключается.") }
+    }
+    }
+}

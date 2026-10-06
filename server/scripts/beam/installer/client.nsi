@@ -99,6 +99,8 @@ Function un.onInit
 FunctionEnd
 
 Section "Uninstall"
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam EasyTier Client"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Client"'
   Pop $0
   RMDir /r "$INSTDIR\Client"

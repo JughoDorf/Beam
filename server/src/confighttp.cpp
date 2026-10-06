@@ -45,6 +45,7 @@
 #include "src/beam/users.h"
 #include "src/beam/internet.h"
 #include "upnp.h"
+#include "src/beam/easytier.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
@@ -1088,6 +1089,31 @@ namespace confighttp {
     }
   }
 
+  void getBeamEasyTier(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) return;
+    std::lock_guard lock(beam::easytier::control_mutex);
+    try { send_response(response, {{"status", true}, {"easytier", beam::easytier::snapshot()}}); }
+    catch (...) { bad_request(response, request, "Не удалось прочитать настройки EasyTier"); }
+  }
+  void controlBeamEasyTier(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) return;
+    std::lock_guard lock(beam::easytier::control_mutex);
+    try {
+      auto input = nlohmann::json::parse(request->content.string());
+      const auto operation = input.at("operation").get<std::string>();
+      if (input.size() != (operation == "configure" || operation == "invite" ? 2 : 1)) throw std::invalid_argument("Некорректная операция EasyTier");
+      if (operation == "configure") beam::easytier::configure(input.at("settings"));
+      else if (operation == "start") beam::easytier::start();
+      else if (operation == "stop") beam::easytier::disable();
+      else if (operation == "invite") {
+        auto response_data = nlohmann::json {{"status", true}, {"invitation", beam::easytier::invitation(input.at("peers").get<std::string>())}};
+        SimpleWeb::CaseInsensitiveMultimap headers {{"Content-Type", "application/json"}, {"Cache-Control", "no-store"}};
+        response->write(response_data.dump(), headers); return;
+      } else throw std::invalid_argument("Неизвестная операция EasyTier");
+      send_response(response, {{"status", true}, {"easytier", beam::easytier::snapshot()}});
+    } catch (const std::exception &e) { bad_request(response, request, e.what()); }
+  }
+
   /** @brief Read Moonlight compatibility and outstanding PIN requests. */
   void getBeamMoonlight(resp_https_t response, req_https_t request) {
     if (!authenticate(response, request)) {
@@ -1970,6 +1996,8 @@ namespace confighttp {
     server.resource["^/api/beam/internet$"]["GET"] = getBeamInternet;
     server.resource["^/api/beam/internet$"]["POST"] = saveBeamInternet;
     server.resource["^/api/beam/internet/router$"]["POST"] = probeBeamInternet;
+    server.resource["^/api/beam/easytier$"]["GET"] = getBeamEasyTier;
+    server.resource["^/api/beam/easytier$"]["POST"] = controlBeamEasyTier;
     server.resource["^/api/beam/screens$"]["GET"] = getBeamScreens;
     server.resource["^/api/beam/screens$"]["POST"] = saveBeamScreens;
     server.resource["^/api/beam/moonlight$"]["GET"] = getBeamMoonlight;

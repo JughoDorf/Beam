@@ -1,6 +1,6 @@
 # Сборка Beam под Windows x64 и Android
 
-Исходники находятся в `server/` и `client/`. Клонируйте весь репозиторий
+Исходники находятся в `server/`, `client/` и `common/`. Клонируйте весь репозиторий
 с подмодулями в ASCII-путь, например `C:\Beam`. Обе части собираются отдельно;
 готовые программы упаковываются из каталога сервера.
 
@@ -50,11 +50,38 @@ bash scripts/beam/package.sh
 Пакеты создаются в `server/cmake-build-release/`. Скрипт автоматически читает
 клиент из `../client/build/deploy-x64-release`; переменная `CLIENT` позволяет
 задать другой каталог. Версия сервера берётся из `server/CMakeLists.txt`,
-версия клиента — из `client/app/version.txt`. В рабочей ветке сервер — 2.0.12,
-Windows-клиент — 2.0.8. Опубликованные стабильные версии указаны в README.
+версия клиента — из `client/app/version.txt`. В рабочей ветке сервер — 2.0.13,
+Windows-клиент — 2.0.9. Опубликованные стабильные версии указаны в README.
 Очистка выполняется только в фиксированном временном staging-каталоге.
 Клиент можно упаковать отдельно: `python client/scripts/beam/package.py`;
 для этого требуется полный репозиторий с общим скриптом очистки в server/.
+
+## Дополнительный модуль EasyTier для Windows
+
+Основные установщики не содержат VPN runtime. Небольшой helper собирается
+вместе с сервером из `common/easytier/host.cpp`; для отдельного MSVC-варианта:
+
+```cmd
+cl /nologo /O2 /MT /utf-8 /std:c++17 /EHsc common\easytier\host.cpp /Fe:beam-easytier-host.exe /link bcrypt.lib advapi32.lib shell32.lib iphlpapi.lib
+```
+
+Runtime закреплён на EasyTier 2.6.4, Rust 1.95.0 и pnet_datalink 0.35.0.
+Для сборки нужны Visual Studio x64 Developer PowerShell, Git, 7-Zip в PATH,
+libclang и protoc 29.3 с каталогом include. Подготовьте свежие исходники
+EasyTier и pnet_datalink и запустите `common/easytier/build-runtime.ps1`,
+передав пути `-EasyTierSource`, `-PnetSource`, `-Protoc`, `-LibClangDirectory`.
+Скрипт применяет патч перечисления Windows-адаптеров и ограничивает локальный
+RPC чтением сведений об узлах без выдачи конфигурации. Npcap
+не используется. Полученные EXE должны иметь закреплённые в
+`runtime_windows.h` SHA-256; при другой сборке сначала проверьте её,
+обновите хеши и пересоберите helper, клиент и сервер.
+
+`common/easytier/package-runtime.py` создаёт ZIP и отдельный установщик NSIS.
+Он требует проверенные upstream ZIP EasyTier, SDK Wintun, собственные EXE,
+helper и тексты лицензий. Параметры перечислены в `--help`. В пакет входят
+только перечисленные runtime-файлы, лицензии, инструкция и manifest;
+профили, ключи сети и инструменты сборки не включаются. Пользовательская
+инструкция и ограничения прототипа: [EASYTIER.md](EASYTIER.md).
 
 ## Android
 

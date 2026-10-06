@@ -51,6 +51,7 @@
 #include "gui/appmodel.h"
 #include "backend/autoupdatechecker.h"
 #include "backend/computermanager.h"
+#include "backend/beameasytier.h"
 #include "backend/systemproperties.h"
 #include "streaming/session.h"
 #include "settings/streamingpreferences.h"
@@ -943,6 +944,8 @@ int main(int argc, char *argv[])
     // Register our C++ types for QML
     qmlRegisterUncreatableType<BeamDiscovery>("BeamDiscovery", 1, 0, "BeamDiscovery", "Created by ComputerManager");
     qmlRegisterType<ComputerModel>("ComputerModel", 1, 0, "ComputerModel");
+    qmlRegisterSingletonType<BeamEasyTier>("BeamEasyTier", 1, 0, "BeamEasyTier",
+        [](QQmlEngine*, QJSEngine*) -> QObject* { return new BeamEasyTier(); });
     qmlRegisterType<AppModel>("AppModel", 1, 0, "AppModel");
     qmlRegisterUncreatableType<Session>("Session", 1, 0, "Session", "Session cannot be created from QML");
     qmlRegisterSingletonType<ComputerManager>("ComputerManager", 1, 0,
