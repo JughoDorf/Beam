@@ -13,7 +13,7 @@ SetCompressorDictSize 32
 !ifndef OUTFILE
   !error "OUTFILE is required"
 !endif
-Name "Beam EasyTier 0.1.0"
+Name "Beam EasyTier 0.1.1"
 OutFile "${OUTFILE}"
 BrandingText "Beam · EasyTier 2.6.4"
 !define MUI_ICON "${STAGE}\beam.ico"
@@ -24,10 +24,10 @@ BrandingText "Beam · EasyTier 2.6.4"
 !define MUI_FINISHPAGE_TEXT "Откройте «Интернет → EasyTier» в веб-панели сервера или «Интернет через EasyTier» в настройках клиента.$\r$\n$\r$\nМодуль пока не подключён к сети. При переносе на другой компьютер установите модуль и там."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
-VIProductVersion "0.1.0.0"
+VIProductVersion "0.1.1.0"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam EasyTier"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Модуль интернет-соединения Beam"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.0"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.1"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "Лицензии и авторские уведомления — в папке licenses"
 Var ServerDirectory
 Var ClientDirectory

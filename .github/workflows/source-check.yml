@@ -40,6 +40,10 @@ jobs:
           if errorlevel 1 exit /b 1
           easytier-startup.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc common\easytier\test_nodes.cpp /Fe:easytier-nodes.exe
+          if errorlevel 1 exit /b 1
+          easytier-nodes.exe
+          if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++17 /EHsc /D_CRT_SECURE_NO_WARNINGS common\easytier\test_runtime_windows.cpp /Fe:easytier-runtime.exe /link bcrypt.lib advapi32.lib shell32.lib iphlpapi.lib
           if errorlevel 1 exit /b 1
           easytier-runtime.exe
@@ -68,4 +72,4 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - run: node --test tests/web/theme.test.js tests/web/internet.test.js
+      - run: node --test tests/web/theme.test.js tests/web/internet.test.js tests/web/easytier.test.js

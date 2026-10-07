@@ -30,7 +30,15 @@ public:
     bool yes() const { return true; }
     bool no() const { return false; }
     QSize maximumResolution() const { return QSize(7680, 4320); }
-    QVariantMap state() const { return {{"installed", false}, {"configured", false}, {"running", false}, {"busy", false}}; }
+    QVariantMap state() const {
+        const QVariantList nodes {
+            QVariantMap {{"uri", "tcp://easytier.weiai.org.cn:11010"}, {"reachable", true}, {"latency_ms", 82}},
+            QVariantMap {{"uri", "tcp://backup.example:11010"}, {"reachable", false}, {"latency_ms", 0}},
+            QVariantMap {{"uri", "udp://us01.225284.xyz:11010"}, {"reachable", true}, {"latency_ms", 0}}
+        };
+        return {{"installed", false}, {"configured", false}, {"running", false}, {"busy", false},
+                {"node_check", QVariantMap {{"checking", false}, {"nodes", nodes}, {"recommended", "tcp://easytier.weiai.org.cn:11010"}}}};
+    }
     Q_INVOKABLE void refreshDisplays() {}
     Q_INVOKABLE QRect getNativeResolution(int index) { return index == 0 ? QRect(0,0,1920,1080) : QRect(); }
     Q_INVOKABLE QRect getSafeAreaResolution(int index) { return getNativeResolution(index); }
@@ -43,6 +51,7 @@ public:
     Q_INVOKABLE void importInvitation(const QString&) {}
     Q_INVOKABLE void start() {}
     Q_INVOKABLE void stop() {}
+    Q_INVOKABLE void checkNodes() {}
 };
 
 static void require(bool ok, const char* message) {

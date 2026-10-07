@@ -1101,10 +1101,11 @@ namespace confighttp {
     try {
       auto input = nlohmann::json::parse(request->content.string());
       const auto operation = input.at("operation").get<std::string>();
-      if (input.size() != (operation == "configure" || operation == "invite" ? 2 : 1)) throw std::invalid_argument("Некорректная операция EasyTier");
+      if (input.size() != (operation == "configure" || operation == "invite" || operation == "nodes" ? 2 : 1)) throw std::invalid_argument("Некорректная операция EasyTier");
       if (operation == "configure") beam::easytier::configure(input.at("settings"));
       else if (operation == "start") beam::easytier::start();
       else if (operation == "stop") beam::easytier::disable();
+      else if (operation == "nodes") beam::easytier::check_public_nodes(input.at("peers").get<std::string>());
       else if (operation == "invite") {
         auto response_data = nlohmann::json {{"status", true}, {"invitation", beam::easytier::invitation(input.at("peers").get<std::string>())}};
         SimpleWeb::CaseInsensitiveMultimap headers {{"Content-Type", "application/json"}, {"Cache-Control", "no-store"}};

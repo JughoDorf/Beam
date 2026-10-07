@@ -1,10 +1,14 @@
-#include "runtime_windows.h"
+#include "nodes_windows.h"
 #include "startup.h"
 #include <chrono>
 #include <thread>
 
 using namespace beam::easytier;
 int wmain(int argc, wchar_t **argv) {
+  if (argc == 4 && std::wstring(argv[1]) == L"--check-nodes") {
+    try { return check_nodes(fs::path(argv[2]), number(std::string(argv[3], argv[3] + wcslen(argv[3])), 1, INT_MAX)); }
+    catch (...) { return 2; }
+  }
   if (argc != 3) return 2;
   const fs::path directory = fs::path(argv[1]).parent_path();
   try {

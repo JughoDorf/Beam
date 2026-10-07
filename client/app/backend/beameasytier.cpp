@@ -9,7 +9,7 @@
 #include <QThreadPool>
 #include <QPointer>
 #ifdef Q_OS_WIN
-#include "../../../common/easytier/runtime_windows.h"
+#include "../../../common/easytier/nodes_launch_windows.h"
 namespace et = beam::easytier;
 static et::fs::path directory() {
   // Native Windows QSettings uses a registry key, not a filesystem path.
@@ -25,7 +25,7 @@ BeamEasyTier::BeamEasyTier(QObject *parent): QObject(parent) {
 }
 BeamEasyTier::~BeamEasyTier() {
 #ifdef Q_OS_WIN
-  try { et::stop(directory()); } catch (...) {}
+  try { et::stop(directory()); et::stop(et::node_check_directory(directory())); } catch (...) {}
 #endif
 }
 void BeamEasyTier::refresh() {
@@ -36,6 +36,7 @@ void BeamEasyTier::refresh() {
     state["installed"] = et::fs::is_regular_file(et::executable_directory() / "easytier/beam-easytier-host.exe");
     state["running"] = et::active(directory());
     state["configured"] = et::fs::is_regular_file(directory() / "profile");
+    state["node_check"] = QJsonDocument::fromJson(QByteArray::fromStdString(et::node_check_result(directory()))).object().toVariantMap();
     if (state["configured"].toBool()) state["address"] = QString::fromStdString(et::address(et::parse(et::read(directory() / "profile", 4096))));
     const auto json = QJsonDocument::fromJson(QByteArray::fromStdString(et::read(directory() / "status.json"))).object();
     if (state["running"].toBool()) {
@@ -60,7 +61,7 @@ void BeamEasyTier::refresh() {
 void BeamEasyTier::importInvitation(QString invitation) {
 #ifdef Q_OS_WIN
   try {
-    if (m_Busy || et::active(directory())) throw std::runtime_error("Disconnect before import");
+    if (m_Busy || et::active(directory()) || et::node_check_busy(directory())) throw std::runtime_error("Disconnect before import");
     const QString prefix = "beam-easytier:v1:";
     invitation = invitation.trimmed();
     if (!invitation.startsWith(prefix) || invitation.size() > 4096) throw std::runtime_error("Invalid invitation");
@@ -85,7 +86,7 @@ void BeamEasyTier::importInvitation(QString invitation) {
 }
 void BeamEasyTier::start() {
 #ifdef Q_OS_WIN
-  if (m_Busy) return;
+  if (m_Busy || et::node_check_busy(directory())) return;
   m_Busy = true; m_Error.clear(); refresh();
   QPointer<BeamEasyTier> self(this);
   const auto path = directory();
@@ -97,9 +98,21 @@ void BeamEasyTier::start() {
   });
 #endif
 }
+void BeamEasyTier::checkNodes() {
+#ifdef Q_OS_WIN
+  if (m_Busy) return;
+  try {
+    const auto profile = et::parse(et::read(directory() / "profile", 4096));
+    // Check exactly the server's invitation; never replace the common pool.
+    et::launch_node_check(et::executable_directory() / "easytier", directory(), profile.peers);
+    m_Error.clear();
+  } catch (...) { m_Error = tr("Отключите сеть и установите обновлённый модуль Beam EasyTier для проверки узлов."); }
+#endif
+  refresh();
+}
 void BeamEasyTier::stop() {
 #ifdef Q_OS_WIN
-  try { et::stop(directory()); m_Error.clear(); } catch (...) { m_Error = tr("Не удалось отключить EasyTier"); }
+  try { et::stop(directory()); et::stop(et::node_check_directory(directory())); m_Error.clear(); } catch (...) { m_Error = tr("Не удалось отключить EasyTier"); }
 #endif
   refresh();
 }

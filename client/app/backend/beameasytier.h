@@ -12,6 +12,7 @@ public:
   Q_INVOKABLE void importInvitation(QString invitation);
   Q_INVOKABLE void start();
   Q_INVOKABLE void stop();
+  Q_INVOKABLE void checkNodes();
   Q_INVOKABLE void refresh();
 signals:
   void changed();

@@ -19,7 +19,7 @@ try:
     process = fixture.start()
     original = conf.read_bytes()
     for body in [None, {'operation': 'configure', 'settings': {'peers': '', 'listen': 11010, 'direct_only': False}},
-                 {'operation': 'invite', 'peers': ''}, {'operation': 'start'}, {'operation': 'stop'}]:
+                 {'operation': 'invite', 'peers': ''}, {'operation': 'nodes', 'peers': ''}, {'operation': 'start'}, {'operation': 'stop'}]:
         fixture.check(fixture.web('/api/beam/easytier', body, auth=False)[0] == 401,
                       'EasyTier state, setup and invitations require admin login')
     initial = fixture.api('beam/easytier')['easytier']
@@ -43,6 +43,11 @@ try:
     saved = profile.read_bytes()
     fixture.check('secret' not in json.dumps(state) and 'network' not in state,
                   'Ordinary state excludes the network identity and key')
+    fixture.check(len(state['node_defaults'].split()) > 1 and 'public.easytier.cn' not in state['node_defaults'],
+                  'Fresh networks have a redundant pool without the unavailable old DNS name')
+    fixture.check(fixture.web('/api/beam/easytier', {'operation': 'nodes', 'peers': ''})[0] == 400 and
+                  profile.read_bytes() == saved and not (profile.parent / 'node-check').exists(),
+                  'Node checking without the module is rejected and never changes the private network')
     code, headers, raw = fixture.web('/api/beam/easytier', {'operation': 'invite', 'peers': ''})
     invite = json.loads(raw)['invitation']
     fixture.check(code == 200 and headers.get('Cache-Control') == 'no-store' and len(invite['secret']) == 64,

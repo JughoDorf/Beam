@@ -4,7 +4,7 @@
 #include <filesystem>
 #include "../../../common/easytier/profile.h"
 #ifdef _WIN32
-#include "../../../common/easytier/runtime_windows.h"
+#include "../../../common/easytier/nodes_launch_windows.h"
 #endif
 
 namespace beam::easytier {
@@ -18,6 +18,9 @@ inline nlohmann::json snapshot() {
   nlohmann::json result {{"supported", true}, {"installed", fs::is_regular_file(executable_directory() / "easytier/beam-easytier-host.exe")},
     {"running", active(directory)}, {"configured", fs::is_regular_file(directory / "profile")},
     {"enabled", fs::is_regular_file(directory / "enabled")}};
+  result["node_defaults"] = fallback_nodes();
+  const auto nodes = nlohmann::json::parse(node_check_result(directory), nullptr, false);
+  if (!nodes.is_discarded()) result["node_check"] = nodes;
   if (result["configured"].get<bool>()) {
     const auto p = parse(read(directory / "profile", 4096));
     result["settings"] = {{"peers", p.peers}, {"listen", p.listen}, {"direct_only", p.direct_only}};
@@ -36,7 +39,7 @@ inline nlohmann::json snapshot() {
 }
 inline nlohmann::json configure(const nlohmann::json &input) {
 #ifdef _WIN32
-  if (active(state_directory())) throw std::invalid_argument("Сначала отключите EasyTier");
+  if (active(state_directory()) || node_check_busy(state_directory())) throw std::invalid_argument("Отключите EasyTier и дождитесь завершения проверки узлов");
   if (!input.is_object() || input.size() != 3 || !input.contains("peers") || !input.contains("listen") || !input.contains("direct_only"))
     throw std::invalid_argument("Укажите адреса узлов, порт и режим P2P");
   if (!input.at("listen").is_number_integer()) throw std::invalid_argument("Порт должен быть целым числом");
@@ -70,6 +73,7 @@ inline nlohmann::json invitation(const std::string &bootstrap = "") {
 }
 inline void start() {
 #ifdef _WIN32
+  if (node_check_busy(state_directory())) throw std::invalid_argument("Дождитесь завершения проверки узлов");
   parse(read(state_directory() / "profile", 4096));
   launch(executable_directory() / "easytier", state_directory(), false);
   write(state_directory() / "enabled", "enabled\n");
@@ -82,6 +86,14 @@ inline void disable() {
   std::error_code ignored;
   fs::remove(state_directory() / "enabled", ignored);
   stop(state_directory());
+  stop(node_check_directory(state_directory()));
+#endif
+}
+inline void check_public_nodes(const std::string &nodes) {
+#ifdef _WIN32
+  launch_node_check(executable_directory() / "easytier", state_directory(), nodes);
+#else
+  throw std::invalid_argument("EasyTier недоступен");
 #endif
 }
 struct Lifetime {
@@ -94,7 +106,7 @@ struct Lifetime {
   }
   ~Lifetime() {
 #ifdef _WIN32
-    try { stop(state_directory()); } catch (...) {}
+    try { stop(state_directory()); stop(node_check_directory(state_directory())); } catch (...) {}
 #endif
   }
 };

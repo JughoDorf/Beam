@@ -40,6 +40,9 @@ int main(int argc, char **argv) {
     check(backend.state().value("configured").toBool() && backend.state().value("address") == "10.213.91.1:49000",
           "Invitation imports the real server address");
     const auto original = contents(profile);
+    backend.checkNodes();
+    check(!backend.state().value("error").toString().isEmpty() && contents(profile) == original &&
+          !backend.state().value("running").toBool(), "Missing probe module cannot replace the shared invitation pool or start a VPN");
     check(original.contains("server=0") && original.contains("listen=0") && original.contains("direct_only=1"),
           "Client uses a separate RPC port, dynamic UDP listener and server relay policy");
     for (const auto &field : {QString("version"), QString("port"), QString("peers"), QString("secret")}) {
@@ -55,6 +58,11 @@ int main(int argc, char **argv) {
     backend.importInvitation("beam-easytier:v1:%invalid");
     check(contents(profile) == original, "Invalid base64 cannot replace the profile");
     check(!backend.state().contains("secret") && !backend.state().contains("network"), "QML state excludes the VPN key");
+    backend.importInvitation(invitation(valid));
+    auto multiple = valid; multiple["peers"] = "tcp://first.example:11010 udp://backup.example:11010";
+    backend.importInvitation(invitation(multiple));
+    check(contents(profile).contains("peers=tcp://first.example:11010 udp://backup.example:11010"),
+          "Multiple common nodes are imported unchanged and keep the existing v1 schema");
     backend.importInvitation(invitation(valid));
     backend.start();
     QElapsedTimer wait; wait.start();

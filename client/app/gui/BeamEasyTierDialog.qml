@@ -9,6 +9,8 @@ NavigableDialog {
     title: qsTr("Интернет через EasyTier")
     property real viewportWidth: 620
     property real viewportHeight: 700
+    readonly property var nodeCheck: BeamEasyTier.state.node_check || ({})
+    readonly property bool checking: !!nodeCheck.checking
     // Use the settings page's viewport, not the popup window's own overlay.
     width: Math.min(viewportWidth - 32, 620)
     height: Math.min(viewportHeight - 32, 700)
@@ -32,22 +34,33 @@ NavigableDialog {
         }
         Button {
             text: qsTr("Импортировать приглашение")
-            enabled: invitation.text.trim().length > 0 && !BeamEasyTier.state.running && !BeamEasyTier.state.busy
+            enabled: invitation.text.trim().length > 0 && !checking && !BeamEasyTier.state.running && !BeamEasyTier.state.busy
             onClicked: { BeamEasyTier.importInvitation(invitation.text); if (BeamEasyTier.state.configured && !BeamEasyTier.state.error) invitation.clear() }
         }
         Label {
             Layout.fillWidth: true; wrapMode: Text.Wrap; font.bold: true
             text: BeamEasyTier.state.busy ? qsTr("Ожидаем подтверждения Windows…") :
-                  BeamEasyTier.state.running ? (BeamEasyTier.state.ready ? (BeamEasyTier.state.route || qsTr("Узел работает")) : qsTr("Запускаем сеть…")) : qsTr("Сеть отключена")
+                  BeamEasyTier.state.running ? (BeamEasyTier.state.ready ? (BeamEasyTier.state.route || qsTr("Адаптер готов, ожидаем сервер")) : qsTr("Запускаем сеть…")) : qsTr("Сеть отключена")
         }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.address; text: qsTr("Адрес сервера: ") + (BeamEasyTier.state.address || "") + (BeamEasyTier.state.ping ? " · " + BeamEasyTier.state.ping + " мс" : "") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#ff9393"; visible: !!BeamEasyTier.state.error; text: BeamEasyTier.state.error || "" }
         Flow {
             Layout.fillWidth: true; spacing: 8
-            Button { text: qsTr("Подключить сеть"); enabled: BeamEasyTier.state.installed && BeamEasyTier.state.configured && !BeamEasyTier.state.running && !BeamEasyTier.state.busy; onClicked: BeamEasyTier.start() }
-            Button { text: qsTr("Отключить сеть"); enabled: BeamEasyTier.state.running && !BeamEasyTier.state.busy; onClicked: BeamEasyTier.stop() }
+            Button { text: qsTr("Подключить сеть"); enabled: !dialog.checking && BeamEasyTier.state.installed && BeamEasyTier.state.configured && !BeamEasyTier.state.running && !BeamEasyTier.state.busy; onClicked: BeamEasyTier.start() }
+            Button { text: dialog.checking ? qsTr("Проверяем узлы…") : qsTr("Проверить узлы приглашения"); enabled: !dialog.checking && BeamEasyTier.state.installed && BeamEasyTier.state.configured && !BeamEasyTier.state.running && !BeamEasyTier.state.busy; onClicked: BeamEasyTier.checkNodes() }
+            Button { text: dialog.checking ? qsTr("Остановить проверку") : qsTr("Отключить сеть"); enabled: (dialog.checking || BeamEasyTier.state.running) && !BeamEasyTier.state.busy; onClicked: BeamEasyTier.stop() }
             Button { text: qsTr("Добавить сервер в Beam"); enabled: BeamEasyTier.state.running && BeamEasyTier.state.ready && BeamEasyTier.state.server_connected; onClicked: { ComputerManager.addNewHostManually(BeamEasyTier.state.address); dialog.close() } }
         }
+        Repeater {
+            model: dialog.nodeCheck.nodes || []
+            Label {
+                required property var modelData
+                Layout.fillWidth: true; wrapMode: Text.WrapAnywhere
+                text: modelData.uri + " · " + (modelData.reachable ? qsTr("Доступен") + (modelData.latency_ms > 0 ? " · " + Math.round(modelData.latency_ms) + " мс" : "") : qsTr("Не отвечает"))
+            }
+        }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#ff9393"; visible: !!dialog.nodeCheck.error; text: qsTr("Установите обновлённый модуль Beam EasyTier для проверки узлов.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !dialog.checking && !!dialog.nodeCheck.nodes && dialog.nodeCheck.nodes.length > 0 && !dialog.nodeCheck.recommended; text: qsTr("Узлы приглашения не ответили. На сервере подберите рабочие узлы, сохраните сеть и импортируйте новое приглашение.") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Приглашение содержит ключ частной сети. Передавайте его своим устройствам. Запуск виртуального адаптера требует подтверждения Windows. При закрытии клиента сеть отключается.") }
     }
     }
