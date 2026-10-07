@@ -41,10 +41,11 @@ bash scripts/beam/build.sh
 
 ## Установщики
 
-После сборки обеих частей, в MSYS2 UCRT64 из каталога `server`:
+После сборки обеих частей и подготовки runtime по разделу ниже, в MSYS2 UCRT64
+из каталога `server`:
 
 ```bash
-bash scripts/beam/package.sh
+EASYTIER_MODULE=/c/Beam/packages/module-stage/easytier bash scripts/beam/package.sh
 ```
 
 Пакеты создаются в `server/cmake-build-release/`. Скрипт автоматически читает
@@ -53,12 +54,19 @@ bash scripts/beam/package.sh
 версия клиента — из `client/app/version.txt`. В рабочей ветке сервер — 2.0.13,
 Windows-клиент — 2.0.9. Опубликованные стабильные версии указаны в README.
 Очистка выполняется только в фиксированном временном staging-каталоге.
+Установщик сервера содержит EasyTier как необязательный компонент, снятый
+при первой установке. `EASYTIER_MODULE` указывает на проверенный каталог
+`module-stage/easytier`, полученный через `package-runtime.py`. Скрипт проверяет
+состав, версии, manifest и закреплённые SHA-256 перед упаковкой. Без runtime
+упаковка прекращается, чтобы не выпускать установщик с отсутствующим пунктом.
+`PYTHON` позволяет указать Python 3.11+ для этой проверки.
 Клиент можно упаковать отдельно: `python client/scripts/beam/package.py`;
 для этого требуется полный репозиторий с общим скриптом очистки в server/.
 
 ## Дополнительный модуль EasyTier для Windows
 
-Основные установщики не содержат VPN runtime. Небольшой helper собирается
+Установщик сервера предлагает VPN runtime по выбору; установщик клиента остаётся
+отдельным, для него используется пакет модуля. Небольшой helper собирается
 вместе с сервером из `common/easytier/host.cpp`; для отдельного MSVC-варианта:
 
 ```cmd
@@ -122,6 +130,13 @@ python client/tests/network/baseline_transport.py
 и без изменения сетевых адаптеров. Сборка: MSVC `/utf-8 /std:c++17 /EHsc`.
 `test_runtime_windows.cpp` отдельно проверяет настоящие Windows-файлы и процессы
 в собственном временном каталоге. Оба теста включены в GitHub Actions.
+`python common/easytier/test_stage_runtime.py` проверяет отказ при повреждении
+runtime, подмене закреплённых EXE, лишних приватных файлах и неполных лицензиях.
+На Windows с NSIS выполните
+`python server/tests/windows/easytier_installer.py --makensis C:/NSIS/makensis.exe`:
+он исполняет настоящий необязательный раздел в отдельных временных каталогах
+для первой установки, выбора/отказа и обновления. Вызовы брандмауэра записываются
+в отчёт, служба, драйверы и системные настройки не меняются.
 
 В Windows также проверяются `server/tests/windows/tray_notifications.c` и
 `tray_unicode.c`: MSVC `/utf-8 /std:c11`, линковка с `shell32.lib user32.lib`,

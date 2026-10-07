@@ -5,6 +5,12 @@ cd "$(dirname "$0")/../.."
 VERSION="${VERSION:-$(sed -n 's/^project(Beam VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)}"
 BUILD=cmake-build-release
 CLIENT="${CLIENT:-$(cd .. && pwd)/client/build/deploy-x64-release}"
+PYTHON="${PYTHON:-python}"
+# The offline server installer always offers EasyTier as an unchecked component.
+# Build the verified module-stage with common/easytier/package-runtime.py first.
+: "${EASYTIER_MODULE:?Set EASYTIER_MODULE to the verified module-stage/easytier directory}"
+EASYTIER_MODULE="$(cygpath -u "$EASYTIER_MODULE")"
+"$PYTHON" ../common/easytier/stage-runtime.py --source "$(cygpath -w "$EASYTIER_MODULE")"
 STAGE="$(pwd)/$BUILD/beam2-stage"
 CLIENT_VERSION="${CLIENT_VERSION:-$(tr -d '\r\n' < "$(dirname "$(dirname "$CLIENT")")/app/version.txt")}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CLIENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -27,6 +33,8 @@ cp "$(dirname "$(dirname "$CLIENT")")/LICENSE" "$STAGE/client/licenses/Beam-Moon
 cp beam.ico "$STAGE/beam.ico"
 # Prune only the fixed generated stage; never the source deployment or user settings.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$(pwd)/scripts/beam/prune-runtime.ps1")" -StageRoot "$(cygpath -w "$STAGE")"
+# Separate from the mandatory server payload; copied only if the user opts in.
+"$PYTHON" ../common/easytier/stage-runtime.py --source "$(cygpath -w "$EASYTIER_MODULE")" --destination "$(cygpath -w "$STAGE/easytier")"
 for component in Server Client; do
   lower=$(printf '%s' "$component" | tr '[:upper:]' '[:lower:]')
   component_version="$VERSION"

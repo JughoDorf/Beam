@@ -58,6 +58,7 @@ Var AdminPasswordSet
 !define MUI_WELCOMEPAGE_TITLE "Установка сервера Beam ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ к рабочему столу по локальной сети, VPN и интернету.$\r$\n$\r$\nСервер Beam ставится на компьютер, к которому подключаются. Для прямого интернет-доступа настройте роутер в разделе «Интернет» веб-панели Beam. Клиент устанавливается отдельно программой BeamClientSetup.$\r$\n$\r$\nНажмите «Далее», чтобы продолжить."
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_COMPONENTSPAGE_TEXT_TOP "Выберите компоненты Beam. EasyTier нужен для соединения через интернет без настройки портов на роутере; сеть включается в веб-панели после установки."
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 ; The admin password (admin_password.nsh): only for a fresh server install
@@ -196,7 +197,9 @@ Section "Виртуальный экран" SecVirtual
   ${EndIf}
 SectionEnd
 
-; The server looks for the gamepad driver when it starts, so it starts after the drivers
+!include "easytier.nsh"
+
+; Start after all selected components, including the optional VPN runtime.
 Section "-StartServer"
   ${If} ${SectionIsSelected} ${SecServer}
     DetailPrint "Запуск сервера Beam..."
@@ -253,6 +256,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "Сервер запускается при включении компьютера, ещё до входа в Windows."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGamepad} "Драйвер ViGEmBus: геймпады клиента работают на этом компьютере как Xbox 360 / DualShock 4."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecVirtual} "Драйвер SudoVDA: экран нужного разрешения и частоты создаётся на время сеанса, например для игр или без монитора. Добавляет сертификат драйвера в доверенные."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Необязательный модуль интернет-соединения (около 34 МБ). Добавляет файлы и правило UDP брандмауэра. Сеть включается в разделе «Интернет → EasyTier»; подключение зависит от доступности узлов и обхода NAT."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ------------------------------------------------------------------ install helpers
@@ -279,6 +283,16 @@ Function .onInit
     Call RemoveOldBeam
   ${EndIf}
 
+  ; Reuse the registered server directory, including a custom installation path.
+  ReadRegStr $3 HKLM "${UNINSTALL_KEY}" "InstallLocation"
+  ${If} $INSTDIR == "$PROGRAMFILES64\Beam"
+  ${AndIf} $3 != ""
+  ${AndIf} ${FileExists} "$3\beam-server.exe"
+    ${GetParent} "$3" $INSTDIR
+  ${EndIf}
+  ; Respect an explicit /D override; recognize portable/restored modules as well.
+  !insertmacro RestoreBeamEasyTierSelection "$INSTDIR\Server"
+
 FunctionEnd
 
 Function .onSelChange
@@ -287,6 +301,7 @@ Function .onSelChange
     !insertmacro UnselectSection ${SecGamepad}
     !insertmacro UnselectSection ${SecVirtual}
   ${EndIf}
+  !insertmacro RequireBeamServerForEasyTier
 FunctionEnd
 
 Function RemoveOldBeam

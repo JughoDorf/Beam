@@ -51,20 +51,8 @@ Function .onInit
     Abort
   ${EndIf}
 FunctionEnd
-!macro InstallModule Directory Component
-  ${If} ${Directory} != ""
-    SetOutPath "${Directory}\easytier"
-    File /r "${STAGE}\easytier\*"
-    nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam EasyTier ${Component}"'
-    Pop $0
-    nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Beam EasyTier ${Component}" dir=in action=allow protocol=UDP program="${Directory}\easytier\easytier-core.exe" enable=yes profile=any'
-    Pop $0
-    ${If} $0 != 0
-      MessageBox MB_ICONEXCLAMATION "Не удалось создать правило брандмауэра для EasyTier ${Component}. Разрешите UDP для easytier-core.exe вручную." /SD IDOK
-    ${EndIf}
-  ${EndIf}
-!macroend
+!include "install-module.nsh"
 Section "Модуль EasyTier"
-  !insertmacro InstallModule $ServerDirectory Server
-  !insertmacro InstallModule $ClientDirectory Client
+  !insertmacro InstallBeamEasyTier "${STAGE}\easytier" $ServerDirectory Server
+  !insertmacro InstallBeamEasyTier "${STAGE}\easytier" $ClientDirectory Client
 SectionEnd
