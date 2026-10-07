@@ -1,0 +1,10 @@
+QT = core gui qml quick quickcontrols2 network testlib
+CONFIG += console c++17
+CONFIG -= app_bundle
+TARGET = beam-settings-test
+CLIENT = $$clean_path($$PWD/../..)
+INCLUDEPATH += $$CLIENT/app $$CLIENT/libs/windows/include/x64/SDL2
+SOURCES += settings_test.cpp $$CLIENT/app/settings/streamingpreferences.cpp
+HEADERS += $$CLIENT/app/settings/streamingpreferences.h
+LIBS += $$CLIENT/libs/windows/lib/x64/SDL2.lib
+QMAKE_CXXFLAGS += -utf-8
