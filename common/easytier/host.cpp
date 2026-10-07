@@ -1,4 +1,5 @@
 #include "runtime_windows.h"
+#include "startup.h"
 #include <chrono>
 #include <thread>
 
@@ -24,7 +25,7 @@ int wmain(int argc, wchar_t **argv) {
     if (WaitForSingleObject(parent.value, 0) != WAIT_TIMEOUT || fs::exists(directory / "stop")) return 0;
     write(directory / "status.json", "{\"running\":true,\"ready\":false}");
     Handle core(spawn(module / "easytier-core.exe", L"--disable-env-parsing --config-file " + quote((directory / "core.toml").wstring()) + L" --rpc-portal " + rpc, job.value));
-    const auto started = std::chrono::steady_clock::now();
+    StartupDeadline startup(profile.server);
     while (WaitForSingleObject(parent.value, 0) == WAIT_TIMEOUT && !fs::exists(directory / "stop")) {
       if (WaitForSingleObject(core.value, 0) != WAIT_TIMEOUT) {
         write(directory / "status.json", "{\"running\":false,\"error\":\"EasyTier stopped. Check administrator rights and virtual adapter availability.\"}");
@@ -34,12 +35,18 @@ int wmain(int argc, wchar_t **argv) {
       Handle output(CreateFileW((directory / "peer.tmp").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_ALWAYS, 0, nullptr));
       Handle cli(spawn(module / "easytier-cli.exe", L"--rpc-portal " + rpc + L" --instance-name Beam --output json peer", job.value, output.value));
       const bool queried = WaitForSingleObject(cli.value, 2500) == WAIT_OBJECT_0;
-      if (!queried) TerminateProcess(cli.value, 1);
+      if (!queried) {
+        TerminateProcess(cli.value, 1);
+        // TerminateProcess is asynchronous. Release the writer before opening
+        // peer.tmp again on the next poll.
+        if (WaitForSingleObject(cli.value, 2500) != WAIT_OBJECT_0)
+          throw std::runtime_error("Cannot stop EasyTier status query");
+      }
       DWORD code = 1; GetExitCodeProcess(cli.value, &code);
       const auto info = queried && code == 0 ? read(directory / "peer.tmp") : "null";
       const bool ready = info != "null" && adapter_ready(info) && info.find(profile.subnet.substr(0, profile.subnet.size() - 1)) != std::string::npos;
       // A client may need time to reach its bootstrap node before DHCP completes.
-      if (!ready && std::chrono::steady_clock::now() - started > std::chrono::seconds(profile.server ? 20 : 90)) {
+      if (startup.expired(ready)) {
         write(directory / "status.json", "{\"running\":false,\"error\":\"Virtual adapter unavailable or local RPC port busy. Check administrator rights.\"}"); return 5;
       }
       write(directory / "status.json", "{\"running\":true,\"ready\":" + std::string(ready ? "true" : "false") + ",\"peers\":" + info + "}");

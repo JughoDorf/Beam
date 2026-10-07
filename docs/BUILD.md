@@ -116,6 +116,13 @@ python client/tests/network/baseline_transport.py
 ограничения ввода для клиентов с правами просмотра. Эта же проверка выполняется
 в GitHub Actions.
 
+Для дополнительного модуля `common/easytier/test_startup.cpp` проверяет
+первоначальные тайм-ауты и отсутствие повторного тайм-аута после готовности
+адаптера. Время в тесте задаётся явно: сон/задержка RPC проверяются без ожидания
+и без изменения сетевых адаптеров. Сборка: MSVC `/utf-8 /std:c++17 /EHsc`.
+`test_runtime_windows.cpp` отдельно проверяет настоящие Windows-файлы и процессы
+в собственном временном каталоге. Оба теста включены в GitHub Actions.
+
 В Windows также проверяются `server/tests/windows/tray_notifications.c` и
 `tray_unicode.c`: MSVC `/utf-8 /std:c11`, линковка с `shell32.lib user32.lib`,
 либо GCC `-std=gnu11 -lshell32 -luser32`. Тесты не регистрируют значок в трее

@@ -36,6 +36,10 @@ jobs:
           if errorlevel 1 exit /b 1
           easytier-profile.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc common\easytier\test_startup.cpp /Fe:easytier-startup.exe
+          if errorlevel 1 exit /b 1
+          easytier-startup.exe
+          if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++17 /EHsc /D_CRT_SECURE_NO_WARNINGS common\easytier\test_runtime_windows.cpp /Fe:easytier-runtime.exe /link bcrypt.lib advapi32.lib shell32.lib iphlpapi.lib
           if errorlevel 1 exit /b 1
           easytier-runtime.exe

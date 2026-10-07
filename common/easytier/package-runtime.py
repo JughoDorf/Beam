@@ -30,6 +30,7 @@ shutil.copyfile(repo/'server/LICENSE',licenses/'Beam-GPL-3.0.txt')
 shutil.copyfile(args.easytier_license,licenses/'EasyTier-LGPL-3.0.txt')
 shutil.copyfile(args.windivert_license,licenses/'WinDivert-license.txt')
 shutil.copyfile(repo/'docs/EASYTIER.md',module/'README.md')
+shutil.copyfile(repo/'docs/EASYTIER-TESTING.md',module/'EASYTIER-TESTING.md')
 shutil.copyfile(repo/'server/beam.ico',stage/'beam.ico')
 manifest={'module_version':'0.1.0','easytier_version':'2.6.4','upstream_commit':'8428a89d',
           'modifications':'Windows pnet adapter enumeration uses IP Helper; raw Ethernet capture unsupported. Local RPC is read-only and excludes private configuration. No Beam streaming changes.',
