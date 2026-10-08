@@ -13,21 +13,21 @@ SetCompressorDictSize 32
 !ifndef OUTFILE
   !error "OUTFILE is required"
 !endif
-Name "Beam EasyTier 0.1.1"
+Name "Beam EasyTier 0.1.2"
 OutFile "${OUTFILE}"
 BrandingText "Beam · EasyTier 2.6.4"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_WELCOMEPAGE_TITLE "Модуль интернет-соединения Beam"
-!define MUI_WELCOMEPAGE_TEXT "Экспериментальный модуль EasyTier для Beam Server 2.0.13 и Beam Client 2.0.9.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в настройках Beam.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
+!define MUI_WELCOMEPAGE_TEXT "Экспериментальный модуль EasyTier для Beam Server 2.0.14 и Beam Client 2.0.10.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в настройках Beam.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "Откройте «Интернет → EasyTier» в веб-панели сервера или «Интернет через EasyTier» в настройках клиента.$\r$\n$\r$\nМодуль пока не подключён к сети. При переносе на другой компьютер установите модуль и там."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
-VIProductVersion "0.1.1.0"
+VIProductVersion "0.1.2.0"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam EasyTier"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Модуль интернет-соединения Beam"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.1"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.2"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "Лицензии и авторские уведомления — в папке licenses"
 Var ServerDirectory
 Var ClientDirectory
@@ -47,7 +47,7 @@ Function .onInit
   ${EndIf}
   ${If} $ServerDirectory == ""
   ${AndIf} $ClientDirectory == ""
-    MessageBox MB_ICONSTOP "Сначала установите Beam Server 2.0.13 или Beam Client 2.0.9. Для переносной версии используйте ZIP-пакет модуля." /SD IDOK
+    MessageBox MB_ICONSTOP "Сначала установите Beam Server 2.0.14 или Beam Client 2.0.10. Для переносной версии используйте ZIP-пакет модуля." /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd

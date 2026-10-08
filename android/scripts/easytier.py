@@ -3,7 +3,7 @@
 The main Beam client still supports API 21. EasyTier's getifaddrs dependency
 requires API 24; the optional native library is never loaded on older devices.
 """
-import argparse, hashlib, os, shutil, subprocess, tarfile, urllib.request
+import argparse, hashlib, os, shutil, struct, subprocess, tarfile, urllib.request
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -39,8 +39,19 @@ env['CC_'+target.replace('-', '_')] = str(clang)
 env['AR_'+target.replace('-', '_')] = str(toolchain/'llvm-ar')
 env['CARGO_BUILD_JOBS'] = '2'
 env['RUSTFLAGS'] = '-C link-arg=-Wl,-z,max-page-size=16384'
-subprocess.run(['cargo', '+1.95.0', 'build', '--release', '-p', 'beam-easytier-jni', '--target', target], cwd=source, env=env, check=True)
+subprocess.run(['cargo', '+1.95.0', 'build', '--locked', '--release', '-p', 'beam-easytier-jni', '--target', target], cwd=source, env=env, check=True)
 library = source/'target'/target/'release/libbeam_easytier.so'
+data = library.read_bytes()
+assert data[:4] == b'\x7fELF' and data[5] == 1, 'Expected a little-endian ELF library'
+bits64 = data[4] == 2
+phoff = struct.unpack_from('<Q' if bits64 else '<I', data, 32 if bits64 else 28)[0]
+entry_size, count = struct.unpack_from('<HH', data, 54 if bits64 else 42)
+alignments = []
+for index in range(count):
+    offset = phoff + index * entry_size
+    if struct.unpack_from('<I', data, offset)[0] == 1:  # PT_LOAD
+        alignments.append(struct.unpack_from('<Q' if bits64 else '<I', data, offset + (48 if bits64 else 28))[0])
+assert alignments and min(alignments) >= 16384, 'Native tunnel must support Android 16 KB pages'
 output = args.output or root/'android/app/src/main/jniLibs'/args.abi
 output.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(library, output/library.name)

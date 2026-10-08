@@ -70,6 +70,7 @@ public final class BeamUiChecks extends Instrumentation {
             }); screenshot("home-landscape");
             BeamEasyTierChecks.run(getTargetContext());
             BeamEasyTierChecks.transport(getTargetContext());
+            internetSettings();
             pcSettings();
             // Returning from settings can still deliver the phone's portrait-to-landscape
             // configuration callback. Wait for it before replacing the home with our test layer.
@@ -247,6 +248,45 @@ public final class BeamUiChecks extends Instrumentation {
         BeamProfiles.options(getTargetContext(), "test-pc-a").edit().putBoolean("work", false).commit();
         check(PreferenceConfiguration.readPreferences(BeamProfiles.context(getTargetContext(), "test-pc-a")).fps == 144, "Full profile survived Work edits");
         original.edit().putString("list_fps", "120").putString("beam_overlay_size", "64").putString("beam_overlay_opacity", "70").commit();
+    }
+    private static android.widget.Button beamAction(View root, String text) {
+        if (root instanceof android.widget.Button && ((android.widget.Button)root).getText().toString().equals(text)) return (android.widget.Button)root;
+        if (root instanceof ViewGroup) for (int i=0; i<((ViewGroup)root).getChildCount(); i++) {
+            android.widget.Button found = beamAction(((ViewGroup)root).getChildAt(i), text);
+            if (found != null) return found;
+        }
+        return null;
+    }
+    private void internetSettings() throws Exception {
+        Activity internet = launch(BeamEasyTierActivity.class, new Intent(getTargetContext(), BeamEasyTierActivity.class));
+        String invite = BeamEasyTierChecks.fixtureInvitation();
+        settle();
+        onUi(() -> {
+            ViewGroup content = internet.findViewById(android.R.id.content);
+            android.widget.ScrollView scroll = (android.widget.ScrollView)content.getChildAt(0);
+            ViewGroup form = (ViewGroup)scroll.getChildAt(0);
+            bounds(form);
+            android.widget.EditText entry = null;
+            for (int i=0; i<form.getChildCount(); i++) if (form.getChildAt(i) instanceof android.widget.EditText) entry = (android.widget.EditText)form.getChildAt(i);
+            check(entry != null, "Internet invitation field");
+            entry.setText(invite);
+            check(beamAction(form, "Импортировать приглашение").performClick(), "Invitation import action");
+            check(entry.getText().length()==0, "Imported key must leave the visible field");
+        });
+        settle();
+        AtomicReference<android.widget.Button> connect = new AtomicReference<>();
+        onUi(() -> {
+            connect.set(beamAction(internet.findViewById(android.R.id.content), "Подключить сеть"));
+            check(connect.get()!=null && connect.get().isEnabled()==(android.os.Build.VERSION.SDK_INT>=24), "EasyTier availability respects API floor");
+            if (connect.get().isEnabled()) connect.get().requestFocus();
+        });
+        if (android.os.Build.VERSION.SDK_INT>=24) {
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP); settle();
+            onUi(() -> check(beamAction(internet.findViewById(android.R.id.content), "Импортировать приглашение").hasFocus(), "TV remote reaches Internet actions"));
+        }
+        onUi(internet::finish); settle();
+        getTargetContext().getSharedPreferences(BeamEasyTierProfile.PREFERENCES, 0).edit().clear().commit();
+        System.out.println("PASS: Internet settings bounds, invitation import, API floor and D-pad actions");
     }
     private void pcSettings() {
         com.limelight.preferences.StreamSettings settings = (com.limelight.preferences.StreamSettings) launch(com.limelight.preferences.StreamSettings.class,

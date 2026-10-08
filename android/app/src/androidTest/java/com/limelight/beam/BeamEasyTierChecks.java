@@ -5,7 +5,7 @@ import android.util.Base64;
 import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 
-/** Device-side checks run on phone/API21/TV. No real VPN, account or adapter is started. */
+/** Disposable CI phone/API21/TV checks. Only synthetic profiles and the CI VPN gateway are used. */
 final class BeamEasyTierChecks {
     private static String invitation(JSONObject json) {
         return "beam-easytier:v1:" + Base64.encodeToString(json.toString().getBytes(StandardCharsets.UTF_8), Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
@@ -15,6 +15,7 @@ final class BeamEasyTierChecks {
                 .put("secret", new String(new char[64]).replace('\0', 'b')).put("subnet", "10.213.91.0")
                 .put("peers", "tcp://node.example:11010 udp://[2001:db8::1]:11010").put("port", 49000).put("direct_only", false);
     }
+    static String fixtureInvitation() throws Exception { return invitation(fixture()); }
     private static void reject(JSONObject json) throws Exception {
         try { new BeamEasyTierProfile(invitation(json)); } catch (Exception expected) { return; }
         throw new AssertionError("Invalid network invitation accepted");
@@ -62,6 +63,7 @@ final class BeamEasyTierChecks {
                     byte[] received = new byte[sent.length]; new java.io.DataInputStream(tcp.getInputStream()).readFully(received);
                     if (!java.util.Arrays.equals(sent, received)) throw new AssertionError("Encrypted tunnel TCP echo differed");
                 }
+                System.out.println("PASS: EasyTier encrypted TCP data, run " + repeat);
                 try (java.net.DatagramSocket udp = new java.net.DatagramSocket()) {
                     udp.setSoTimeout(5000);
                     for (int i = 0; i < 64; i++) {
@@ -71,8 +73,9 @@ final class BeamEasyTierChecks {
                         if (packet.getLength() != sent.length || !java.util.Arrays.equals(sent, received)) throw new AssertionError("Encrypted tunnel UDP echo differed");
                     }
                 }
+                System.out.println("PASS: EasyTier encrypted UDP data, run " + repeat);
             } finally {
-                context.stopService(service);
+                BeamEasyTierService.requestStop(context);
                 long deadline = android.os.SystemClock.elapsedRealtime() + 10000;
                 while (BeamEasyTierService.active() && android.os.SystemClock.elapsedRealtime() < deadline) android.os.SystemClock.sleep(100);
                 if (BeamEasyTierService.active() || new JSONObject(BeamEasyTierNative.status("10.213.91.1")).optBoolean("running")) throw new AssertionError("VPN native workers not stopped");

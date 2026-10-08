@@ -39,7 +39,7 @@ def verify_module(directory):
     if actual != FILES | {'manifest.json'}:
         raise ValueError('Runtime files differ from the allowed payload')
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
-    if manifest.get('module_version') != '0.1.1' or manifest.get('easytier_version') != '2.6.4':
+    if manifest.get('module_version') != '0.1.2' or manifest.get('easytier_version') != '2.6.4':
         raise ValueError('Unsupported runtime version')
     entries = manifest.get('files', [])
     if len(entries) != len(FILES) or {entry['name'] for entry in entries} != FILES:
@@ -74,4 +74,4 @@ if __name__ == '__main__':
         stage_module(args.source, args.destination)
     else:
         verify_module(args.source)
-    print('Verified EasyTier 0.1.1: 12 files; no profiles or keys')
+    print('Verified EasyTier 0.1.2: 12 files; no profiles or keys')

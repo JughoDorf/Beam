@@ -33,6 +33,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'EasyTier RPC source differs from the pinned version' }
   & git apply (Join-Path $PSScriptRoot 'beam-readonly-rpc.patch')
   if ($LASTEXITCODE -ne 0) { throw 'Could not restrict the local RPC portal' }
+  & git apply --check (Join-Path $PSScriptRoot 'beam-udp-buffer.patch')
+  if ($LASTEXITCODE -ne 0) { throw 'EasyTier UDP source differs from the pinned version' }
+  & git apply (Join-Path $PSScriptRoot 'beam-udp-buffer.patch')
+  if ($LASTEXITCODE -ne 0) { throw 'Could not configure the UDP receive buffer' }
 } finally { Pop-Location }
 Add-Content -LiteralPath (Join-Path $easyTierRoot 'Cargo.toml') -Value "`n[patch.crates-io]`npnet_datalink = { path = `"vendor/pnet_datalink`" }`n" -Encoding utf8
 $env:PROTOC = (Resolve-Path -LiteralPath $Protoc).Path

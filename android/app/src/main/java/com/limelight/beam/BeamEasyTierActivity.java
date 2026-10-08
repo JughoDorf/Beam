@@ -72,7 +72,7 @@ public final class BeamEasyTierActivity extends Activity {
                     .setNegativeButton("Отмена", null).setPositiveButton("Подключить", (d, w) -> prepare()).show();
             else prepare();
         });
-        stop.setOnClickListener(v -> stopService(new Intent(this, BeamEasyTierService.class)));
+        stop.setOnClickListener(v -> BeamEasyTierService.requestStop(this));
         add.setOnClickListener(v -> {
             JSONObject state = BeamEasyTierService.state();
             if (state.optBoolean("ready") && state.optBoolean("server_connected"))
@@ -103,9 +103,10 @@ public final class BeamEasyTierActivity extends Activity {
         connect.setEnabled(Build.VERSION.SDK_INT >= 24 && configured && !active && !requesting); stop.setEnabled(active);
         add.setEnabled(active && state.optBoolean("ready") && state.optBoolean("server_connected"));
         String text = active ? (state.optBoolean("ready") ? (state.optBoolean("server_connected") ? (state.optBoolean("direct") ? "Прямое P2P" : "Через ретранслятор") : "Адаптер готов, ожидаем сервер") : "Подключаем сеть…") : (configured ? "Приглашение сохранено. Сеть отключена" : "Сначала импортируйте приглашение");
+        if (state.optBoolean("stopping")) text = "Отключаем сеть…";
         if (active && state.has("address")) text += "\nСервер: " + state.optString("address");
         if (active && !state.optString("ping").isEmpty()) text += "\nПинг: " + state.optString("ping") + " мс";
-        if (active && !state.optString("transport").isEmpty()) text += "\nТранспорт: " + state.optString("transport") + " · Потери проверочных пакетов: " + state.optString("probe_loss", "—");
+        if (active && !state.optString("transport").isEmpty()) text += "\nДоступные транспорты: " + state.optString("transport") + " · Потери проверочных пакетов: " + state.optString("probe_loss", "—");
         if (!active && state.has("error")) text += "\n" + state.optString("error");
         if (Build.VERSION.SDK_INT < 24) text = "EasyTier требует Android 7.0 или новее. Обычные подключения Beam и подключение через внешний VPN продолжают работать.";
         status.setText(text);

@@ -24,7 +24,7 @@ class RuntimeStagingTests(unittest.TestCase):
             file.parent.mkdir(exist_ok=True)
             file.write_bytes(('fixture:' + name).encode())
             entries.append({'name': name, 'bytes': file.stat().st_size, 'sha256': runtime.digest(file)})
-        self.manifest = {'module_version': '0.1.1', 'easytier_version': '2.6.4', 'files': entries}
+        self.manifest = {'module_version': '0.1.2', 'easytier_version': '2.6.4', 'files': entries}
         self.write_manifest()
         pins = {name: runtime.digest(self.source / name) for name in runtime.RUNTIME_PINS}
         self.patch = patch.dict(runtime.RUNTIME_PINS, pins, clear=True)
