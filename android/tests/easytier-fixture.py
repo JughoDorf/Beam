@@ -34,6 +34,11 @@ config.chmod(0o600)
 subprocess.run(['sudo', '-n', 'install', '-d', '/dev/net'], check=True)
 if not Path('/dev/net/tun').exists(): subprocess.run(['sudo', '-n', 'mknod', '/dev/net/tun', 'c', '10', '200'], check=True)
 stopping = threading.Event()
+def vpn_client(address):
+    # Emulator NAT could otherwise reach the host's TUN address directly.
+    # Only echo traffic originating inside the encrypted Beam subnet.
+    parts = address[0].split('.')
+    return len(parts)==4 and parts[:3]==['10','213','91'] and parts[3].isdigit() and 2<=int(parts[3])<=254
 def stop(*_): raise SystemExit(0)
 signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
@@ -45,10 +50,16 @@ def echo(kind, port):
         while not stopping.is_set():
             try:
                 if kind == socket.SOCK_DGRAM:
-                    data, address = sock.recvfrom(2048); sock.sendto(data, address)
+                    data, address = sock.recvfrom(2048)
+                    if not vpn_client(address):
+                        print('REJECT: UDP bypassed the VPN', flush=True); continue
+                    sock.sendto(data, address)
                 else:
-                    connection, _ = sock.accept()
+                    connection, address = sock.accept()
                     with connection:
+                        if not vpn_client(address):
+                            print('REJECT: TCP bypassed the VPN', flush=True); continue
+                        print('Fixture TCP VPN client:', address[0], flush=True)
                         connection.settimeout(5)
                         while data := connection.recv(65536):
                             connection.sendall(data)

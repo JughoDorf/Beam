@@ -8,6 +8,11 @@ import android.content.Intent;
 import android.content.Context;
 import android.content.pm.ServiceInfo;
 import android.net.VpnService;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -26,6 +31,7 @@ public final class BeamEasyTierService extends VpnService {
     private Handler worker;
     private volatile boolean closing;
     private boolean nativeStarted;
+    private boolean routeEstablished;
     private ParcelFileDescriptor tun;
     private String localIp;
     private BeamEasyTierProfile profile;
@@ -87,11 +93,35 @@ public final class BeamEasyTierService extends VpnService {
                 if (tun == null || !BeamEasyTierNative.attach(tun.getFd())) throw new IllegalStateException();
                 localIp = ip;
             }
-            if (localIp == null && android.os.SystemClock.elapsedRealtime() - started > 90000) throw new IllegalStateException();
-            next.put("active", true).put("ready", localIp != null).put("address", profile.serverAddress());
+            // establish() creates the fd before ConnectivityService has installed
+            // the app's VPN network. Publishing readiness immediately can send
+            // the first connection through the previous underlying network.
+            boolean ready = localIp != null && routeReady();
+            if (ready) routeEstablished = true;
+            if (!routeEstablished && android.os.SystemClock.elapsedRealtime() - started > 90000) throw new IllegalStateException();
+            next.put("active", true).put("ready", ready).put("address", profile.serverAddress());
             publish(next);
             worker.postDelayed(this::poll, 3000);
         } catch (Exception | LinkageError failure) { fail(); }
+    }
+    private boolean routeReady() {
+        ConnectivityManager manager = (ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        for (Network network : manager.getAllNetworks()) {
+            NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+            if (capabilities == null || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+            NetworkInfo info = manager.getNetworkInfo(network);
+            LinkProperties links = manager.getLinkProperties(network);
+            if (info == null || !info.isConnected() || links == null || links.getInterfaceName() == null) continue;
+            boolean address = false, route = false;
+            for (android.net.LinkAddress link : links.getLinkAddresses()) {
+                if (localIp.equals(link.getAddress().getHostAddress()) && link.getPrefixLength()==24) address = true;
+            }
+            for (android.net.RouteInfo link : links.getRoutes()) {
+                if (profile.subnet.equals(link.getDestination().getAddress().getHostAddress()) && link.getDestination().getPrefixLength()==24) route = true;
+            }
+            if (address && route) return true;
+        }
+        return false;
     }
     private void fail() {
         try { publish(new JSONObject().put("error", "Не удалось подключить сеть. Проверьте приглашение, доступность узлов и разрешение VPN.")); } catch (Exception ignored) {}
