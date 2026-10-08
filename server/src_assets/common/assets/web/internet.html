@@ -6,7 +6,7 @@
   <main class="container pb-5">
     <div class="beam-hero d-flex align-items-center gap-3 my-4">
       <div class="beam-feature-icon"><globe :size="28" aria-hidden="true"></globe></div>
-      <div><h1 class="mb-1">Подключение через интернет</h1><p class="text-body-secondary mb-0">Прямое соединение Beam · без собственного VPS</p></div>
+      <div><h1 class="mb-1">Подключение через интернет</h1><p class="text-body-secondary mb-0">Создайте сеть и подключите свои устройства</p></div>
     </div>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="!loaded" class="card card-body">{{ error ? 'Настройки недоступны' : 'Получаем настройки…' }}
@@ -14,6 +14,10 @@
     <template v-else>
       <div class="row g-4">
         <div class="col-12"><easy-tier></easy-tier></div>
+        <div class="col-12"><details class="card card-body">
+          <summary class="fw-semibold">Прямой доступ через роутер, KeenDNS и настройка портов</summary>
+          <p class="text-body-secondary mt-3">Альтернативный способ для публичного IP или уже настроенного VPN. При использовании EasyTier эти параметры менять не нужно.</p>
+          <div class="row g-4 mt-1">
         <div class="col-lg-6"><section class="card card-body h-100">
           <h2 class="h4">Настроить доступ</h2>
           <p class="text-body-secondary">Захват, кодеки и параметры потока остаются прежними. Для соединения используется ваш роутер.</p>
@@ -85,6 +89,8 @@
           <p class="mb-2">На телефоне выключите Wi-Fi и подключитесь через мобильный интернет. Добавьте адрес сервера с портом, войдите или выполните PIN-сопряжение, затем запустите экран и проверьте видео, звук и управление с учётом прав пользователя.</p>
           <p class="text-body-secondary mb-0">Успешный вход проверяет TCP, но ещё не подтверждает работу UDP-потока. Если вход работает, а экран не запускается, проверьте три UDP-порта в таблице и брандмауэр компьютера. Отключать брандмауэр целиком не требуется.</p>
         </section></div>
+          </div>
+        </details></div>
       </div>
       <p class="text-body-secondary small mt-4">Без службы связи и ретранслятора Beam не может гарантировать прямой маршрут из любой сети. Качество сеанса зависит от задержки, скорости исходящего интернета сервера и потерь пакетов.</p>
     </template>

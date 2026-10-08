@@ -5,12 +5,13 @@
 #include <iostream>
 
 int main() {
-  // All combinations of event/client/global/user settings. Silent always wins.
+  // Assigned users override defaults; silent always wins, including PIN users.
   for (int mask = 0; mask < 16; ++mask) {
     beam::users::notifications_t settings {bool(mask & 1), bool(mask & 2), bool(mask & 4), bool(mask & 8)};
-    for (bool disconnect : {false, true}) for (bool pin : {false, true}) for (bool silent : {false, true}) {
-      assert(settings.allows(disconnect, pin, silent) ==
-        (!silent && bool(mask & (pin ? 2 : 1)) && bool(mask & (disconnect ? 8 : 4))));
+    for (bool disconnect : {false, true}) for (bool pin : {false, true}) for (bool silent : {false, true}) for (bool assigned : {false, true}) {
+      assert(settings.allows(disconnect, pin, silent, assigned) ==
+        (!silent && (assigned || (bool(mask & (pin ? 2 : 1)) && bool(mask & (disconnect ? 8 : 4))))));
+      assert(settings.allows_client(pin, silent, assigned) == (!silent && (assigned || bool(mask & (pin ? 2 : 1)))));
     }
   }
   beam::connections::registry sessions;
@@ -39,5 +40,5 @@ int main() {
   assert(beam::screens::session_config(configured, true).dd.configuration_option == dd::config_option_e::ensure_active);
   configured.virtual_display_only = true;
   assert(beam::screens::session_config(configured, true).dd.configuration_option == dd::config_option_e::ensure_only_display);
-  std::cout << "PASS: 128 notification combinations, session lifecycle and virtual/physical display policies\n";
+  std::cout << "PASS: 256 notification combinations, assigned-user priority, session lifecycle and virtual/physical display policies\n";
 }

@@ -134,8 +134,8 @@ namespace beam::users {
   bool display_allowed(const user_t &user, std::string_view device_id);
 
   /**
-   * @brief Which notifications the server shows on this computer.
-   * @details A user in silent mode is never announced, whatever is set here.
+   * @brief Default notifications for devices without a Beam user.
+   * @details Assigned accounts use their own silent setting for all events.
    */
   struct notifications_t {
     bool beam = true;  ///< Notifications for Beam password clients.
@@ -143,8 +143,12 @@ namespace beam::users {
     bool connected = true;
     bool disconnected = true;
 
-    constexpr bool allows(bool disconnect, bool pin_client, bool silent) const {
-      return !silent && (pin_client ? moonlight : beam) && (disconnect ? disconnected : connected);
+    constexpr bool allows_client(bool pin_client, bool silent, bool assigned_user) const {
+      return !silent && (assigned_user || (pin_client ? moonlight : beam));
+    }
+
+    constexpr bool allows(bool disconnect, bool pin_client, bool silent, bool assigned_user) const {
+      return allows_client(pin_client, silent, assigned_user) && (assigned_user || (disconnect ? disconnected : connected));
     }
   };
 

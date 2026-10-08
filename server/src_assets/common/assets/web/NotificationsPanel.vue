@@ -1,7 +1,8 @@
 <template>
   <section class="card card-body" aria-labelledby="notificationTitle">
     <h2 id="notificationTitle" class="h4">Уведомления о сеансах</h2>
-    <p class="text-body-secondary">Показываются на компьютере с сервером. Режим «Без уведомлений» у пользователя отключает оба события, независимо от общих настроек.</p>
+    <p class="text-body-secondary">Показываются на компьютере с сервером. У пользователей Beam приоритет имеет тихий режим: если он включён, уведомлений нет; если выключен, уведомления приходят независимо от общих переключателей ниже. Это правило действует и для PIN-устройств, привязанных к пользователю.</p>
+    <h3 class="h5">Общие настройки для устройств без пользователя Beam</h3>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="saved" class="alert alert-success" role="status">Настройки уведомлений сохранены.</div>
     <form @submit.prevent="save">
@@ -12,9 +13,9 @@
         <label for="notifyDisconnected" class="form-check-label">Отключение от сеанса</label></div>
       <h3 class="h6">Клиенты</h3>
       <div class="form-check form-switch mb-2"><input id="notifyBeam" v-model="settings.beam" type="checkbox" class="form-check-input" :disabled="loading">
-        <label for="notifyBeam" class="form-check-label">Клиенты Beam, вошедшие по имени и паролю</label></div>
+        <label for="notifyBeam" class="form-check-label">Другие устройства Beam без привязки к пользователю</label></div>
       <div class="form-check form-switch mb-4"><input id="notifyPin" v-model="settings.moonlight" type="checkbox" class="form-check-input" :disabled="loading">
-        <label for="notifyPin" class="form-check-label">Клиенты, сопряжённые по PIN</label></div>
+        <label for="notifyPin" class="form-check-label">PIN-устройства без привязки к пользователю</label></div>
       <button class="btn btn-primary" :disabled="loading || busy">Сохранить</button>
     </form>
   </section>

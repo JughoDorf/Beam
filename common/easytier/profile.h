@@ -93,4 +93,19 @@ inline std::string toml(const Profile &p) {
   result += std::string("p2p_only = ") + (p.direct_only ? "true\n" : "false\n");
   return result;
 }
+// An external EasyTier client joins the same network; it never adopts the
+// server's static .1 address, management RPC, or routes for the whole internet.
+inline std::string client_configuration(Profile p, const std::string &bootstrap = "") {
+  if (!bootstrap.empty()) p.peers = bootstrap;
+  if (peers(p.peers).empty()) throw std::invalid_argument("Specify common nodes or your reachable node address");
+  p.server = false; p.listen = 0;
+  auto result = toml(p);
+  // The iOS importer treats any explicit IPv4 as static, even with DHCP true.
+  // Let DHCP choose a free address from the server's advertised network.
+  const auto static_address = result.find("ipv4 = ");
+  result.erase(static_address, result.find('\n', static_address) - static_address + 1);
+  result.insert(result.find("\n[network_identity]"), "\nroutes = [\"" + p.subnet + "/24\"]\nhostname = \"Beam-Moonlight\"");
+  return "# Private Beam network. Import into EasyTier, then add " + address(p) +
+    " in Moonlight and pair by PIN. Keep this file secret.\n" + result;
+}
 }

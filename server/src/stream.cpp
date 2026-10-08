@@ -2043,7 +2043,7 @@ namespace stream {
       const auto user = beam::users::find(session.beam_user);
       // Re-read silent mode so changes during a session apply to its disconnect too.
       const bool silent = user ? user->silent : (!session.beam_user.empty() || session.beam_notification_silent);
-      if (beam::users::notifications().allows(disconnected, session.beam_moonlight, silent)) {
+      if (beam::users::notifications().allows(disconnected, session.beam_moonlight, silent, user.has_value())) {
         if (disconnected) system_tray::update_tray_client_disconnected(session.connection_label);
         else system_tray::update_tray_client_connected(session.connection_label);
       }

@@ -36,6 +36,12 @@ jobs:
           if errorlevel 1 exit /b 1
           easytier-profile.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc common\easytier\test_setup.cpp /Fe:easytier-setup.exe
+          if errorlevel 1 exit /b 1
+          easytier-setup.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc server\tests\windows\easytier_setup_host.cc /Fe:easytier-setup-fixture.exe
+          if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++17 /EHsc common\easytier\test_startup.cpp /Fe:easytier-startup.exe
           if errorlevel 1 exit /b 1
           easytier-startup.exe

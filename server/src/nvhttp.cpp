@@ -557,7 +557,8 @@ namespace nvhttp {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
     const auto notify = beam::users::notifications();
     const auto account = beam::users::find(named_cert_p->beam_user);
-    if ((is_moonlight(*named_cert_p) ? notify.moonlight : notify.beam) && !(account && account->silent)) {
+    const bool silent = account ? account->silent : !named_cert_p->beam_user.empty();
+    if (notify.allows_client(is_moonlight(*named_cert_p), silent, account.has_value())) {
       system_tray::update_tray_paired(named_cert_p->name);
     }
 #endif
