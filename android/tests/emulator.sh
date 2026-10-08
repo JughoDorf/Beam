@@ -4,11 +4,14 @@ api="${BEAM_TEST_API:-35}"
 flavor="${BEAM_TEST_FLAVOR:-default}"
 case "$flavor-$api" in
   default-35) image="system-images;android-35;default;x86_64"; report=dist/ui ;;
-  default-21) image="system-images;android-21;default;x86_64"; report=dist/ui-api21; export BEAM_TEST_TLS_MODE=legacy ;;
+  default-21) image="system-images;android-21;default;x86_64"; report=dist/ui-api21 ;;
   default-24) image="system-images;android-24;default;x86_64"; report=dist/ui-api24 ;;
   android-tv-31) image="system-images;android-31;android-tv;x86"; report=dist/ui-tv31 ;;
   *) exit 2 ;;
 esac
+# The platform TLS stack before Android 10 supports TLS 1.2. Keep the
+# modern TLS 1.3-only regression, but allow 1.2 for both older API images.
+if (( api < 29 )); then export BEAM_TEST_TLS_MODE=legacy; fi
 mkdir -p "$report"
 source tests/native-tls-fixture.sh
 sudo chmod 666 /dev/kvm

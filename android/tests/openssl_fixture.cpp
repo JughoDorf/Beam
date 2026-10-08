@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     SSL_CTX *ctx = SSL_CTX_new(TLS_server_method());
     if (!ctx || SSL_CTX_use_certificate_file(ctx, argv[1], SSL_FILETYPE_PEM) != 1 ||
         SSL_CTX_use_PrivateKey_file(ctx, argv[2], SSL_FILETYPE_PEM) != 1) return 3;
-    // API 21 compatibility test uses TLS 1.2; the modern regression stays TLS 1.3 only.
+    // API 21/24 compatibility uses TLS 1.2; the modern regression stays TLS 1.3 only.
     SSL_CTX_set_min_proto_version(ctx, argc == 4 && std::strcmp(argv[3], "legacy") == 0 ? TLS1_2_VERSION : TLS1_3_VERSION);
     SSL_CTX_set_max_proto_version(ctx, TLS1_3_VERSION);
     SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
