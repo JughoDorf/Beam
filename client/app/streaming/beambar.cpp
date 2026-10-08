@@ -26,6 +26,13 @@ const Rgba kSeparatorColor = {0xFF, 0xFF, 0xFF, 0x30};
 // Straight-alpha "over" blend of one color into an ARGB8888 pixel
 void blendPixel(Uint32* pixel, Rgba color, float coverage)
 {
+    // Solid button interiors replace the destination; the bar interior starts
+    // on transparent pixels. Both cases have an exact straight-alpha result.
+    if (coverage == 1.0f && color.a != 0 && (color.a == 255 || (*pixel >> 24) == 0)) {
+        *pixel = (Uint32(color.a) << 24) | (Uint32(color.r) << 16) |
+                 (Uint32(color.g) << 8) | color.b;
+        return;
+    }
     const float srcA = (color.a / 255.0f) * coverage;
     if (srcA <= 0.0f) {
         return;
