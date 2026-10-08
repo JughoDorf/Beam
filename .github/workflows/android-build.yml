@@ -54,7 +54,7 @@ jobs:
   android:
     needs: easytier-native
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: android
@@ -115,6 +115,9 @@ jobs:
       - name: Check Android 5.0 compatibility
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: BEAM_TEST_API=21 bash tests/emulator.sh
+      - name: Check the Android 7.0 VPN feature floor
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: BEAM_TEST_API=24 bash tests/emulator.sh
       - name: Check Android TV remote navigation
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: BEAM_TEST_API=31 BEAM_TEST_FLAVOR=android-tv bash tests/emulator.sh

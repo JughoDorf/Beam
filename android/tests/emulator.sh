@@ -5,6 +5,7 @@ flavor="${BEAM_TEST_FLAVOR:-default}"
 case "$flavor-$api" in
   default-35) image="system-images;android-35;default;x86_64"; report=dist/ui ;;
   default-21) image="system-images;android-21;default;x86_64"; report=dist/ui-api21; export BEAM_TEST_TLS_MODE=legacy ;;
+  default-24) image="system-images;android-24;default;x86_64"; report=dist/ui-api24 ;;
   android-tv-31) image="system-images;android-31;android-tv;x86"; report=dist/ui-tv31 ;;
   *) exit 2 ;;
 esac

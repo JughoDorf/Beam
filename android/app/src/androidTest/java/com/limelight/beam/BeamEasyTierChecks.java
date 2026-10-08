@@ -56,6 +56,17 @@ final class BeamEasyTierChecks {
                     android.os.SystemClock.sleep(100);
                 }
                 java.net.InetAddress address = java.net.InetAddress.getByName("10.213.91.1");
+                android.net.ConnectivityManager manager = (android.net.ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                boolean found = false;
+                for (android.net.Network network : manager.getAllNetworks()) {
+                    android.net.NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+                    if (capabilities == null || !capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
+                    found = true;
+                    android.net.LinkProperties links = manager.getLinkProperties(network);
+                    if (links == null || links.getMtu()!=1360) throw new AssertionError("VPN interface properties");
+                    for (android.net.RouteInfo route : links.getRoutes()) if (route.isDefaultRoute()) throw new AssertionError("Beam VPN must not install a default IPv4/IPv6 route");
+                }
+                if (!found) throw new AssertionError("Beam VPN interface absent");
                 try (java.net.Socket tcp = new java.net.Socket()) {
                     tcp.connect(new java.net.InetSocketAddress(address, 21111), 5000); tcp.setSoTimeout(5000);
                     byte[] sent = new byte[65536]; for (int i = 0; i < sent.length; i++) sent[i] = (byte) i;

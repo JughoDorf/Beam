@@ -80,7 +80,8 @@ public final class BeamEasyTierService extends VpnService {
                 // Join workers before closing the old fd during DHCP reassignment.
                 if (tun != null) throw new IllegalStateException();
                 Builder builder = new Builder().setSession("Beam").setMtu(1360).setBlocking(false)
-                        .addAddress(ip, 24).addRoute(profile.subnet, 24).addAllowedApplication(getPackageName());
+                        .addAddress(ip, 24).addRoute(profile.subnet, 24).addAllowedApplication(getPackageName())
+                        .allowFamily(android.system.OsConstants.AF_INET6);
                 if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false);
                 tun = builder.establish();
                 if (tun == null || !BeamEasyTierNative.attach(tun.getFd())) throw new IllegalStateException();
