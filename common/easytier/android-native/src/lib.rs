@@ -1,6 +1,6 @@
 // Beam uses EasyTier's mobile IP tunnel directly, without Tauri or a WebView.
 use easytier::{
-    common::config::{ConfigFileControl, ConfigLoader, TomlConfigLoader},
+    common::config::{ConfigFileControl, TomlConfigLoader},
     instance_manager::NetworkInstanceManager,
 };
 use jni::{objects::{GlobalRef, JClass, JObject, JString, JValue}, sys::{jboolean, jint, jstring}, JNIEnv};
@@ -64,6 +64,10 @@ pub extern "system" fn Java_com_limelight_beam_BeamEasyTierNative_status(
     let tunnel = TUNNEL.lock().unwrap();
     let mut result = serde_json::json!({"running": tunnel.id.is_some(), "server_connected": false});
     if let Some(id) = tunnel.id {
+        if let Some(instance) = tunnel.manager.iter().find(|entry| *entry.key() == id) {
+            result["running"] = instance.is_easytier_running().into();
+            result["failed"] = (!instance.is_easytier_running() || instance.get_latest_error_msg().is_some()).into();
+        }
         let info = tunnel.runtime.block_on(async {
             tokio::time::timeout(std::time::Duration::from_secs(1), tunnel.manager.get_network_info(&id)).await
         }).ok().flatten();
@@ -71,11 +75,11 @@ pub extern "system" fn Java_com_limelight_beam_BeamEasyTierNative_status(
             result["running"] = info.running.into();
             result["failed"] = info.error_msg.is_some().into();
             if let Some(node) = info.my_node_info {
-                if let Some(ip) = node.virtual_ipv4 { result["ipv4"] = ip.address().to_string().into(); }
+                if let Some(ip) = node.virtual_ipv4.and_then(|ip| ip.address) { result["ipv4"] = ip.to_string().into(); }
             }
             for pair in &info.peer_route_pairs {
                 let Some(route) = &pair.route else { continue };
-                if route.ipv4_addr.as_ref().map(|ip| ip.address().to_string()).as_deref() != Some(&target) { continue }
+                if route.ipv4_addr.as_ref().and_then(|ip| ip.address).map(|ip| ip.to_string()).as_deref() != Some(&target) { continue }
                 result["server_connected"] = true.into();
                 result["direct"] = (route.cost == 1).into();
                 result["ping"] = pair.get_latency_ms().map(|v| format!("{v:.1}")).unwrap_or_default().into();

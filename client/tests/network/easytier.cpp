@@ -13,6 +13,9 @@
 #include <QThread>
 #include <cstdlib>
 #include <iostream>
+#ifdef Q_OS_WIN
+#include "../../../common/easytier/runtime_windows.h"
+#endif
 static void check(bool okay, const char *description) {
   if (!okay) { std::cerr << "FAIL: " << description << '\n'; std::exit(1); }
   std::cout << "PASS: " << description << '\n';
@@ -64,6 +67,24 @@ int main(int argc, char **argv) {
     check(contents(profile).contains("peers=tcp://first.example:11010 udp://backup.example:11010"),
           "Multiple common nodes are imported unchanged and keep the existing v1 schema");
     backend.importInvitation(invitation(valid));
+    // Simulate helper-owned status only. No adapter, process, UAC or real profile.
+#ifdef Q_OS_WIN
+    {
+      const auto root = QFileInfo(profile).absolutePath();
+      beam::easytier::Handle lock(CreateFileW((root + "/host.lock").toStdWString().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, 0, nullptr));
+      check(lock.value != INVALID_HANDLE_VALUE, "Status fixture holds the helper lock");
+      auto status = [&](QByteArray rows) {
+        QFile file(root + "/status.json"); check(file.open(QFile::WriteOnly), "Status fixture opens");
+        file.write("{\"ready\":true,\"peers\":" + rows + "}"); file.close(); backend.refresh();
+      };
+      status(R"([{"ipv4":"10.213.91.1","cost":"p2p","lat_ms":"14.5","tunnel_proto":"tcp","loss_rate":"0.3%"},{"ipv4":"10.5.6.7","cost":"p2p","lat_ms":"1","tunnel_proto":"udp","loss_rate":"0.0%"}])");
+      check(backend.state().value("tcp_only").toBool() && backend.state().value("probe_loss").toString() == "0.3%" && backend.state().value("ping").toString() == "14.5", "Diagnostics describe the server route, not a bootstrap peer");
+      status(R"([{"ipv4":"10.213.91.1","cost":"p2p","lat_ms":"12","tunnel_proto":"udp,tcp","loss_rate":"0.0%"}])");
+      check(!backend.state().value("tcp_only").toBool(), "Multiple tunnel protocols do not claim TCP-only");
+      status("[]");
+      check(!backend.state().contains("transport") && !backend.state().contains("probe_loss") && !backend.state().value("server_connected").toBool(), "Lost server route clears stale transport and loss");
+    }
+#endif
     backend.start();
     QElapsedTimer wait; wait.start();
     while (backend.state().value("busy").toBool() && wait.elapsed() < 5000) { app.processEvents(); QThread::msleep(10); }
