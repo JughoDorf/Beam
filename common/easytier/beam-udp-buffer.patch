@@ -1,0 +1,17 @@
+--- a/easytier/src/tunnel/common.rs
++++ b/easytier/src/tunnel/common.rs
+@@ -537,6 +537,14 @@
+         BindDev::Custom(s) => Some(s),
+     };
+     let socket = socket2::Socket::new(socket2::Domain::for_address(addr), B::TYPE, B::PROTOCOL)?;
++    // Windows' default UDP receive buffer can lose a video frame burst
++    // before the tunnel worker is scheduled. Retain upstream send/pacing.
++    #[cfg(target_os = "windows")]
++    if B::TYPE == socket2::Type::DGRAM && socket.recv_buffer_size().unwrap_or(0) < 512 * 1024 {
++        if let Err(error) = socket.set_recv_buffer_size(512 * 1024) {
++            tracing::warn!(?error, "Beam: could not enlarge tunnel UDP receive buffer");
++        }
++    }
+     setup_socket2_ext(&socket, &addr, dev, only_v6)?;
+     B::finalize(socket)
+ }

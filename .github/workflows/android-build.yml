@@ -2,12 +2,49 @@ name: Android client
 on:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android-build.yml']
+    paths: ['android/**', 'common/easytier/android-native/**', 'common/easytier/beam-android-sockets.patch', '.github/workflows/android-build.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  easytier-native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: x86
+            target: i686-linux-android
+          - abi: x86_64
+            target: x86_64-linux-android
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install pinned native toolchains
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --target '${{ matrix.target }}'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+          sudo apt-get update -qq
+          sudo apt-get install -y protobuf-compiler
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: beam-et-cargo-2.6.4-1.95-${{ matrix.abi }}-${{ hashFiles('common/easytier/android-native/Cargo.toml') }}
+      - name: Build the IP tunnel without Tauri, WebView or CLI
+        run: python3 android/scripts/easytier.py --abi '${{ matrix.abi }}' --ndk "$ANDROID_HOME/ndk/29.0.14206865" --work "$RUNNER_TEMP/beam-native" --output 'android/app/src/main/jniLibs/${{ matrix.abi }}'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: beam-easytier-${{ matrix.abi }}
+          path: android/app/src/main/jniLibs/${{ matrix.abi }}/libbeam_easytier.so
+          retention-days: 14
   android:
+    needs: easytier-native
     runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
@@ -15,6 +52,16 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: beam-easytier-*
+          path: android/easytier-artifacts
+      - name: Place the verified native architectures
+        run: |
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            mkdir -p "app/src/main/jniLibs/$abi"
+            cp "easytier-artifacts/beam-easytier-$abi/libbeam_easytier.so" "app/src/main/jniLibs/$abi/"
+          done
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin

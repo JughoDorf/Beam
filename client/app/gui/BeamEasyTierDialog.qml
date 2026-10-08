@@ -43,6 +43,8 @@ NavigableDialog {
                   BeamEasyTier.state.running ? (BeamEasyTier.state.ready ? (BeamEasyTier.state.route || qsTr("Адаптер готов, ожидаем сервер")) : qsTr("Запускаем сеть…")) : qsTr("Сеть отключена")
         }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.address; text: qsTr("Адрес сервера: ") + (BeamEasyTier.state.address || "") + (BeamEasyTier.state.ping ? " · " + BeamEasyTier.state.ping + " мс" : "") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.transport; text: qsTr("Транспорт: ") + (BeamEasyTier.state.transport || "") + (BeamEasyTier.state.probe_loss ? qsTr(" · Потери проверочных пакетов: ") + BeamEasyTier.state.probe_loss : "") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.tcp_only; text: qsTr("Прямое соединение использует TCP. При потерях в сети повторная передача может задерживать видео. Для прямого UDP проверьте, что сети обеих машин разрешают UDP.") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#ff9393"; visible: !!BeamEasyTier.state.error; text: BeamEasyTier.state.error || "" }
         Flow {
             Layout.fillWidth: true; spacing: 8

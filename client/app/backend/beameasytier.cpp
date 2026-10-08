@@ -52,6 +52,12 @@ void BeamEasyTier::refresh() {
         state["server_connected"] = cost != "Local";
         state["route"] = cost == "p2p" ? tr("Прямое P2P") : cost == "Local" ? tr("На этом компьютере") : tr("Через ретранслятор");
         state["ping"] = row.value("lat_ms").toString();
+        state["transport"] = row.value("tunnel_proto").toString();
+        // This is EasyTier's tunnel probe loss, not lost video frames.
+        state["probe_loss"] = row.value("loss_rate").toString();
+        state["tcp_only"] = cost == "p2p" &&
+            state["transport"].toString().contains("tcp", Qt::CaseInsensitive) &&
+            !state["transport"].toString().contains("udp", Qt::CaseInsensitive);
       }
     } else if (m_Error.isEmpty() && json.contains("error")) state["error"] = tr("EasyTier остановился. Проверьте права администратора и доступность виртуального адаптера.");
   } catch (...) { state["error"] = tr("Не удалось прочитать настройки EasyTier"); }

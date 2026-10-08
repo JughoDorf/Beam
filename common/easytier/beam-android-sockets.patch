@@ -1,0 +1,103 @@
+--- a/easytier/src/common/mod.rs
++++ b/easytier/src/common/mod.rs
+@@ -8,6 +8,7 @@
+ use tracing::Instrument;
+ 
+ pub mod acl_processor;
++pub mod android_socket;
+ pub mod compressor;
+ pub mod config;
+ pub mod constants;
+--- a/easytier/src/common/stun.rs
++++ b/easytier/src/common/stun.rs
+@@ -617,6 +617,8 @@
+         stun_server: SocketAddr,
+     ) -> Result<BindRequestResponse, Error> {
+         let udp = Arc::new(UdpSocket::bind(format!("0.0.0.0:{}", source_port)).await?);
++        #[cfg(target_os = "android")]
++        crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&*udp))?;
+         let client_builder = StunClientBuilder::new(udp.clone());
+         client_builder
+             .new_stun_client(stun_server)
+@@ -629,6 +631,8 @@
+         source_port: u16,
+     ) -> Result<StunNatTypeDetectResult, Error> {
+         let udp = Arc::new(UdpSocket::bind(format!("0.0.0.0:{}", source_port)).await?);
++        #[cfg(target_os = "android")]
++        crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&*udp))?;
+         self.detect_nat_type_with_socket(udp).await
+     }
+ 
+@@ -780,6 +784,10 @@
+             socket2::Type::STREAM,
+             Some(socket2::Protocol::TCP),
+         )?;
++
++
++        #[cfg(target_os = "android")]
++        crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&socket2_socket))?;
+ 
+         if bind_addr.is_ipv6() {
+             socket2_socket.set_only_v6(true)?;
+@@ -979,6 +987,8 @@
+ 
+     async fn get_udp_port_mapping(&self, local_port: u16) -> Result<SocketAddr, Error> {
+         let udp = Arc::new(UdpSocket::bind(format!("0.0.0.0:{}", local_port)).await?);
++        #[cfg(target_os = "android")]
++        crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&*udp))?;
+         self.get_udp_port_mapping_with_socket(udp).await
+     }
+ 
+@@ -1158,6 +1168,8 @@
+             let Ok(udp_socket) = UdpSocket::bind("[::]:0".to_string()).await else {
+                 break;
+             };
++            #[cfg(target_os = "android")]
++            if crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&udp_socket)).is_err() { return; }
+             let udp = Arc::new(udp_socket);
+             let ret = StunClientBuilder::new(udp.clone())
+                 .new_stun_client(ip)
+--- a/easytier/src/common/network.rs
++++ b/easytier/src/common/network.rs
+@@ -172,6 +172,8 @@
+ 
+ pub async fn local_ipv4() -> std::io::Result<std::net::Ipv4Addr> {
+     let socket = tokio::net::UdpSocket::bind("0.0.0.0:0").await?;
++    #[cfg(target_os = "android")]
++    crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&socket))?;
+     socket.connect("8.8.8.8:80").await?;
+     let addr = socket.local_addr()?;
+     match addr.ip() {
+@@ -185,6 +187,8 @@
+ 
+ pub async fn local_ipv6() -> std::io::Result<std::net::Ipv6Addr> {
+     let socket = tokio::net::UdpSocket::bind("[::]:0").await?;
++    #[cfg(target_os = "android")]
++    crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&socket))?;
+     socket
+         .connect("[2001:4860:4860:0000:0000:0000:0000:8888]:80")
+         .await?;
+--- a/easytier/src/tunnel/common.rs
++++ b/easytier/src/tunnel/common.rs
+@@ -537,6 +537,8 @@
+         BindDev::Custom(s) => Some(s),
+     };
+     let socket = socket2::Socket::new(socket2::Domain::for_address(addr), B::TYPE, B::PROTOCOL)?;
++    #[cfg(target_os = "android")]
++    crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&socket))?;
+     setup_socket2_ext(&socket, &addr, dev, only_v6)?;
+     B::finalize(socket)
+ }
+--- /dev/null
++++ b/easytier/src/common/android_socket.rs
+@@ -0,0 +1,10 @@
++// Beam Android's VpnService callback. No socket data or keys cross JNI.
++use std::sync::{Arc, LazyLock, RwLock};
++type Protector = Arc<dyn Fn(i32) -> bool + Send + Sync>;
++static PROTECTOR: LazyLock<RwLock<Option<Protector>>> = LazyLock::new(|| RwLock::new(None));
++pub fn set_protector(protector: Option<Protector>) { *PROTECTOR.write().unwrap() = protector; }
++pub fn protect(fd: i32) -> std::io::Result<()> {
++    let protector = PROTECTOR.read().unwrap().clone();
++    if protector.map(|callback| callback(fd)).unwrap_or(true) { Ok(()) }
++    else { Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "VPN socket protection failed")) }
++}

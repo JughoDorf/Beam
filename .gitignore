@@ -45,3 +45,5 @@ Beam.ini
 # Android source tests are part of the client, not local runtime state.
 !android/app/src/test/
 !android/app/src/test/**
+android/app/src/main/jniLibs/
+**/target/

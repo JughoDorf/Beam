@@ -289,6 +289,9 @@ public class StreamSettings extends Activity {
             super.onCreate(savedInstanceState);
 
             addPreferencesFromResource(R.xml.preferences);
+            findPreference("beam_internet").setOnPreferenceClickListener(preference -> {
+                startActivity(new Intent(getActivity(), com.limelight.beam.BeamEasyTierActivity.class)); return true;
+            });
             PreferenceScreen screen = getPreferenceScreen();
 
             // hide on-screen controls category on non touch screen devices

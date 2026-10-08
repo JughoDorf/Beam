@@ -6,6 +6,7 @@
 
 # Moonlight common
 -keep class com.limelight.nvstream.jni.* {*;}
+-keep class com.limelight.beam.BeamEasyTierNative {*;}
 
 # Okio
 -keep class sun.misc.Unsafe {*;}

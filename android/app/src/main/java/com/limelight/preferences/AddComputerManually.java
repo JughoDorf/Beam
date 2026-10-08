@@ -275,6 +275,8 @@ public class AddComputerManually extends Activity {
         UiHelper.notifyNewRootView(this);
 
         this.hostText = findViewById(R.id.hostTextView);
+        String beamAddress = getIntent().getStringExtra("BeamAddress");
+        if (beamAddress != null) this.hostText.setText(beamAddress);
         hostText.setImeOptions(EditorInfo.IME_ACTION_DONE);
         hostText.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override

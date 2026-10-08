@@ -5,6 +5,7 @@
     <ListPreference android:key="beam_overlay_size" android:title="@string/beam_overlay_size" android:entries="@array/beam_overlay_sizes" android:entryValues="@array/beam_overlay_sizes" android:defaultValue="48" android:summary="%s dp" />
     <ListPreference android:key="beam_overlay_opacity" android:title="@string/beam_overlay_opacity" android:entries="@array/beam_overlay_opacities" android:entryValues="@array/beam_overlay_opacities" android:defaultValue="55" android:summary="%s%%" />
 
+    <Preference android:key="beam_internet" android:title="Интернет через EasyTier" android:summary="Приглашение, подключение сети и состояние сервера" />
     <PreferenceCategory android:title="@string/category_basic_settings"
         android:key="category_basic_settings">
         <ListPreference
