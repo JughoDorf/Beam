@@ -69,6 +69,7 @@ public final class BeamUiChecks extends Instrumentation {
                 check("ru".equals(activity.getResources().getConfiguration().locale.getLanguage()), "Selected language must survive rotation");
             }); screenshot("home-landscape");
             BeamEasyTierChecks.run(getTargetContext());
+            BeamEasyTierChecks.transport(getTargetContext());
             pcSettings();
             // Returning from settings can still deliver the phone's portrait-to-landscape
             // configuration callback. Wait for it before replacing the home with our test layer.

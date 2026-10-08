@@ -53,7 +53,7 @@
                  break;
              };
 +            #[cfg(target_os = "android")]
-+            if crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&udp_socket)).is_err() { return; }
++            if crate::common::android_socket::protect(std::os::fd::AsRawFd::as_raw_fd(&udp_socket)).is_err() { return None; }
              let udp = Arc::new(udp_socket);
              let ret = StunClientBuilder::new(udp.clone())
                  .new_stun_client(ip)
@@ -88,6 +88,25 @@
      setup_socket2_ext(&socket, &addr, dev, only_v6)?;
      B::finalize(socket)
  }
+--- a/easytier/src/instance/instance.rs
++++ b/easytier/src/instance/instance.rs
+@@ -1583,12 +1583,16 @@
+             .await
+             .with_context(|| "add ip failed")?;
+ 
++        #[cfg(feature = "magic-dns")]
+         let magic_dns_runner = if let Some(ipv4) = global_ctx.get_ipv4() {
+             Self::create_magic_dns_runner(peer_manager.clone(), None, ipv4)
+         } else {
+             None
+         };
++        #[cfg(feature = "magic-dns")]
+         Self::use_new_nic_ctx(nic_ctx.clone(), new_nic_ctx, magic_dns_runner).await;
++        #[cfg(not(feature = "magic-dns"))]
++        Self::use_new_nic_ctx(nic_ctx.clone(), new_nic_ctx).await;
+         Ok(())
+     }
+ 
 --- /dev/null
 +++ b/easytier/src/common/android_socket.rs
 @@ -0,0 +1,10 @@

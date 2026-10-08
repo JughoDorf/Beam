@@ -40,4 +40,45 @@ final class BeamEasyTierChecks {
         context.getSharedPreferences(BeamEasyTierProfile.PREFERENCES, Context.MODE_PRIVATE).edit().clear().commit();
         if (BeamEasyTierService.active()) throw new AssertionError("Unexpected VPN start");
     }
+    static void transport(Context context) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 24) return;
+        String invite = invitation(fixture().put("peers", "udp://10.0.2.2:21110 tcp://10.0.2.2:21110"));
+        context.getSharedPreferences(BeamEasyTierProfile.PREFERENCES, Context.MODE_PRIVATE).edit().putString("invitation", invite).commit();
+        if (android.net.VpnService.prepare(context) != null) throw new AssertionError("Fixture VPN consent was not granted in disposable emulator");
+        for (int repeat = 0; repeat < 2; repeat++) {
+            android.content.Intent service = new android.content.Intent(context, BeamEasyTierService.class).setAction("io.beam.android.EASYTIER_START");
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(service); else context.startService(service);
+                long deadline = android.os.SystemClock.elapsedRealtime() + 45000;
+                while (!BeamEasyTierService.state().optBoolean("ready") || !BeamEasyTierService.state().optBoolean("server_connected")) {
+                    if (BeamEasyTierService.state().has("error") || android.os.SystemClock.elapsedRealtime() > deadline) throw new AssertionError("VPN fixture handshake/address failed: " + BeamEasyTierService.state());
+                    android.os.SystemClock.sleep(100);
+                }
+                java.net.InetAddress address = java.net.InetAddress.getByName("10.213.91.1");
+                try (java.net.Socket tcp = new java.net.Socket()) {
+                    tcp.connect(new java.net.InetSocketAddress(address, 21111), 5000); tcp.setSoTimeout(5000);
+                    byte[] sent = new byte[65536]; for (int i = 0; i < sent.length; i++) sent[i] = (byte) i;
+                    tcp.getOutputStream().write(sent);
+                    byte[] received = new byte[sent.length]; new java.io.DataInputStream(tcp.getInputStream()).readFully(received);
+                    if (!java.util.Arrays.equals(sent, received)) throw new AssertionError("Encrypted tunnel TCP echo differed");
+                }
+                try (java.net.DatagramSocket udp = new java.net.DatagramSocket()) {
+                    udp.setSoTimeout(5000);
+                    for (int i = 0; i < 64; i++) {
+                        byte[] sent = new byte[1200]; java.util.Arrays.fill(sent, (byte) i);
+                        udp.send(new java.net.DatagramPacket(sent, sent.length, address, 21112));
+                        byte[] received = new byte[1200]; java.net.DatagramPacket packet = new java.net.DatagramPacket(received, received.length); udp.receive(packet);
+                        if (packet.getLength() != sent.length || !java.util.Arrays.equals(sent, received)) throw new AssertionError("Encrypted tunnel UDP echo differed");
+                    }
+                }
+            } finally {
+                context.stopService(service);
+                long deadline = android.os.SystemClock.elapsedRealtime() + 10000;
+                while (BeamEasyTierService.active() && android.os.SystemClock.elapsedRealtime() < deadline) android.os.SystemClock.sleep(100);
+                if (BeamEasyTierService.active() || new JSONObject(BeamEasyTierNative.status("10.213.91.1")).optBoolean("running")) throw new AssertionError("VPN native workers not stopped");
+            }
+        }
+        context.getSharedPreferences(BeamEasyTierProfile.PREFERENCES, Context.MODE_PRIVATE).edit().clear().commit();
+        System.out.println("PASS: EasyTier JNI, VPN adapter, encrypted TCP/UDP data, repeated start/stop");
+    }
 }
