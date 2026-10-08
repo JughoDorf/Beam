@@ -51,13 +51,16 @@ public final class BeamEasyTierActivity extends Activity {
         connect = BeamUi.button(this, "Подключить сеть"); form.addView(connect, BeamUi.row(this));
         stop = BeamUi.button(this, "Отключить сеть"); form.addView(stop, BeamUi.row(this));
         add = BeamUi.button(this, "Добавить сервер в Beam"); form.addView(add, BeamUi.row(this));
+        save.setFocusableInTouchMode(true); connect.setFocusableInTouchMode(true);
         form.addView(BeamUi.text(this, "Сеть обслуживает только Beam. Остальные приложения используют обычное подключение. Android разрешает один VPN: подключение Beam может отключить другой VPN. Приглашение содержит ключ сети; передавайте его только своим устройствам. Видео и права пользователей работают как при обычном подключении.", 14), BeamUi.row(this));
         save.setOnClickListener(v -> {
             if (BeamEasyTierService.active()) return;
             try {
                 String value = invitation.getText().toString().trim(); new BeamEasyTierProfile(value);
                 if (!getSharedPreferences(BeamEasyTierProfile.PREFERENCES, MODE_PRIVATE).edit().putString("invitation", value).commit()) throw new IllegalStateException();
-                invitation.setText(""); render();
+                invitation.setText(""); invitation.clearFocus();
+                ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(invitation.getWindowToken(), 0);
+                render(); (connect.isEnabled() ? connect : save).requestFocus();
             } catch (Exception invalid) { new AlertDialog.Builder(this).setMessage("Приглашение недействительно. Скопируйте его заново из веб-панели сервера.").setPositiveButton("ОК", null).show(); }
         });
         connect.setOnClickListener(v -> {

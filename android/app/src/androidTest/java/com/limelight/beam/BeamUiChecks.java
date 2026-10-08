@@ -281,7 +281,14 @@ public final class BeamUiChecks extends Instrumentation {
             if (connect.get().isEnabled()) connect.get().requestFocus();
         });
         if (android.os.Build.VERSION.SDK_INT>=24) {
-            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP); settle();
+            // ScrollView may consume a key to reveal the preceding action.
+            // Check bounded reachability as in the session menu test.
+            for (int attempt=0; attempt<8; attempt++) {
+                AtomicReference<Boolean> reached = new AtomicReference<>(false);
+                onUi(() -> reached.set(beamAction(internet.findViewById(android.R.id.content), "Импортировать приглашение").hasFocus()));
+                if (reached.get()) break;
+                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP); settle();
+            }
             onUi(() -> check(beamAction(internet.findViewById(android.R.id.content), "Импортировать приглашение").hasFocus(), "TV remote reaches Internet actions"));
         }
         onUi(internet::finish); settle();

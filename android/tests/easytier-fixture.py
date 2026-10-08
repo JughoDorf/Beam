@@ -50,8 +50,10 @@ def echo(kind, port):
                     connection, _ = sock.accept()
                     with connection:
                         connection.settimeout(5)
-                        while data := connection.recv(65536): connection.sendall(data)
-            except socket.timeout: continue
+                        while data := connection.recv(65536):
+                            connection.sendall(data)
+                            print('Fixture TCP echo bytes:', len(data), flush=True)
+            except (socket.timeout, ConnectionResetError, BrokenPipeError): continue
 
 with (folder/'gateway.log').open('wb') as log:
     gateway = subprocess.Popen(['sudo', '-n', str(core), '--disable-env-parsing', '--config-file', str(config), '--rpc-portal', '127.0.0.1:21888'], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

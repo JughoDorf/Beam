@@ -63,7 +63,9 @@ final class BeamEasyTierChecks {
                     if (capabilities == null || !capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
                     found = true;
                     android.net.LinkProperties links = manager.getLinkProperties(network);
-                    if (links == null || links.getMtu()!=1360) throw new AssertionError("VPN interface properties");
+                    if (links == null) throw new AssertionError("VPN interface properties unavailable");
+                    java.net.NetworkInterface adapter = java.net.NetworkInterface.getByName(links.getInterfaceName());
+                    if (adapter == null || adapter.getMTU()!=1360) throw new AssertionError("VPN kernel MTU, reported=" + links.getMtu());
                     for (android.net.RouteInfo route : links.getRoutes()) if (route.isDefaultRoute()) throw new AssertionError("Beam VPN must not install a default IPv4/IPv6 route");
                 }
                 if (!found) throw new AssertionError("Beam VPN interface absent");
@@ -71,7 +73,16 @@ final class BeamEasyTierChecks {
                     tcp.connect(new java.net.InetSocketAddress(address, 21111), 5000); tcp.setSoTimeout(5000);
                     byte[] sent = new byte[65536]; for (int i = 0; i < sent.length; i++) sent[i] = (byte) i;
                     tcp.getOutputStream().write(sent);
-                    byte[] received = new byte[sent.length]; new java.io.DataInputStream(tcp.getInputStream()).readFully(received);
+                    byte[] received = new byte[sent.length]; int offset = 0;
+                    try {
+                        while (offset < received.length) {
+                            int count = tcp.getInputStream().read(received, offset, received.length-offset);
+                            if (count < 0) throw new AssertionError("TCP echo closed early");
+                            offset += count;
+                        }
+                    } catch (java.net.SocketTimeoutException timeout) {
+                        throw new AssertionError("TCP echo stalled at " + offset + "/" + sent.length + " bytes; " + BeamEasyTierService.state(), timeout);
+                    }
                     if (!java.util.Arrays.equals(sent, received)) throw new AssertionError("Encrypted tunnel TCP echo differed");
                 }
                 System.out.println("PASS: EasyTier encrypted TCP data, run " + repeat);
