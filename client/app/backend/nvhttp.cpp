@@ -6,6 +6,7 @@
 #include <QtNetwork/QNetworkReply>
 #include <QEventLoop>
 #include <QTimer>
+#include <QThread>
 #include <QXmlStreamReader>
 #include <QSslKey>
 #include <QImageReader>
@@ -622,6 +623,8 @@ NvHTTP::openConnection(QUrl baseUrl,
 {
     // Port must be set
     Q_ASSERT(baseUrl.port(0) != 0);
+    if (m_CancelableRequests && QThread::currentThread()->isInterruptionRequested())
+        throw QtNetworkReplyException(QNetworkReply::OperationCanceledError, "Request cancelled");
 
     // Build a URL for the request
     QUrl url(baseUrl);
@@ -661,6 +664,13 @@ NvHTTP::openConnection(QUrl baseUrl,
 
     // Run the request with a timeout if requested
     QEventLoop loop;
+    QTimer cancellationTimer;
+    if (m_CancelableRequests) {
+        connect(&cancellationTimer, &QTimer::timeout, &loop, [reply] {
+            if (QThread::currentThread()->isInterruptionRequested()) reply->abort();
+        });
+        cancellationTimer.start(20);
+    }
     connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &loop, &QEventLoop::quit);
     if (timeoutMs) {

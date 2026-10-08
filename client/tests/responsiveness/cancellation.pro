@@ -1,0 +1,9 @@
+QT = core gui network testlib
+CONFIG += console c++17
+CONFIG -= app_bundle
+TARGET = beam-switch-cancellation-test
+CLIENT = $$clean_path($$PWD/../..)
+INCLUDEPATH += $$CLIENT/app $$CLIENT/moonlight-common-c/moonlight-common-c/src $$CLIENT/libs/windows/include $$CLIENT/libs/windows/include/x64 $$CLIENT/libs/windows/include/x64/SDL2
+SOURCES += cancellation.cpp $$CLIENT/app/backend/nvhttp.cpp $$CLIENT/app/backend/nvaddress.cpp $$CLIENT/app/backend/nvapp.cpp
+HEADERS += $$CLIENT/app/backend/nvhttp.h
+QMAKE_CXXFLAGS += -utf-8

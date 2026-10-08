@@ -15,6 +15,7 @@
 #include "video/overlaymanager.h"
 #include "beamoverlayinput.h"
 #include "beamoverlaydrag.h"
+#include "beamscreenswitch.h"
 #include "backend/nvhttp.h"
 #include "beambar.h"
 
@@ -125,6 +126,7 @@ public:
     }
 
     bool beamStretchEnabled() const { return m_BeamStretch; }
+    uint32_t beamGeneration() const { return m_BeamGeneration; }
 
     Overlay::OverlayManager& getOverlayManager()
     {
@@ -315,6 +317,10 @@ private:
     void beamRenderBar();
     void beamBarActivate(int index);
     void beamSwitchToApp(int appId, const QString& label);
+    void beamStartDisplaySwitch(int appId, const QString& label);
+    void beamDisplaySwitchFinished();
+    void beamFinishDisplaySwitch();
+    void beamStopDisplaySwitch();
     void beamRefreshCurrentDisplay();
     float beamUiScale();
     QVector<NvApp> beamDisplays();
@@ -332,6 +338,11 @@ private:
     BeamOverlayInput m_BeamOverlayInput;
     BeamOverlayDrag m_BeamOverlayDrag;
     int m_BeamDisplayAppId;        // display streamed now
+    uint32_t m_BeamGeneration;
+    Uint32 m_BeamMessageUntil = 0;
+    BeamScreenSwitch m_BeamScreenSwitch;
+    QString m_BeamPendingSwitchLabel;
+    QThread* m_BeamDisplaySwitchThread = nullptr;
 
     // Beam: stream size, reconnecting to another screen
     void beamApplyStreamSize();

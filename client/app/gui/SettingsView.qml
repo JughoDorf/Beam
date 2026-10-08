@@ -7,6 +7,7 @@ import StreamingPreferences 1.0
 import ComputerManager 1.0
 import SdlGamepadKeyNavigation 1.0
 import SystemProperties 1.0
+import AutoUpdateChecker 1.0
 
 Item {
     id: settingsPage
@@ -1783,6 +1784,41 @@ Item {
         Column {
             property Item firstControl: languageComboBox
             spacing: 16
+            GroupBox {
+                objectName: "beamUpdateGroup"
+                visible: AutoUpdateChecker.supported
+                width: parent.width
+                title: qsTr("Обновления Beam")
+                Column {
+                    width: parent.width
+                    spacing: 8
+                    SettingsCheckBox {
+                        text: qsTr("Автоматически проверять обновления раз в сутки")
+                        checked: AutoUpdateChecker.automatic
+                        onToggled: AutoUpdateChecker.automatic = checked
+                    }
+                    SettingsCheckBox {
+                        text: qsTr("Предлагать тестовые выпуски")
+                        checked: AutoUpdateChecker.includePreview
+                        enabled: !AutoUpdateChecker.busy
+                        onToggled: AutoUpdateChecker.includePreview = checked
+                    }
+                    Label {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        textFormat: Text.PlainText
+                        text: AutoUpdateChecker.status || qsTr("Установка выполняется после завершения Beam. Подключения и настройки сохраняются.")
+                    }
+                    ProgressBar { width: parent.width; visible: AutoUpdateChecker.busy && AutoUpdateChecker.available; value: AutoUpdateChecker.progress }
+                    Flow {
+                        width: parent.width; spacing: 8
+                        Button { text: qsTr("Проверить обновления"); enabled: !AutoUpdateChecker.busy; onClicked: AutoUpdateChecker.checkNow() }
+                        Button { text: qsTr("Скачать обновление"); visible: AutoUpdateChecker.available && !AutoUpdateChecker.ready; enabled: !AutoUpdateChecker.busy; onClicked: AutoUpdateChecker.download() }
+                        Button { text: qsTr("Открыть папку обновления"); visible: AutoUpdateChecker.ready; onClicked: AutoUpdateChecker.showInstaller() }
+                        Button { text: qsTr("Отменить"); visible: AutoUpdateChecker.busy; onClicked: AutoUpdateChecker.cancel() }
+                    }
+                }
+            }
             GroupBox {
                 id: uiSettingsGroupBox
                 objectName: "uiSettingsGroupBox"

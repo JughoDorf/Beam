@@ -32,6 +32,12 @@
 #define SDL_CODE_BEAM_HINT 202
 #define SDL_CODE_BEAM_RESTREAM_DONE 204
 #define SDL_CODE_BEAM_CLIPBOARD 206
+#define SDL_CODE_BEAM_SWITCH_DONE 208
+#define SDL_CODE_BEAM_SWITCH_NEXT 210
+#define SDL_CODE_BEAM_MESSAGE 212
+#define SDL_CODE_BEAM_HIDE_MESSAGE 214
+
+static std::atomic<uint32_t> beamSessionGeneration {0};
 
 
 #include <openssl/rand.h>
@@ -42,6 +48,7 @@
 #include <QCoreApplication>
 #include <QSettings>
 #include <QThreadPool>
+#include <QElapsedTimer>
 #include <QSvgRenderer>
 #include <QPainter>
 #include <QImage>
@@ -602,6 +609,7 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamBarRestoreCapture(false),
       m_BeamBarHover(-1),
       m_BeamDisplayAppId(app.id),
+      m_BeamGeneration(++beamSessionGeneration),
       m_BeamRestreamThread(nullptr)
 {
     m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
@@ -630,16 +638,17 @@ void Session::beamSetTarget(const NvApp& display)
 }
 
 // Beam: "Экран 2" once the picture of another screen is up
-static void pushBeamSwitchHint()
+static void pushBeamSwitchHint(uint32_t generation)
 {
-    SDL_AddTimer(1000, [](Uint32, void*) -> Uint32 {
+    SDL_AddTimer(1000, [](Uint32, void* generation) -> Uint32 {
         SDL_Event hint = {};
         hint.type = SDL_USEREVENT;
         hint.user.code = SDL_CODE_BEAM_HINT;
         hint.user.data1 = (void*)1;
+        hint.user.data2 = generation;
         SDL_PushEvent(&hint);
         return 0;
-    }, nullptr);
+    }, (void*)(uintptr_t)generation);
 }
 
 // Beam: stops the stream and starts it again for another screen, off the main
@@ -665,6 +674,7 @@ public:
         done.type = SDL_USEREVENT;
         done.user.code = SDL_CODE_BEAM_RESTREAM_DONE;
         done.user.data1 = success ? (void*)1 : nullptr;
+        done.user.data2 = (void*)(uintptr_t)m_Session->beamGeneration();
         SDL_PushEvent(&done);
     }
 
@@ -710,7 +720,10 @@ bool Session::beamRestreamFinished(bool success)
     reset.type = SDL_RENDER_DEVICE_RESET;
     SDL_PushEvent(&reset);
 
-    pushBeamSwitchHint();
+    pushBeamSwitchHint(m_BeamGeneration);
+    // Let the queued decoder reset complete before starting another size change.
+    SDL_Event next = {}; next.type = SDL_USEREVENT; next.user.code = SDL_CODE_BEAM_SWITCH_NEXT;
+    next.user.data2 = (void*)(uintptr_t)m_BeamGeneration; SDL_PushEvent(&next);
     return true;
 }
 
@@ -737,7 +750,8 @@ public:
         : m_Computer(computer),
           m_Action(std::move(action)),
           m_SuccessText(std::move(successText)),
-          m_Quiet(quiet)
+          m_Quiet(quiet),
+          m_Generation(Session::get()->beamGeneration())
     {
     }
 
@@ -760,8 +774,10 @@ public:
             // Not shown over the video, but worth a line in the log
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Beam: request failed: %s", text.toUtf8().constData());
         }
-        if (Session* session = Session::get(); session != nullptr && !m_Quiet && !text.isEmpty()) {
-            session->beamShowMessage(text);
+        if (!m_Quiet && !text.isEmpty()) {
+            SDL_Event event = {}; event.type = SDL_USEREVENT; event.user.code = SDL_CODE_BEAM_MESSAGE;
+            event.user.data1 = new QString(text); event.user.data2 = (void*)(uintptr_t)m_Generation;
+            if (SDL_PushEvent(&event) != 1) delete (QString*)event.user.data1;
         }
     }
 
@@ -770,6 +786,7 @@ private:
     std::function<void(NvHTTP&)> m_Action;
     QString m_SuccessText;
     bool m_Quiet;
+    uint32_t m_Generation;
 };
 
 bool Session::beamClipboardEnabled() const
@@ -869,12 +886,13 @@ void Session::beamClipboardArrived(QString* text)
 }
 
 // Beam: tell the event loop which display is streamed now
-static void pushBeamDisplayChanged(int appId)
+static void pushBeamDisplayChanged(int appId, uint32_t generation)
 {
     SDL_Event event = {};
     event.type = SDL_USEREVENT;
     event.user.code = SDL_CODE_BEAM_DISPLAY_CHANGED;
     event.user.data1 = (void*)(intptr_t)appId;
+    event.user.data2 = (void*)(uintptr_t)generation;
     SDL_PushEvent(&event);
 }
 
@@ -896,13 +914,12 @@ void Session::beamShowMessage(const QString& text, int durationMs)
     if (m_BeamMessageTimer != 0) {
         SDL_RemoveTimer(m_BeamMessageTimer);
     }
-    m_BeamMessageTimer = SDL_AddTimer(durationMs, [](Uint32, void* param) -> Uint32 {
-        auto session = static_cast<Session*>(param);
-        session->m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
-        session->m_OverlayManager.setOverlayColor(Overlay::OverlayStatusUpdate, {0xCC, 0x00, 0x00, 0xFF});
-        session->m_BeamMessageTimer = 0;
+    m_BeamMessageUntil = SDL_GetTicks() + durationMs;
+    m_BeamMessageTimer = SDL_AddTimer(durationMs, [](Uint32, void* generation) -> Uint32 {
+        SDL_Event event = {}; event.type = SDL_USEREVENT; event.user.code = SDL_CODE_BEAM_HIDE_MESSAGE;
+        event.user.data2 = generation; SDL_PushEvent(&event);
         return 0;
-    }, this);
+    }, (void*)(uintptr_t)m_BeamGeneration);
 }
 
 QVector<NvApp> Session::beamDisplays()
@@ -930,10 +947,34 @@ void Session::beamSwitchDisplay(int number)
 
 void Session::beamSwitchToApp(int appId, const QString& label)
 {
-    if (m_BeamRestreamThread != nullptr) {
-        // Still busy with the previous choice
-        return;
+    m_BeamPendingSwitchLabel = label;
+    if (const int next = m_BeamScreenSwitch.request(appId, m_BeamDisplayAppId)) beamStartDisplaySwitch(next, label);
+}
+
+class BeamDisplaySwitchThread : public QThread {
+public:
+    BeamDisplaySwitchThread(NvComputer* computer, int id, uint32_t generation, QString title)
+        : appId(id), label(std::move(title)), m_Computer(computer), m_Generation(generation) { setObjectName("Beam Display Switch"); }
+    int appId;
+    QString label, error;
+    qint64 elapsed = 0;
+    void run() override {
+        QElapsedTimer timer; timer.start();
+        try {
+            NvHTTP http(m_Computer); http.setCancelableRequests(true); http.beamSwitchDisplay(appId);
+        } catch (const GfeHttpResponseException& e) { error = e.toQString(); }
+          catch (const QtNetworkReplyException& e) { error = e.toQString(); }
+        elapsed = timer.elapsed();
+        SDL_Event event = {}; event.type = SDL_USEREVENT; event.user.code = SDL_CODE_BEAM_SWITCH_DONE;
+        event.user.data2 = (void*)(uintptr_t)m_Generation; SDL_PushEvent(&event);
     }
+private:
+    NvComputer* m_Computer;
+    uint32_t m_Generation;
+};
+
+void Session::beamStartDisplaySwitch(int appId, const QString& label)
+{
 
     // The virtual screen streams at its own size and refresh rate: going to or from it
     // starts the stream again in this window. Between ordinary screens the capture just
@@ -949,25 +990,51 @@ void Session::beamSwitchToApp(int appId, const QString& label)
             currentVirtual = app.beamVirtual;
         }
     }
-    if (target != nullptr && appId != m_BeamDisplayAppId && (target->beamVirtual || currentVirtual)) {
+    if (target == nullptr) { beamShowMessage("Экран больше недоступен"); beamFinishDisplaySwitch(); return; }
+    if (target->beamVirtual || currentVirtual) {
         beamRestream(*target, label);
         return;
     }
 
-    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [appId](NvHTTP& http) {
-        http.beamSwitchDisplay(appId);
-        pushBeamDisplayChanged(appId);
-    }, label));
+    m_BeamDisplaySwitchThread = new BeamDisplaySwitchThread(m_Computer, appId, m_BeamGeneration, label);
+    m_BeamDisplaySwitchThread->start();
+}
+
+void Session::beamDisplaySwitchFinished()
+{
+    auto task = static_cast<BeamDisplaySwitchThread*>(m_BeamDisplaySwitchThread);
+    if (!task) return;
+    task->wait();
+    if (task->error.isEmpty()) {
+        m_BeamDisplayAppId = task->appId;
+        beamRenderBar(); beamShowMessage(task->label);
+    } else beamShowMessage(task->error);
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: display switch acknowledgement %lld ms, success %d", (long long)task->elapsed, task->error.isEmpty());
+    delete task; m_BeamDisplaySwitchThread = nullptr;
+    beamFinishDisplaySwitch();
+}
+
+void Session::beamFinishDisplaySwitch()
+{
+    if (const int next = m_BeamScreenSwitch.finish(m_BeamDisplayAppId)) beamStartDisplaySwitch(next, m_BeamPendingSwitchLabel);
+}
+
+void Session::beamStopDisplaySwitch()
+{
+    m_BeamScreenSwitch.close();
+    if (!m_BeamDisplaySwitchThread) return;
+    m_BeamDisplaySwitchThread->requestInterruption(); m_BeamDisplaySwitchThread->wait();
+    delete m_BeamDisplaySwitchThread; m_BeamDisplaySwitchThread = nullptr;
 }
 
 void Session::beamRefreshCurrentDisplay()
 {
     // Capture is shared: another user may have switched the screen
-    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [](NvHTTP& http) {
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [generation=m_BeamGeneration](NvHTTP& http) {
         const QString serverInfo = http.getServerInfo(NvHTTP::NVLL_NONE, true);
         const int appId = NvHTTP::getXmlString(serverInfo, "BeamDisplay").toInt();
         if (appId != 0) {
-            pushBeamDisplayChanged(appId);
+            pushBeamDisplayChanged(appId, generation);
         }
     }, QString(), true));
 }
@@ -2245,6 +2312,7 @@ public:
 // Called in a non-main thread
 bool Session::startConnectionAsync()
 {
+    QElapsedTimer connectionTimer; connectionTimer.start();
     // The UI should have ensured the old game was already quit
     // if we decide to stream a different game.
     Q_ASSERT(m_Computer->currentGameId == 0 ||
@@ -2295,6 +2363,7 @@ bool Session::startConnectionAsync()
     }
 
     QByteArray hostnameStr = m_Computer->activeAddress.address().toUtf8();
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: launch acknowledged in %lld ms", (long long)connectionTimer.elapsed());
     QByteArray siAppVersion = m_Computer->appVersion.toUtf8();
 
     SERVER_INFORMATION hostInfo;
@@ -2387,6 +2456,7 @@ bool Session::startConnectionAsync()
     }
 
     emit connectionStarted();
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: launch and streaming handshake completed in %lld ms", (long long)connectionTimer.elapsed());
     return true;
 }
 
@@ -2648,13 +2718,14 @@ void Session::exec()
     StreamUtils::enterAsyncLoggingMode();
 
     // Beam: once the picture is up, say how to reach the screen switcher
-    SDL_AddTimer(1500, [](Uint32, void*) -> Uint32 {
+    SDL_AddTimer(1500, [](Uint32, void* generation) -> Uint32 {
         SDL_Event hint = {};
         hint.type = SDL_USEREVENT;
         hint.user.code = SDL_CODE_BEAM_HINT;
+        hint.user.data2 = generation;
         SDL_PushEvent(&hint);
         return 0;
-    }, nullptr);
+    }, (void*)(uintptr_t)m_BeamGeneration);
 
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
@@ -2740,22 +2811,42 @@ void Session::exec()
                 m_FlushingWindowEventsRef--;
                 break;
             case SDL_CODE_BEAM_DISPLAY_CHANGED:
+                if ((uint32_t)(uintptr_t)event.user.data2 != m_BeamGeneration || m_BeamScreenSwitch.busy()) break;
                 m_BeamDisplayAppId = (int)(intptr_t)event.user.data1;
                 beamRenderBar();
                 break;
             case SDL_CODE_BEAM_HINT:
+                if ((uint32_t)(uintptr_t)event.user.data2 != m_BeamGeneration) break;
                 if (event.user.data1 != nullptr) {
                     // After going to a screen of another stream size
                     beamShowMessage(m_BeamSwitchLabel);
                 }
                 else {
-                    beamShowMessage("Меню сеанса: кнопка Beam или Ctrl+Alt+Shift+B", 5000);
+                    beamShowMessage(m_LaunchWarnings.isEmpty() ? QStringLiteral("Меню сеанса: кнопка Beam или Ctrl+Alt+Shift+B") : m_LaunchWarnings.join('\n'), m_LaunchWarnings.isEmpty() ? 5000 : 8000);
                 }
                 break;
             case SDL_CODE_BEAM_RESTREAM_DONE:
+                if ((uint32_t)(uintptr_t)event.user.data2 != m_BeamGeneration) break;
                 // (A late event of an earlier session has nothing to finish)
                 if (m_BeamRestreamThread != nullptr && !beamRestreamFinished(event.user.data1 != nullptr)) {
                     goto DispatchDeferredCleanup;
+                }
+                break;
+            case SDL_CODE_BEAM_SWITCH_DONE:
+                if ((uint32_t)(uintptr_t)event.user.data2 == m_BeamGeneration) beamDisplaySwitchFinished();
+                break;
+            case SDL_CODE_BEAM_SWITCH_NEXT:
+                if ((uint32_t)(uintptr_t)event.user.data2 == m_BeamGeneration) beamFinishDisplaySwitch();
+                break;
+            case SDL_CODE_BEAM_MESSAGE:
+                if ((uint32_t)(uintptr_t)event.user.data2 == m_BeamGeneration) beamShowMessage(*(QString*)event.user.data1);
+                delete (QString*)event.user.data1;
+                break;
+            case SDL_CODE_BEAM_HIDE_MESSAGE:
+                if ((uint32_t)(uintptr_t)event.user.data2 == m_BeamGeneration && SDL_TICKS_PASSED(SDL_GetTicks(), m_BeamMessageUntil)) {
+                    m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
+                    m_OverlayManager.setOverlayColor(Overlay::OverlayStatusUpdate, {0xCC, 0x00, 0x00, 0xFF});
+                    m_BeamMessageTimer = 0;
                 }
                 break;
             case SDL_CODE_BEAM_CLIPBOARD:
@@ -3097,6 +3188,8 @@ void Session::exec()
 DispatchDeferredCleanup:
     // Beam: a reconnect for another screen may still be running
     beamStopRestream();
+    beamStopDisplaySwitch();
+    if (m_BeamMessageTimer) { SDL_RemoveTimer(m_BeamMessageTimer); m_BeamMessageTimer = 0; }
 
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();

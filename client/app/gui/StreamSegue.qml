@@ -189,8 +189,8 @@ Item {
                 // Offset the next toast below the previous one
                 yOffset = toast.y + toast.padding + toast.height
 
-                // Allow an extra 500 ms for the tooltip's fade-out animation to finish
-                startSessionTimer.interval = toast.timeout + 500;
+                // Session also shows these warnings over the video. Start promptly;
+                // a tooltip's lifetime must not delay the connection handshake.
             }
 
             // Start the timer to wait for toasts (or start the session immediately)

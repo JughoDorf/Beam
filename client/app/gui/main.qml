@@ -49,6 +49,7 @@ ApplicationWindow {
         } else {
             window.showFullScreen()
         }
+        updateCheckTimer.start()
 
         // Display any modal dialogs for configuration warnings
         if (runConfigChecks) {
@@ -61,6 +62,19 @@ ApplicationWindow {
             SystemProperties.unmappedGamepadsChanged.connect(hasUnmappedGamepadsChanged)
             SystemProperties.startAsyncLoad()
         }
+    }
+
+    Timer {
+        id: updateCheckTimer
+        interval: 3000
+        onTriggered: AutoUpdateChecker.start()
+    }
+
+    Timer {
+        interval: 60 * 60 * 1000
+        repeat: true
+        running: window.visible
+        onTriggered: AutoUpdateChecker.start()
     }
 
     function hasHardwareAccelerationChanged() {
@@ -118,6 +132,11 @@ ApplicationWindow {
         }
 
         onCurrentItemChanged: {
+            // Pause update traffic before the stream takes over the Qt event loop.
+            var streaming = currentItem instanceof StreamSegue || currentItem instanceof CliStartStreamSegue
+            AutoUpdateChecker.setSessionActive(streaming)
+            if (streaming) updateCheckTimer.stop()
+            else updateCheckTimer.restart()
             // Ensure focus travels to the next view when going back
             if (currentItem) {
                 currentItem.forceActiveFocus()
@@ -282,6 +301,16 @@ ApplicationWindow {
                 onClicked: stackView.currentItem.openConnectDialog()
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Добавить сервер"); ToolTip.delay: 600
                 Shortcut { sequences: [StandardKey.New]; onActivated: addPcButton.clicked() }
+            }
+            NavigableToolButton {
+                visible: AutoUpdateChecker.available
+                Layout.preferredWidth: 38; Layout.preferredHeight: 38
+                iconSource: "qrc:/res/update.svg"
+                onClicked: {
+                    navigateTo("qrc:/gui/SettingsView.qml", SettingsView)
+                    stackView.currentItem.selectSection(5)
+                }
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Доступно обновление Beam"); ToolTip.delay: 600
             }
             NavigableToolButton {
                 id: settingsButton

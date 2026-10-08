@@ -1,4 +1,5 @@
 #include "settings/streamingpreferences.h"
+#include "backend/autoupdatechecker.h"
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -113,6 +114,8 @@ int main(int argc, char** argv) {
     QTranslator translator;
     if (argc > 2 && translator.load(QString::fromLocal8Bit(argv[2]))) app.installTranslator(&translator);
     Services services;
+    AutoUpdateChecker updates;
+    qmlRegisterSingletonInstance("AutoUpdateChecker", 1, 0, "AutoUpdateChecker", &updates);
     for (const char* module : {"SystemProperties", "ComputerManager", "SdlGamepadKeyNavigation", "BeamEasyTier"})
         qmlRegisterSingletonInstance(module, 1, 0, module, &services);
     QQmlApplicationEngine engine;

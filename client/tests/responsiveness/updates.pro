@@ -1,0 +1,10 @@
+QT = core gui network testlib
+CONFIG += console c++17
+CONFIG -= app_bundle
+TARGET = beam-updates-test
+CLIENT = $$clean_path($$PWD/../..)
+INCLUDEPATH += $$CLIENT/app
+SOURCES += updates.cpp $$CLIENT/app/backend/autoupdatechecker.cpp
+SOURCES += $$CLIENT/app/path.cpp
+HEADERS += $$CLIENT/app/backend/autoupdatechecker.h $$CLIENT/app/backend/beamupdatefeed.h
+QMAKE_CXXFLAGS += -utf-8
