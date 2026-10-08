@@ -260,7 +260,20 @@ public final class BeamUiChecks extends Instrumentation {
     private void internetSettings() throws Exception {
         Activity internet = launch(BeamEasyTierActivity.class, new Intent(getTargetContext(), BeamEasyTierActivity.class));
         String invite = BeamEasyTierChecks.fixtureInvitation();
-        settle();
+        // The ActivityMonitor observes creation before the window is focused.
+        // On a phone's orientation transition, injecting D-pad keys earlier
+        // sends them to the previous window rather than this settings page.
+        boolean windowReady = false;
+        for (int attempt=0; attempt<150; attempt++) {
+            AtomicReference<Boolean> ready = new AtomicReference<>(false);
+            onUi(() -> {
+                View decor = internet.getWindow().getDecorView();
+                ready.set(decor.hasWindowFocus() && decor.getWidth()>0 && decor.getHeight()>0);
+            });
+            if (ready.get()) { windowReady = true; break; }
+            settle();
+        }
+        check(windowReady, "Internet settings window did not gain focus");
         onUi(() -> {
             ViewGroup content = internet.findViewById(android.R.id.content);
             android.widget.ScrollView scroll = (android.widget.ScrollView)content.getChildAt(0);
@@ -278,7 +291,7 @@ public final class BeamUiChecks extends Instrumentation {
         onUi(() -> {
             connect.set(beamAction(internet.findViewById(android.R.id.content), "Подключить сеть"));
             check(connect.get()!=null && connect.get().isEnabled()==(android.os.Build.VERSION.SDK_INT>=24), "EasyTier availability respects API floor");
-            if (connect.get().isEnabled()) connect.get().requestFocus();
+            if (connect.get().isEnabled()) check(connect.get().requestFocus(), "Internet connect action accepts focus");
         });
         if (android.os.Build.VERSION.SDK_INT>=24) {
             // ScrollView may consume a key to reveal the preceding action.
@@ -289,7 +302,7 @@ public final class BeamUiChecks extends Instrumentation {
                 if (reached.get()) break;
                 sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP); settle();
             }
-            onUi(() -> check(beamAction(internet.findViewById(android.R.id.content), "Импортировать приглашение").hasFocus(), "TV remote reaches Internet actions"));
+            onUi(() -> check(beamAction(internet.findViewById(android.R.id.content), "Импортировать приглашение").hasFocus(), "TV remote reaches Internet actions; focus=" + (internet.getCurrentFocus()==null ? "none" : internet.getCurrentFocus().getClass().getSimpleName())));
         }
         onUi(internet::finish); settle();
         getTargetContext().getSharedPreferences(BeamEasyTierProfile.PREFERENCES, 0).edit().clear().commit();
