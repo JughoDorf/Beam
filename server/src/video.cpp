@@ -1101,12 +1101,16 @@ namespace video {
 
     /**
      * @brief Record that the capture opened @p name after a switch.
-     * @return true when the client already chose another available screen, which needs one more switch.
+     * @details All switch producers and consumption hold beam_display_mutex. Checking
+     *          the event and raising a follow-up under the same lock preserves a newer hotkey.
      */
-    bool beam_switch_finished(const std::string &name, const std::vector<std::string> &display_names) {
+    void beam_switch_finished(const std::string &name, const std::vector<std::string> &display_names) {
       std::lock_guard lock {beam_display_mutex};
       beam_display.finish(name);
-      return beam_display.followup(display_names);
+      auto event = mail::man->event<int>(mail::switch_display);
+      if (beam_display.followup(display_names, event->peek())) {
+        event->raise(-1);
+      }
     }
 
     /** @brief When the switch being handled was requested over HTTP (nullopt for hotkeys). */
@@ -1120,9 +1124,14 @@ namespace video {
      * @details Non-negative values are indices (Ctrl+Alt+Shift+F-keys in Moonlight);
      *          a negative one means "the screen the Beam client asked for".
      */
-    int beam_switch_index(int value, const std::vector<std::string> &display_names, int current) {
+    int beam_switch_index(const std::vector<std::string> &display_names, int current) {
       std::lock_guard lock {beam_display_mutex};
       int index = std::clamp(current, 0, (int) display_names.size() - 1);
+      auto event = mail::man->event<int>(mail::switch_display);
+      if (!event->peek()) return index;
+      const auto pending = event->pop();
+      if (!pending) return index;
+      const int value = *pending;
       if (value >= 0) {
         index = std::clamp(value, 0, (int) display_names.size() - 1);
       } else if (const auto found = std::find(display_names.begin(), display_names.end(), beam_display.requested);
@@ -1137,14 +1146,22 @@ namespace video {
   }  // namespace
 
   void beam_request_display(const std::string &capture_name) {
-    bool switch_needed;
-    {
-      std::lock_guard lock {beam_display_mutex};
-      switch_needed = beam_display.request(capture_name);
+    std::lock_guard lock {beam_display_mutex};
+    auto event = mail::man->event<int>(mail::switch_display);
+    if (beam_display.request(capture_name)) {
+      event->raise(-1);
+    } else {
+      // A newer choice of the current/opening screen cancels a queued older
+      // choice. Do not restart capture just to reopen the screen already selected.
+      // Nonblocking consumption preserves a stopped event during shutdown.
+      event->pop(0ms);
     }
-    if (switch_needed) {
-      mail::man->event<int>(mail::switch_display)->raise(-1);
-    }
+  }
+
+  void beam_request_display_index(int index) {
+    std::lock_guard lock {beam_display_mutex};
+    beam_display.request_hotkey();
+    mail::man->event<int>(mail::switch_display)->raise(index);
   }
 
   std::string beam_current_display() {
@@ -1260,7 +1277,8 @@ namespace video {
     }
 
     display_wp = disp;
-    beam_set_active(proc::proc.display_name);
+    // A newer choice may have arrived while the first capture was opening.
+    beam_switch_finished(proc::proc.display_name, display_names);
     auto beam_idle_guard = util::fail_guard([]() {
       beam_set_active({});
     });
@@ -1427,7 +1445,7 @@ namespace video {
         artificial_reinit = false;
 
         const auto noticed = std::chrono::steady_clock::now();
-        beam_switch_timing = beam::screens::switch_timing_t {beam_switch_request_time().value_or(noticed), noticed};
+        beam_switch_timing = beam::screens::switch_timing_t {std::min(beam_switch_request_time().value_or(noticed), noticed), noticed};
       }
 
       switch (status) {
@@ -1477,7 +1495,7 @@ namespace video {
 
               // Process any pending display switch with the new list of displays
               if (switch_display_event->peek()) {
-                display_p = beam_switch_index(*switch_display_event->pop(), display_names, display_p);
+                display_p = beam_switch_index(display_names, display_p);
               }
               if (beam_switch_timing) {
                 beam_switch_timing->enumerated = std::chrono::steady_clock::now();
@@ -1491,9 +1509,7 @@ namespace video {
                   beam_switch_timing->opened = std::chrono::steady_clock::now();
                 }
                 // Beam: the client chose another screen while this one was opening
-                if (beam_switch_finished(display_names[display_p], display_names)) {
-                  switch_display_event->raise(-1);
-                }
+                beam_switch_finished(display_names[display_p], display_names);
                 break;
               }
             }
@@ -2332,7 +2348,7 @@ namespace video {
 
       // Process any pending display switch with the new list of displays
       if (switch_display_event->peek()) {
-        display_p = beam_switch_index(*switch_display_event->pop(), display_names, display_p);
+        display_p = beam_switch_index(display_names, display_p);
       }
 
       // reset_display() will sleep between retries

@@ -23,6 +23,7 @@ namespace beam::screens {
     /** @brief Client choice (empty: capture follows the stream's own screen). @return true to wake the capture. */
     bool request(const std::string &name, clock::time_point now = clock::now()) {
       requested = name;
+      requested_at.reset();
       const auto &target = opening.empty() ? active : opening;
       // Without an active capture the new stream simply starts on the requested screen.
       if (name.empty() || active.empty() || target == name) return false;
@@ -30,22 +31,31 @@ namespace beam::screens {
       return true;
     }
 
+    /** @brief A hotkey replaces the pending HTTP choice and must not inherit its timestamp. */
+    void request_hotkey() {
+      requested_at.reset();
+    }
+
     /** @brief The capture resolved a switch and opens @p name; a hotkey choice replaces the client's. */
     void begin(const std::string &name, bool hotkey) {
       opening = name;
       if (hotkey) requested = name;
+      // All requests coalesced into this selection have now been handled. A request
+      // arriving after begin() receives its own timestamp for the following switch.
+      requested_at.reset();
     }
 
     /** @brief The capture now shows @p name (empty: capture stopped). */
     void finish(const std::string &name) {
       active = name;
       opening.clear();
+      if (active.empty()) requested_at.reset();
     }
 
-    /** @brief After finish(): the client chose another available screen that no event covers yet. */
-    bool followup(const std::vector<std::string> &available) const {
-      return !requested.empty() && !active.empty() && requested != active &&
-             std::find(available.begin(), available.end(), requested) != available.end();
+    /** @brief After finish(): another choice has no event yet (empty list: not enumerated at startup). */
+    bool followup(const std::vector<std::string> &available, bool pending_switch) const {
+      return !pending_switch && !requested.empty() && !active.empty() && requested != active &&
+             (available.empty() || std::find(available.begin(), available.end(), requested) != available.end());
     }
 
     /** @brief When the pending client request was made, consumed by the capture's timing. */

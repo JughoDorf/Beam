@@ -355,6 +355,9 @@ namespace video {
    */
   void beam_request_display(const std::string &capture_name);
 
+  /** @brief Select a screen by Moonlight F-key index, ordered with HTTP screen requests. */
+  void beam_request_display_index(int index);
+
   /**
    * @brief Beam: the screen captured now, empty while capture is idle.
    */

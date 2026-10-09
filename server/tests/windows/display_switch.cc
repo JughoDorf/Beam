@@ -21,9 +21,11 @@ namespace {
 
     void request(const std::string &name) {
       if (state.request(name)) event = -1;
+      else event.reset();
     }
 
     void hotkey(int index) {
+      state.request_hotkey();
       event = index;
     }
 
@@ -45,7 +47,7 @@ namespace {
     /** @brief reset_display() succeeded: beam_switch_finished() and a follow-up event if needed. */
     void open() {
       state.finish(state.opening);
-      if (state.followup(screens)) event = -1;
+      if (state.followup(screens, event.has_value())) event = -1;
     }
 
     /** @brief Let the capture thread handle every pending switch. */
@@ -86,7 +88,7 @@ int main() {
     capture.request("B");
     capture.request("A");
     capture.settle();
-    assert(capture.state.active == "A" && capture.reinits == 1);
+    assert(capture.state.active == "A" && capture.reinits == 0);
   }
   {
     // A -> B -> C quickly: the last choice wins after one more switch.
@@ -123,6 +125,93 @@ int main() {
     capture.hotkey(0);
     capture.settle();
     assert(capture.state.active == "A" && capture.state.requested == "A" && capture.reinits == 1);
+  }
+  {
+    // A choice during initial opening is retained even before capture becomes active.
+    capture_t capture("");
+    capture.state.begin("A", false);
+    capture.request("B");
+    assert(!capture.event);
+    capture.state.finish("A");
+    assert(capture.state.followup({}, false));  // Initial direct open has no enumerated list yet.
+    if (capture.state.followup(capture.screens, false)) capture.event = -1;
+    capture.settle();
+    assert(capture.state.active == "B" && capture.reinits == 1);
+  }
+  {
+    // A late Moonlight hotkey must survive completion of the HTTP-requested B.
+    capture_t capture("A");
+    capture.request("B");
+    capture.resolve();
+    capture.request("A");
+    capture.hotkey(2);
+    capture.open();
+    assert(capture.event == 2);
+    capture.settle();
+    assert(capture.state.active == "C" && capture.state.requested == "C" && capture.reinits == 2);
+  }
+  {
+    // The reverse ordering also keeps the final HTTP choice.
+    capture_t capture("A");
+    capture.request("B");
+    capture.resolve();
+    capture.hotkey(2);
+    capture.request("A");
+    capture.open();
+    capture.settle();
+    assert(capture.state.active == "A" && capture.reinits == 2);
+  }
+  {
+    // A newer HTTP choice before resolve must not be undone by the old hotkey value.
+    capture_t capture("A");
+    capture.hotkey(2);
+    capture.request("B");
+    capture.settle();
+    assert(capture.state.active == "B" && capture.state.requested == "B");
+  }
+  {
+    // Cancelling an unhandled hotkey with the current screen needs no restart.
+    capture_t capture("A");
+    capture.hotkey(2);
+    capture.request("A");
+    capture.settle();
+    assert(capture.state.active == "A" && capture.reinits == 0);
+  }
+  {
+    // Returning to the opening screen cancels an older pending return.
+    capture_t capture("A");
+    capture.request("B");
+    capture.resolve();
+    capture.request("A");
+    capture.request("B");
+    capture.open();
+    capture.settle();
+    assert(capture.state.active == "B" && capture.reinits == 1);
+  }
+  {
+    // The timestamp of a request coalesced during release belongs to this switch only.
+    beam::screens::switch_state_t state;
+    const auto now = beam::screens::switch_state_t::clock::now();
+    state.finish("A");
+    assert(state.request("B", now));
+    assert(state.take_request_time() == now);
+    assert(state.request("C", now + 20ms));
+    state.begin("C", false);
+    state.finish("C");
+    assert(!state.take_request_time());
+    assert(state.request("B", now + 30ms));
+    state.request_hotkey();
+    assert(!state.take_request_time());
+    state.begin("A", true);
+    state.finish("A");
+    assert(state.request("B", now + 35ms));
+    state.begin("B", false);
+    assert(state.request("A", now + 36ms));
+    state.finish("B");
+    assert(state.take_request_time() == now + 36ms);
+    assert(state.request("C", now + 40ms));
+    state.finish("");
+    assert(!state.take_request_time());
   }
   {
     // While no capture runs, the request only selects the screen of the next stream.

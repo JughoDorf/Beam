@@ -1,0 +1,431 @@
+{
+  "description": "Unmodified capture/encoder/decoder/audio files from pre-Beam upstream; UTF-8, LF normalization.",
+  "files": [
+    {
+      "path": "server/src/audio.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/audio.cpp",
+      "sha256": "720d8f69c89fa4516f34c29323a1eb80eca20ca480a396682d11af83da8b7214"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_base.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_base.cpp",
+      "sha256": "647a2f75921308f9f899fd0fb9f9e23f7f1a2916f60277ce1aff79f5b74003c2"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_base.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_base.h",
+      "sha256": "4c594e9067538971e32a5dcd5063a9aa353c9630afd2c905b90bacd0bd45fb38"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_colorspace.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_colorspace.h",
+      "sha256": "0108f0bdc2a31d9882aa46f994e52977ff3b69b690637e2b4e2e6b2718d9ecff"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_config.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_config.h",
+      "sha256": "b0cd841cedb5db6e27b785bb17a389b1d9c2c9eff78fa830278dd4d5cbceb7a0"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_d3d11.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_d3d11.cpp",
+      "sha256": "a8127dbca82fce89f37b183463d8ba8d4e7251b351b005ad2517ea27d5b2b357"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_d3d11.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_d3d11.h",
+      "sha256": "7f012e698cf8147d0b6022ce49737a64b28b69eea06400a6a502161746d9258b"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_d3d11_native.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_d3d11_native.cpp",
+      "sha256": "02b08cae961dbec4a365493125d6206b28b8fe50bad0988aed14331b8863fafa"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_d3d11_native.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_d3d11_native.h",
+      "sha256": "f688320d4bedaf4c72d7c797aac895ed5a48075a7fb3218c6fc679a18893032b"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_d3d11_on_cuda.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_d3d11_on_cuda.cpp",
+      "sha256": "6355c090c8435ca2f0b1ad327770cf7eba35a00cb9291ca36d23f06af3e6d7ad"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_d3d11_on_cuda.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_d3d11_on_cuda.h",
+      "sha256": "bf13f639496449929fb6bf4e7815a429ebe772e1fda63f5317e4a38d68a4783f"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_encoded_frame.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_encoded_frame.h",
+      "sha256": "91e543fa177a236bfdc1f41d6080d07f91a6899b8a12fe155bdf2f1fd1819c0b"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_utils.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_utils.cpp",
+      "sha256": "93a152f8406cf2485b9e3b381325acd7e7810a256beb525333b0cf165463242b"
+    },
+    {
+      "path": "server/src/nvenc/nvenc_utils.h",
+      "ref": "adc5c5a0",
+      "original_path": "src/nvenc/nvenc_utils.h",
+      "sha256": "a5a5cb78090cb5b039257f2c8daa30a88a3c9ca121e140c4d6466522fd9540e2"
+    },
+    {
+      "path": "server/src/platform/windows/audio.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/platform/windows/audio.cpp",
+      "sha256": "3706f2a8abea6970dc5e1191a216e2575a44db93817b1355257e95b924823e08"
+    },
+    {
+      "path": "server/src/platform/windows/display_ram.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/platform/windows/display_ram.cpp",
+      "sha256": "29bc1335d368988bbc450d51331436db0c2d97c4a3c5daae6455d5da1eb2b7d1"
+    },
+    {
+      "path": "server/src/platform/windows/display_vram.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/platform/windows/display_vram.cpp",
+      "sha256": "1444fdd328487db010811ad86ee8a54b125a4c4dd54dc3c833c0d984cf72ce2f"
+    },
+    {
+      "path": "server/src/platform/windows/display_wgc.cpp",
+      "ref": "adc5c5a0",
+      "original_path": "src/platform/windows/display_wgc.cpp",
+      "sha256": "3598394969fdc81c80e7ad19156c767b4c0929147286b8a8ccbbebd915ae1f08"
+    },
+    {
+      "path": "client/app/streaming/audio/renderers/renderer.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/audio/renderers/renderer.h",
+      "sha256": "4bc481993b8ce47d53c07aaffab4fda029985e340b6d541ba51c8634538fc15b"
+    },
+    {
+      "path": "client/app/streaming/audio/renderers/sdl.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/audio/renderers/sdl.h",
+      "sha256": "f0874dbc239f86b897c052f453c8dfc3a90a7253d54c96ee3bbf7a1d3918438a"
+    },
+    {
+      "path": "client/app/streaming/audio/renderers/sdlaud.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/audio/renderers/sdlaud.cpp",
+      "sha256": "f18f9c3aa7edac382fe09a4439481360869062ec1ec0be53b7069f82bb3cebbd"
+    },
+    {
+      "path": "client/app/streaming/audio/renderers/slaud.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/audio/renderers/slaud.cpp",
+      "sha256": "1c3ab756f6fccffa7bb947a73b63af5ebac7d405489d1cc44a6427da7d016c92"
+    },
+    {
+      "path": "client/app/streaming/audio/renderers/slaud.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/audio/renderers/slaud.h",
+      "sha256": "8611e3213a3b4d386e76a05ff8dd186f6ce42900273a0c79c306abb7539c2330"
+    },
+    {
+      "path": "client/app/streaming/video/decoder.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/decoder.h",
+      "sha256": "d3bfb7c201656457f7dd42954834f1b618529e8fde5907963a46221851e17649"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/cuda.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/cuda.cpp",
+      "sha256": "1ddb59a05b6201116a38293e1006313189bda9a19ae547c1481a33b99bfb3a35"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/cuda.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/cuda.h",
+      "sha256": "f47430da48eedf0891656d1a07ad35c0427a884447724b11ebe83d69da673107"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/drm.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/drm.cpp",
+      "sha256": "1105b9c3c6e5a08de8d4a09afedeb0a74a709a8bf4fc5824b1bb9f1a41ca9199"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/drm.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/drm.h",
+      "sha256": "b23d9c762e0841bf905ba2121c34e359411ec86cee1ebcd845e222ba04ef205e"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/dxutil.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/dxutil.h",
+      "sha256": "93beabb878c6f33691bfb29493ce15799581962053e7e3ba0db90f407aa837e4"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/egl_extensions.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/egl_extensions.cpp",
+      "sha256": "1f2756af52b183290fb3124a6c12a414a278d5a8ee899160832b436c7c1c7413"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/eglimagefactory.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/eglimagefactory.cpp",
+      "sha256": "3548aaaa59e6a74796ab38151b376246dea630d36c498c7f77f677b5e1001779"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/eglimagefactory.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/eglimagefactory.h",
+      "sha256": "263f18a5865c29e4dc47e537f16b71d5d2edb92b5b45e18486d9689710e84cfc"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/eglvid.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/eglvid.cpp",
+      "sha256": "7cfe8b8e3b0f96abbf4035f7dd5ab17807caf57eb1fab331b6a6f27487bffa99"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/eglvid.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/eglvid.h",
+      "sha256": "b88e579b4f712e00c56806fee0c23fed0f90268ed5590daf7bfb3448df610c94"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/genhwaccel.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/genhwaccel.cpp",
+      "sha256": "aca80b84e1b50ea77822f945e5651fd71bab15616dfb20cca9871c1047c86b77"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/genhwaccel.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/genhwaccel.h",
+      "sha256": "2fdce6468c8e3591ed54bac91dca1da08d9a5cd92c34df1ed64119927b2c4d38"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/mmal.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/mmal.cpp",
+      "sha256": "5e7245f074e1d12aaa0a0f0c501dea4ac0471128ac4a231a4842f26d82fa9fa5"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/mmal.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/mmal.h",
+      "sha256": "fcd4dc04d5c4ba852a7d0331327b0d82e2b44f76e15aea9a43a849aea5807b92"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.cpp",
+      "sha256": "834fb6a8865f4b0c011500ff6ebf91e180fe8849e93eb5033271caac0e0d330f"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.h",
+      "sha256": "66e0e607881d46a310939ef68fc9f65daab00ca08b4cbf04196c3e8ce1eeebad"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/pacer/pacer.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/pacer/pacer.cpp",
+      "sha256": "630dbb0171cad89668c30198facb1422cd7d82798a149081deaeddcaa55d19bc"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/pacer/pacer.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/pacer/pacer.h",
+      "sha256": "cfd2276d52a2123ee5f8b173d3fd6a4fd386724ef62c5cbb7ffb7c5b3843fc92"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.cpp",
+      "sha256": "8f55d9dcf05643f6c672244cf0626d04b781ed4020878a334aa529c2ce3b685c"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.h",
+      "sha256": "d36a957254278045e3f0c70776bad4cf47251c6d1d1776677ee0e01be38cb9ea"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/plvk.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/plvk.h",
+      "sha256": "2cadd1410f12e33deb1261f79b5322a6150415cf5237d52cc8fb05eabaa3dafd"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/renderer.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/renderer.h",
+      "sha256": "11997fe9a8ef4258d074c5654b151849ab768d9c8ed88432d0bf9809f528e6e9"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/sdlvid.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/sdlvid.h",
+      "sha256": "0bb39367137a308edd81602dedb957e5b6b816eac9a510ea5bb7957e173e6908"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/swframemapper.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/swframemapper.cpp",
+      "sha256": "e03508e172ff02a2eeac897887c3eb0d2d08931a565928432f883033228e9f9a"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/swframemapper.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/swframemapper.h",
+      "sha256": "bfaf7fe1b60e263f1fd1945a8e5f9dc4c018f30c5c1dceecd1f30aa2d18e41f0"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/vaapi.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/vaapi.cpp",
+      "sha256": "919de96d96c331fa9d40b0c73990c6fcaf22405d46a1fced4ab3bb61f5c0150d"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/vaapi.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/vaapi.h",
+      "sha256": "2109dc7339af1869952c52ed4740d73cbb3849b4f8cc1658ae77c3daeda7031a"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/vdpau.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/vdpau.cpp",
+      "sha256": "9a385fe19629fcc6bead29ed49f830dadc808cf10d0795978d4b9b311418ab9e"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/vdpau.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/vdpau.h",
+      "sha256": "03210000f5b84c5feec1ca3cedb5949573f33216b8f83f15bb13c22f447a8ce9"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg-renderers/vt.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg-renderers/vt.h",
+      "sha256": "c91a8c7e998503d2ccdcb4aad57f4f9981c35e3dc83c59aa29b73b9e6b2abc61"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg.cpp",
+      "sha256": "7193e92a096c204924d365e94268f619ab5d43f2f52bef6c14186721a7600034"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg.h",
+      "sha256": "62dd778b6e5eaec9ec08972c666416a8c094626f648d4054481a7f41736a4dde"
+    },
+    {
+      "path": "client/app/streaming/video/ffmpeg_videosamples.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/ffmpeg_videosamples.cpp",
+      "sha256": "d0dbb759a96d8edac1f8492081dd74fbd5d78d5531a59c48708d1e3599cf941e"
+    },
+    {
+      "path": "client/app/streaming/video/slvid.cpp",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/slvid.cpp",
+      "sha256": "1543aa77c62b208961ef3d9b8feabbb66da18cfe421346bb51e7b364eaf3b18c"
+    },
+    {
+      "path": "client/app/streaming/video/slvid.h",
+      "ref": "032529d782242e3833e0b3b147dbbf96e878e3ca",
+      "original_path": "app/streaming/video/slvid.h",
+      "sha256": "435b4410d32e6f80ca79bc7d53e3fd8170fcb2b87fdfd709d43baa9c1db9e7a9"
+    }
+  ],
+  "regions": [
+    {
+      "path": "server/src/video.cpp",
+      "start": "  encoder_t nvenc {",
+      "end": "\n  };",
+      "occurrence": 0,
+      "ref": "adc5c5a0",
+      "original_path": "src/video.cpp",
+      "sha256": "696b92108c2816dd80c721f54caecbb0ddacd538a4efddf833597c1ac8e8bb1d",
+      "reason": "Unchanged pre-Beam Apollo encoder options"
+    },
+    {
+      "path": "server/src/video.cpp",
+      "start": "  encoder_t nvenc {",
+      "end": "\n  };",
+      "occurrence": 1,
+      "ref": "adc5c5a0",
+      "original_path": "src/video.cpp",
+      "sha256": "908d58f6296f6dd78616c0a991f3b99cf2efe8ee913f077fb76d56873e325725",
+      "reason": "Unchanged pre-Beam Apollo encoder options"
+    },
+    {
+      "path": "server/src/video.cpp",
+      "start": "  encoder_t quicksync {",
+      "end": "\n  };",
+      "occurrence": 0,
+      "ref": "adc5c5a0",
+      "original_path": "src/video.cpp",
+      "sha256": "1df3788ee5b3ea26cac0b763e64be81e160a532ccbcb3103d718ead6950ef7c9",
+      "reason": "Unchanged pre-Beam Apollo encoder options"
+    },
+    {
+      "path": "server/src/video.cpp",
+      "start": "  encoder_t amdvce {",
+      "end": "\n  };",
+      "occurrence": 0,
+      "ref": "e375cc435f99b6ddec933e0f1a112cf303ba5932",
+      "original_path": "server/src/video.cpp",
+      "sha256": "0dbf52d1eaa5862bc17a67f2d68194bb0745a8110d752bc8216e1cbab7f0452b",
+      "reason": "Shipped AMF build compatibility fix"
+    },
+    {
+      "path": "server/src/video.cpp",
+      "start": "  encoder_t software {",
+      "end": "\n  };",
+      "occurrence": 0,
+      "ref": "adc5c5a0",
+      "original_path": "src/video.cpp",
+      "sha256": "927b505a9e2155f51b521e78888707629a721c2eb3ebaf2d0e4a68eb397a9ad5",
+      "reason": "Unchanged pre-Beam Apollo encoder options"
+    },
+    {
+      "path": "server/src/video.cpp",
+      "start": "  encoder_t vaapi {",
+      "end": "\n  };",
+      "occurrence": 0,
+      "ref": "adc5c5a0",
+      "original_path": "src/video.cpp",
+      "sha256": "638183aedb7107dda71b118e5c6b6629d1057f99a6bf6fc2c145b183bfc425f2",
+      "reason": "Unchanged pre-Beam Apollo encoder options"
+    },
+    {
+      "path": "server/src/video.cpp",
+      "start": "  encoder_t videotoolbox {",
+      "end": "\n  };",
+      "occurrence": 0,
+      "ref": "adc5c5a0",
+      "original_path": "src/video.cpp",
+      "sha256": "daf98fc9820bd02f5c336e93a1f5f30230b6e3242bfbdf461e8e82ab93017aac",
+      "reason": "Unchanged pre-Beam Apollo encoder options"
+    }
+  ]
+}

@@ -28,17 +28,20 @@ SERVER_CONF = ('sunshine_name = Beam-perf-fixture\nport = 47000\nmoonlight_compa
                'keyboard = disabled\nmouse = disabled\ncontroller = disabled\n')
 CLIENT_INI = ('[General]\nmdns=false\nbeamviewonly=true\nbeamclipboard=false\n\n'
               '[beamupdates]\nautomatic=false\n')
-STREAM_ARGS = ['--view-only', '--720', '--fps', '60', '--bitrate', '10000', '--display-mode', 'windowed',
-               '--audio-on-host']
 
 
 class Fixture:
-    def __init__(self, root, variant):
+    def __init__(self, root, variant, fps=60, resolution='720', bitrate=10000, codec=None):
         self.dir = Path(root).resolve() / variant
         assert self.dir.parent.name.startswith('beam2-') and self.dir.is_relative_to(Path('C:/Temp')), \
             'Use a dedicated C:/Temp/beam2-* copy'
         self.server_exe, self.client_exe = self.dir / 'server/beam-server.exe', self.dir / 'client/Beam.exe'
         self.secrets_file, self.cookie, self.processes = self.dir / 'fixture.json', '', []
+        self.stream_args = ['--view-only', '--'+resolution, '--fps', str(fps), '--bitrate', str(bitrate),
+                            '--display-mode', 'windowed', '--audio-on-host']
+        if codec:
+            self.stream_args += ['--video-codec', {'h264':'H.264', 'hevc':'HEVC', 'av1':'AV1'}[codec]]
+        self.stream_settings = dict(resolution=resolution, fps=fps, bitrate_kbps=bitrate, codec=codec or 'auto')
 
     # --- server ---------------------------------------------------------------------------------
     def web(self, path, data=None, method=None):
@@ -222,7 +225,7 @@ def stream(f, duration):
     """C4: 720p60 view-only loopback session, menu closed."""
     try:
         server = f.start_server('stream')
-        client = f.client('stream', '127.0.0.1:47000', screen_title(f), *STREAM_ARGS, tag='stream')
+        client = f.client('stream', '127.0.0.1:47000', screen_title(f), *f.stream_args, tag='stream')
         assert wait_for_session(f, client), 'Stream did not start'
         time.sleep(8)
         probe = rp.Probe(dict(client=client.pid, server=server.pid)).start()
@@ -232,7 +235,8 @@ def stream(f, duration):
         f.close(client)
         log = (f.dir / 'server-stream.log').read_text(encoding='utf-8', errors='replace')
         fps = [float(x) for x in re.findall(r'Beam: stream to .*?: ([0-9.]+) fps', log)]
-        result.update(stream_alive=alive, server_fps_samples=fps[-max(1, duration // 5):])
+        result.update(stream_alive=alive, server_fps_samples=fps[-max(1, duration // 5):],
+                      stream_settings=f.stream_settings)
         return result
     finally:
         f.stop_all()
@@ -264,7 +268,7 @@ def connect(f, runs):
         for i in range(runs):
             log = f.dir / f'client-connect-{i}.log'
             started = time.perf_counter()
-            client = f.client('stream', '127.0.0.1:47000', title, *STREAM_ARGS, tag=f'connect-{i}')
+            client = f.client('stream', '127.0.0.1:47000', title, *f.stream_args, tag=f'connect-{i}')
             seen, offsets = None, {}
             while time.perf_counter() - started < 60 and client.poll() is None:
                 text = log.read_bytes() if log.exists() else b''
@@ -289,7 +293,7 @@ def connect(f, runs):
         f.stop_all()
     summary = {key: statistics.median([r[key] for r in rows if r[key] is not None] or [0])
                for key in ['wall_to_first_video_ms', *MARKERS]}
-    return dict(runs=rows, median=summary)
+    return dict(runs=rows, median=summary, stream_settings=f.stream_settings)
 
 
 def serverinfo(f, requests):
@@ -307,7 +311,7 @@ def serverinfo(f, requests):
         f.start_server('serverinfo')
         context = f.identity()
         result = dict(idle=measure(context))
-        client = f.client('stream', '127.0.0.1:47000', screen_title(f), *STREAM_ARGS, tag='serverinfo-stream')
+        client = f.client('stream', '127.0.0.1:47000', screen_title(f), *f.stream_args, tag='serverinfo-stream')
         assert wait_for_session(f, client), 'Stream did not start'
         time.sleep(5)
         result['streaming'] = measure(context)
@@ -325,9 +329,15 @@ def main():
     parser.add_argument('--runs', type=int, default=5)
     parser.add_argument('--requests', type=int, default=100)
     parser.add_argument('--out')
+    parser.add_argument('--fps', type=int, choices=[30,60,90,120,144,165,240], default=60)
+    parser.add_argument('--resolution', choices=['720','1080'], default='720')
+    parser.add_argument('--bitrate', type=int, default=10000)
+    parser.add_argument('--codec', choices=['h264','hevc','av1'])
     parser.add_argument('scenario', choices=['prepare', 'idle', 'frames', 'stream', 'connect', 'serverinfo'])
     args = parser.parse_args()
-    f = Fixture(args.root, args.variant)
+    if not 500 <= args.bitrate <= 500000:
+        parser.error('--bitrate must be between 500 and 500000 Kbit/s')
+    f = Fixture(args.root, args.variant, args.fps, args.resolution, args.bitrate, args.codec)
     result = {
         'prepare': lambda: prepare(f),
         'idle': lambda: idle(f, args.duration),
