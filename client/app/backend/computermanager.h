@@ -262,6 +262,9 @@ public:
 signals:
     void computerStateChanged(NvComputer* computer);
 
+    // Only beamPingMs changed: listeners refresh that value alone
+    void computerPingChanged(NvComputer* computer);
+
     void pairingCompleted(NvComputer* computer, QString error);
 
     void computerAddCompleted(QVariant success, QVariant detectedPortBlocking);

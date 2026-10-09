@@ -15,6 +15,9 @@ NavigableDialog {
     width: Math.min(viewportWidth - 32, 620)
     height: Math.min(viewportHeight - 32, 700)
     standardButtons: Dialog.Close
+    // The status is read from disk only while this window is shown.
+    onAboutToShow: BeamEasyTier.active = true
+    onClosed: BeamEasyTier.active = false
     contentItem: ScrollView {
       clip: true
       implicitHeight: form.implicitHeight

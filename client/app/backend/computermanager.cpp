@@ -98,7 +98,7 @@ public:
     }
 
 private:
-    bool tryPollComputer(QNetworkAccessManager* nam, NvAddress address, bool& changed)
+    bool tryPollComputer(QNetworkAccessManager* nam, NvAddress address, bool& changed, bool& pingChanged)
     {
         NvHTTP http(address, 0, m_Computer->serverCert, !m_Computer->isNvidiaServerSoftware, nam);
 
@@ -120,7 +120,7 @@ private:
             return false;
         }
 
-        changed = m_Computer->update(newState);
+        changed = m_Computer->update(newState, &pingChanged);
         return true;
     }
 
@@ -203,6 +203,7 @@ private:
         int pollsSinceLastAppListFetch = POLLS_PER_APPLIST_FETCH;
         while (!isInterruptionRequested()) {
             bool stateChanged = false;
+            bool pingChanged = false;
             bool online = false;
             bool wasOnline = m_Computer->state == NvComputer::CS_ONLINE;
             for (int i = 0; i < (wasOnline ? TRIES_BEFORE_OFFLINING : 1) && !online; i++) {
@@ -211,7 +212,7 @@ private:
                         return;
                     }
 
-                    if (tryPollComputer(&nam, address, stateChanged)) {
+                    if (tryPollComputer(&nam, address, stateChanged, pingChanged)) {
                         if (!wasOnline) {
                             qInfo() << m_Computer->name << "is now online at" << m_Computer->activeAddress.toString();
                         }
@@ -261,6 +262,10 @@ private:
                 // Tell anyone listening that we've changed state
                 emit computerStateChanged(m_Computer);
             }
+            else if (pingChanged) {
+                // Only the measured ping: no host reconciliation, saving or full card refresh
+                emit computerPingChanged(m_Computer);
+            }
 
             // Wait a bit to poll again, but do it in 100 ms chunks
             // so we can be interrupted reasonably quickly.
@@ -273,6 +278,7 @@ private:
 
 signals:
    void computerStateChanged(NvComputer* computer);
+   void computerPingChanged(NvComputer* computer);
 
 private:
     NvComputer* m_Computer;
@@ -549,6 +555,8 @@ void ComputerManager::startPollingComputer(NvComputer* computer)
         PcMonitorThread* thread = new PcMonitorThread(computer, &m_BeamPreviewsEnabled);
         connect(thread, &PcMonitorThread::computerStateChanged,
                 this, &ComputerManager::handleComputerStateChanged);
+        connect(thread, &PcMonitorThread::computerPingChanged,
+                this, &ComputerManager::computerPingChanged);
         pollingEntry->setActiveThread(thread);
         thread->start();
     }

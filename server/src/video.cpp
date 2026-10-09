@@ -22,6 +22,7 @@ extern "C" {
 
 // local includes
 #include "process.h"
+#include "src/beam/display_switch.h"
 #include "cbs.h"
 #include "config.h"
 #include "display_device.h"
@@ -1086,17 +1087,32 @@ namespace video {
    */
   namespace {
     std::mutex beam_display_mutex;
-    std::string beam_requested_display;  ///< Screen the Beam client asked for (capture name).
-    std::string beam_active_display;  ///< Screen captured now, empty while capture is idle.
+    beam::screens::switch_state_t beam_display;  ///< Requested, opening and captured screen (capture names).
 
     std::string beam_requested() {
       std::lock_guard lock {beam_display_mutex};
-      return beam_requested_display;
+      return beam_display.requested;
     }
 
     void beam_set_active(const std::string &name) {
       std::lock_guard lock {beam_display_mutex};
-      beam_active_display = name;
+      beam_display.finish(name);
+    }
+
+    /**
+     * @brief Record that the capture opened @p name after a switch.
+     * @return true when the client already chose another available screen, which needs one more switch.
+     */
+    bool beam_switch_finished(const std::string &name, const std::vector<std::string> &display_names) {
+      std::lock_guard lock {beam_display_mutex};
+      beam_display.finish(name);
+      return beam_display.followup(display_names);
+    }
+
+    /** @brief When the switch being handled was requested over HTTP (nullopt for hotkeys). */
+    std::optional<std::chrono::steady_clock::time_point> beam_switch_request_time() {
+      std::lock_guard lock {beam_display_mutex};
+      return beam_display.take_request_time();
     }
 
     /**
@@ -1105,35 +1121,35 @@ namespace video {
      *          a negative one means "the screen the Beam client asked for".
      */
     int beam_switch_index(int value, const std::vector<std::string> &display_names, int current) {
+      std::lock_guard lock {beam_display_mutex};
+      int index = std::clamp(current, 0, (int) display_names.size() - 1);
       if (value >= 0) {
-        return std::clamp(value, 0, (int) display_names.size() - 1);
+        index = std::clamp(value, 0, (int) display_names.size() - 1);
+      } else if (const auto found = std::find(display_names.begin(), display_names.end(), beam_display.requested);
+                 found != display_names.end()) {
+        index = (int) (found - display_names.begin());
+      } else {
+        BOOST_LOG(warning) << "Beam: requested display ["sv << beam_display.requested << "] is not available"sv;
       }
-      const auto requested = beam_requested();
-      for (int x = 0; x < (int) display_names.size(); ++x) {
-        if (display_names[x] == requested) {
-          return x;
-        }
-      }
-      BOOST_LOG(warning) << "Beam: requested display ["sv << requested << "] is not available"sv;
-      return std::clamp(current, 0, (int) display_names.size() - 1);
+      beam_display.begin(display_names[index], value >= 0);
+      return index;
     }
   }  // namespace
 
   void beam_request_display(const std::string &capture_name) {
-    bool switch_running;
+    bool switch_needed;
     {
       std::lock_guard lock {beam_display_mutex};
-      beam_requested_display = capture_name;
-      switch_running = !capture_name.empty() && !beam_active_display.empty() && beam_active_display != capture_name;
+      switch_needed = beam_display.request(capture_name);
     }
-    if (switch_running) {
+    if (switch_needed) {
       mail::man->event<int>(mail::switch_display)->raise(-1);
     }
   }
 
   std::string beam_current_display() {
     std::lock_guard lock {beam_display_mutex};
-    return beam_active_display;
+    return beam_display.active;
   }
 
   void refresh_displays(platf::mem_type_e dev_type, std::vector<std::string> &display_names, int &current_display_index, std::string &preferred_display_name) {
@@ -1349,10 +1365,18 @@ namespace video {
     // Capture takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::critical);
 
+    // Beam: phases of the screen switch in progress, logged with the new screen's first frame
+    std::optional<beam::screens::switch_timing_t> beam_switch_timing;
+
     while (capture_ctx_queue->running()) {
       bool artificial_reinit = false;
 
       auto push_captured_image_callback = [&](std::shared_ptr<platf::img_t> &&img, bool frame_captured) -> bool {
+        if (frame_captured && beam_switch_timing) {
+          BOOST_LOG(info) << beam_switch_timing->summary(proc::proc.display_name, std::chrono::steady_clock::now());
+          beam_switch_timing.reset();
+        }
+
         KITTY_WHILE_LOOP(auto capture_ctx = std::begin(capture_ctxs), capture_ctx != std::end(capture_ctxs), {
           if (!capture_ctx->images->running()) {
             capture_ctx = capture_ctxs.erase(capture_ctx);
@@ -1401,6 +1425,9 @@ namespace video {
         status = platf::capture_e::reinit;
 
         artificial_reinit = false;
+
+        const auto noticed = std::chrono::steady_clock::now();
+        beam_switch_timing = beam::screens::switch_timing_t {beam_switch_request_time().value_or(noticed), noticed};
       }
 
       switch (status) {
@@ -1436,6 +1463,9 @@ namespace video {
 
               std::this_thread::sleep_for(20ms);
             }
+            if (beam_switch_timing) {
+              beam_switch_timing->released = std::chrono::steady_clock::now();
+            }
 
             while (capture_ctx_queue->running()) {
               // Release the display before reenumerating displays, since some capture backends
@@ -1449,12 +1479,21 @@ namespace video {
               if (switch_display_event->peek()) {
                 display_p = beam_switch_index(*switch_display_event->pop(), display_names, display_p);
               }
+              if (beam_switch_timing) {
+                beam_switch_timing->enumerated = std::chrono::steady_clock::now();
+              }
 
               // reset_display() will sleep between retries
               reset_display(disp, encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
               if (disp) {
                 proc::proc.display_name = display_names[display_p];
-                beam_set_active(display_names[display_p]);
+                if (beam_switch_timing) {
+                  beam_switch_timing->opened = std::chrono::steady_clock::now();
+                }
+                // Beam: the client chose another screen while this one was opening
+                if (beam_switch_finished(display_names[display_p], display_names)) {
+                  switch_display_event->raise(-1);
+                }
                 break;
               }
             }

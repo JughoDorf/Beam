@@ -11,6 +11,8 @@ void ComputerModel::initialize(ComputerManager* computerManager)
     m_ComputerManager = computerManager;
     connect(m_ComputerManager, &ComputerManager::computerStateChanged,
             this, &ComputerModel::handleComputerStateChanged);
+    connect(m_ComputerManager, &ComputerManager::computerPingChanged,
+            this, &ComputerModel::handleComputerPingChanged);
     connect(m_ComputerManager, &ComputerManager::pairingCompleted,
             this, &ComputerModel::handlePairingCompleted);
 
@@ -368,6 +370,13 @@ void ComputerModel::handleComputerStateChanged(NvComputer* computer)
         int index = m_Computers.indexOf(computer);
         if (index >= 0) emit dataChanged(createIndex(index, 0), createIndex(index, 0));
     }
+}
+
+void ComputerModel::handleComputerPingChanged(NvComputer* computer)
+{
+    // Only the ping label depends on this role; the card and host list stay as they are
+    int index = m_Computers.indexOf(computer);
+    if (index >= 0) emit dataChanged(createIndex(index, 0), createIndex(index, 0), {BeamPingRole});
 }
 
 #include "computermodel.moc"

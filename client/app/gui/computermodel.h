@@ -72,6 +72,8 @@ signals:
 private slots:
     void handleComputerStateChanged(NvComputer* computer);
 
+    void handleComputerPingChanged(NvComputer* computer);
+
     void handlePairingCompleted(NvComputer* computer, QString error);
 
 private:

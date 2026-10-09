@@ -39,6 +39,7 @@ int main(int argc, char **argv) {
   {
     BeamEasyTier backend;
     check(!backend.state().value("configured").toBool(), "Fresh portable client has no VPN profile");
+    check(!backend.active(), "Status files are not polled while the EasyTier window is closed");
     backend.importInvitation(invitation(valid));
     check(backend.state().value("configured").toBool() && backend.state().value("address") == "10.213.91.1:49000",
           "Invitation imports the real server address");
@@ -83,6 +84,34 @@ int main(int argc, char **argv) {
       check(!backend.state().value("tcp_only").toBool(), "Multiple tunnel protocols do not claim TCP-only");
       status("[]");
       check(!backend.state().contains("transport") && !backend.state().contains("probe_loss") && !backend.state().value("server_connected").toBool(), "Lost server route clears stale transport and loss");
+      {
+        QFile file(root + "/status.json"); check(file.open(QFile::WriteOnly), "Status fixture opens");
+        file.write(R"({"ready":true,"peers":[{"ipv4":"10.213.91.1","cost":"p2p","lat_ms":"9","tunnel_proto":"udp","loss_rate":"0.0%"}]})");
+      }
+      check(!backend.state().contains("ping"), "Closed window keeps the last status without reading the files");
+      backend.setActive(true);
+      check(backend.active() && backend.state().value("ping").toString() == "9", "Opening the EasyTier window reads the status at once");
+      QElapsedTimer ticks; ticks.start();
+      int changes = 0;
+      auto counter = QObject::connect(&backend, &BeamEasyTier::changed, [&] { ++changes; });
+      status(R"([{"ipv4":"10.213.91.1","cost":"p2p","lat_ms":"7","tunnel_proto":"udp","loss_rate":"0.0%"}])");
+      changes = 0;
+      {
+        QFile file(root + "/status.json"); check(file.open(QFile::WriteOnly), "Status fixture opens");
+        file.write(R"({"ready":true,"peers":[{"ipv4":"10.213.91.1","cost":"p2p","lat_ms":"5","tunnel_proto":"udp","loss_rate":"0.0%"}]})");
+      }
+      while (!changes && ticks.elapsed() < 5000) { app.processEvents(); QThread::msleep(10); }
+      check(changes && backend.state().value("ping").toString() == "5", "The open window follows status changes every two seconds");
+      backend.setActive(false);
+      check(!backend.active(), "Closing the EasyTier window stops status polling");
+      {
+        QFile file(root + "/status.json"); check(file.open(QFile::WriteOnly), "Status fixture opens");
+        file.write(R"({"ready":true,"peers":[]})");
+      }
+      changes = 0; ticks.restart();
+      while (ticks.elapsed() < 2500) { app.processEvents(); QThread::msleep(10); }
+      check(!changes && backend.state().value("ping").toString() == "5", "No status reads after the window closed");
+      QObject::disconnect(counter);
     }
 #endif
     backend.start();

@@ -21,7 +21,13 @@ static et::fs::path directory() {
 #endif
 BeamEasyTier::BeamEasyTier(QObject *parent): QObject(parent) {
   connect(&m_Timer, &QTimer::timeout, this, &BeamEasyTier::refresh);
-  m_Timer.start(2000); refresh();
+  m_Timer.setInterval(2000); refresh();
+}
+void BeamEasyTier::setActive(bool active) {
+  if (active == m_Timer.isActive()) return;
+  // Nobody sees the status otherwise: no registry/file reads on other pages or during a stream.
+  if (active) { refresh(); m_Timer.start(); } else m_Timer.stop();
+  emit activeChanged();
 }
 BeamEasyTier::~BeamEasyTier() {
 #ifdef Q_OS_WIN

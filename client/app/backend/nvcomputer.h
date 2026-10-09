@@ -47,8 +47,9 @@ public:
     void
     setRemoteAddress(QHostAddress);
 
+    // With pingChanged, a new beamPingMs alone is reported there instead of in the result.
     bool
-    update(const NvComputer& that);
+    update(const NvComputer& that, bool* pingChanged = nullptr);
 
     bool
     wake() const;

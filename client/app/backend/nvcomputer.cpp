@@ -528,7 +528,7 @@ QVector<NvAddress> NvComputer::uniqueAddresses() const
     return uniqueAddressList;
 }
 
-bool NvComputer::update(const NvComputer& that)
+bool NvComputer::update(const NvComputer& that, bool* pingChanged)
 {
     bool changed = false;
 
@@ -582,7 +582,11 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(isBeamServer);
     ASSIGN_IF_CHANGED(beamUser);
     ASSIGN_IF_CHANGED(beamControl);
-    ASSIGN_IF_CHANGED(beamPingMs);
+    // The ping differs on almost every poll: the polling thread refreshes only its label
+    if (this->beamPingMs != that.beamPingMs) {
+        this->beamPingMs = that.beamPingMs;
+        (pingChanged != nullptr ? *pingChanged : changed) = true;
+    }
     ASSIGN_IF_CHANGED(beamActiveSessions);
     ASSIGN_IF_CHANGED(beamPreviewSupported);
     if (that.pairState != PS_PAIRED && !beamPreview.isEmpty()) {
