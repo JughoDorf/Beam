@@ -13,9 +13,11 @@ EASYTIER_MODULE="$(cygpath -u "$EASYTIER_MODULE")"
 "$PYTHON" ../common/easytier/stage-runtime.py --source "$(cygpath -w "$EASYTIER_MODULE")"
 STAGE="$(pwd)/$BUILD/beam2-stage"
 CLIENT_VERSION="${CLIENT_VERSION:-$(tr -d '\r\n' < "$(dirname "$(dirname "$CLIENT")")/app/version.txt")}"
+CLIENT_INSTALLER="$(dirname "$(dirname "$CLIENT")")/scripts/beam/installer/client.nsi"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$CLIENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 test -f "$BUILD/beam-server.exe"
 test -f "$CLIENT/Beam.exe"
+test -f "$CLIENT_INSTALLER"
 # The stage is a fixed child of this build directory, never an arbitrary path.
 case "$STAGE" in "$(pwd)/cmake-build-release/beam2-stage") ;; *) exit 1 ;; esac
 rm -rf -- "$STAGE"
@@ -38,8 +40,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$(pwd)/sc
 for component in Server Client; do
   lower=$(printf '%s' "$component" | tr '[:upper:]' '[:lower:]')
   component_version="$VERSION"
-  if [[ "$component" == Client ]]; then component_version="$CLIENT_VERSION"; fi
+  installer="scripts/beam/installer/$lower.nsi"
+  if [[ "$component" == Client ]]; then component_version="$CLIENT_VERSION"; installer="$CLIENT_INSTALLER"; fi
   OUT="$(pwd)/$BUILD/Beam${component}Setup-$component_version.exe"
-  makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$component_version" -DSTAGE="$(cygpath -w "$STAGE")" -DOUTFILE="$(cygpath -w "$OUT")" "scripts/beam/installer/$lower.nsi"
+  makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$component_version" -DSTAGE="$(cygpath -w "$STAGE")" -DOUTFILE="$(cygpath -w "$OUT")" "$installer"
   echo "INSTALLER OK: $OUT"
 done

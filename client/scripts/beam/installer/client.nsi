@@ -5,7 +5,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 RequestExecutionLevel admin
 !ifndef VERSION
-  !define VERSION "2.0.6"
+  !define VERSION "2.1.0"
 !endif
 !ifndef STAGE
   !error "STAGE is required"
@@ -41,6 +41,7 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Client"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка клиента Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "GPL-3.0. Основано на Moonlight"
 
 Function .onInit
