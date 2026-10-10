@@ -387,6 +387,15 @@ ApplicationWindow {
                 ToolTip.visible: hovered; ToolTip.delay: 600
                 ToolTip.text: qsTr("При подключении к физическому экрану открыть второй монитор в миниатюре. Нужны два доступных физических монитора и новый сервер. Во время сеанса: меню Beam → BeamPiP.")
             }
+            Switch {
+                id: beamStartAudioSwitch
+                objectName: "beamStartAudioSwitch"
+                height: 42; text: qsTr("Звук"); font.pixelSize: 12
+                checked: StreamingPreferences.beamStartAudio
+                onToggled: { StreamingPreferences.beamStartAudio = checked; StreamingPreferences.save() }
+                ToolTip.visible: hovered; ToolTip.delay: 600
+                ToolTip.text: qsTr("Начинать основной сеанс со звуком или без звука. Во время сеанса звук можно переключить через меню Beam. Миниатюра и дополнительные окна всегда без звука.")
+            }
             Label {
                 height: 42; verticalAlignment: Text.AlignVCenter
                 // Flow wraps this summary instead of hiding the selected stream settings.

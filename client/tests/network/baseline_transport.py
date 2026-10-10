@@ -6,8 +6,26 @@ def digest(text):return hashlib.sha256(text.encode('utf-8')).hexdigest()
 data=json.loads((Path(__file__).with_name('baseline_sources.json')).read_text())
 pipeline=json.loads((Path(__file__).with_name('pipeline_sources.json')).read_text())
 for entry in pipeline['files']:
-    assert digest((C.parent/entry['path']).read_text(encoding='utf-8'))==entry['sha256'],entry['path']
-print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'unchanged capture/encoder/decoder/audio files')
+    source=(C.parent/entry['path']).read_text(encoding='utf-8')
+    if entry['path']=='server/src/platform/windows/audio.cpp':
+        # The only permitted edit is an opt-in dispatch to a separate process backend.
+        # Still verify every byte of the original endpoint implementation against Apollo.
+        include='#include "process_audio.h"\n'
+        dispatch='''    std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {
+      // Beam opt-in application exclusion; the original backend remains the default.
+      if (!config::audio.excluded_audio_app.empty()) {
+        return process_audio::microphone(config::audio.excluded_audio_app, channels, sample_rate, frame_size,
+          [this, channels, sample_rate, frame_size] { return microphone_unfiltered(nullptr, channels, sample_rate, frame_size); });
+      }
+      return microphone_unfiltered(mapping, channels, sample_rate, frame_size);
+    }
+
+    std::unique_ptr<mic_t> microphone_unfiltered(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) {'''
+        assert source.count(include)==1 and source.count(dispatch)==1
+        source=source.replace(include,'').replace(dispatch,
+            '    std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {')
+    assert digest(source)==entry['sha256'],entry['path']
+print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'original implementations; optional audio dispatch verified separately')
 for entry in pipeline['regions']:
     text=(C.parent/entry['path']).read_text(encoding='utf-8')
     a=-1

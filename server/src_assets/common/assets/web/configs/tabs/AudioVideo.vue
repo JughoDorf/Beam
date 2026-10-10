@@ -7,6 +7,7 @@ import DisplayOutputSelector from './audiovideo/DisplayOutputSelector.vue'
 import DisplayDeviceOptions from "./audiovideo/DisplayDeviceOptions.vue";
 import DisplayModesSettings from "./audiovideo/DisplayModesSettings.vue";
 import Checkbox from "../../Checkbox.vue";
+import AudioExclusion from './audiovideo/AudioExclusion.vue'
 
 const $t = inject('i18n').t;
 
@@ -69,6 +70,7 @@ const validateFallbackMode = (event) => {
 
     <PlatformLayout :platform="platform">
       <template #windows>
+        <AudioExclusion :config="config" />
         <!-- Virtual Sink -->
         <div class="mb-3">
           <label for="virtual_sink" class="form-label">{{ $t('config.virtual_sink') }}</label>

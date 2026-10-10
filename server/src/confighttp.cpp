@@ -46,9 +46,11 @@
 #include "src/beam/internet.h"
 #include "upnp.h"
 #include "src/beam/easytier.h"
+#include "src/beam/audio_exclusion.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
+  #include "platform/windows/process_audio.h"
 #endif
 
 using namespace std::literals;
@@ -1571,6 +1573,19 @@ namespace confighttp {
       std::stringstream config_stream;
       nlohmann::json output_tree;
       nlohmann::json input_tree = nlohmann::json::parse(ss);
+      if (input_tree.contains("beam_audio_exclude_app")) {
+        const auto &value = input_tree.at("beam_audio_exclude_app");
+        if (!value.is_string() || !beam::audio_exclusion::valid(value.get<std::string>()))
+          throw std::invalid_argument("Audio exclusion requires one executable filename, e.g. Discord.exe");
+        if (!value.get<std::string>().empty()) {
+#ifdef _WIN32
+          if (!platf::process_audio::supported())
+            throw std::invalid_argument("Application audio exclusion requires Windows build 20348 or later");
+#else
+          throw std::invalid_argument("Application audio exclusion is only available on Windows");
+#endif
+        }
+      }
       for (const auto &[k, v] : input_tree.items()) {
         if (v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
           continue;
@@ -2032,6 +2047,19 @@ namespace confighttp {
     server.resource["^/api/apps/close$"]["POST"] = closeApp;
     server.resource["^/api/logs$"]["GET"] = getLogs;
     server.resource["^/api/config$"]["GET"] = getConfig;
+    // Beam: executable names for the audio exclusion picker; "audio" lists those playing sound now.
+    server.resource["^/api/audio-applications$"]["GET"] = [](resp_https_t response, req_https_t request) {
+      if (!authenticate(response, request)) return;
+#ifdef _WIN32
+      const bool supported = platf::process_audio::supported();
+      send_response(response, {{"status", true}, {"supported", supported},
+        {"applications", platf::process_audio::applications()},
+        {"audio", supported ? platf::process_audio::audible_applications() : std::vector<std::string> {}}});
+#else
+      send_response(response, {{"status", true}, {"supported", false}, {"applications", nlohmann::json::array()},
+        {"audio", nlohmann::json::array()}});
+#endif
+    };
     server.resource["^/api/config$"]["POST"] = saveConfig;
     server.resource["^/api/configLocale$"]["GET"] = getLocale;
     server.resource["^/api/restart$"]["POST"] = restart;

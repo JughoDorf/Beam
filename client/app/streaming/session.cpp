@@ -708,6 +708,7 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
 {
     m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
     m_BeamStretch = m_Preferences->beamStretch;
+    m_BeamAudioMuted.store(!m_Preferences->beamStartAudio);
     beamSetTarget(app);
     m_BeamAuxiliaryWindow = qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1 ||
                            !qEnvironmentVariableIsEmpty("BEAM_PIP_TOKEN");

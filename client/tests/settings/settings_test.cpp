@@ -270,6 +270,8 @@ int main(int argc, char** argv) {
     auto flow = window->findChild<QQuickItem*>("beamModesFlow");
     auto pipSwitch = window->findChild<QQuickItem*>("beamPipSwitch");
     require(flow && pipSwitch, "production preconnection BeamPiP switch loads");
+    auto audioSwitch = window->findChild<QQuickItem*>("beamStartAudioSwitch");
+    require(audioSwitch && prefs->beamStartAudio, "preconnection sound defaults to enabled");
     require(flow->isVisible() && flow->height() > 0, "preconnection controls are displayed");
     for (const int width : {640, 760, 900, 1040, 1280}) {
         window->resize(width,600); QTest::qWait(150);
@@ -289,6 +291,13 @@ int main(int argc, char** argv) {
     click(window,pipSwitch);
     require(!prefs->beamPip,"preconnection BeamPiP can be disabled");
     prefs->reload(); require(!prefs->beamPip,"preconnection BeamPiP change is saved");
+    click(window,audioSwitch);
+    require(!prefs->beamStartAudio,"preconnection sound can be disabled");
+    prefs->reload(); require(!prefs->beamStartAudio,"preconnection sound choice persists");
+    prefs->setBeamMode(StreamingPreferences::BM_FULL);
+    require(!prefs->beamStartAudio,"sound choice remains explicit across profiles");
+    click(window,audioSwitch);
+    prefs->reload(); require(prefs->beamStartAudio,"preconnection sound can be enabled again");
     require(qmlErrors == 0, "no QML errors");
     std::puts("PASS preferences, user actions, persistence, lazy loading and EasyTier access");
 }

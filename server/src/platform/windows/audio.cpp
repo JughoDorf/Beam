@@ -17,6 +17,7 @@
 
 // local includes
 #include "misc.h"
+#include "process_audio.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -762,6 +763,15 @@ namespace platf::audio {
     }
 
     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {
+      // Beam opt-in application exclusion; the original backend remains the default.
+      if (!config::audio.excluded_audio_app.empty()) {
+        return process_audio::microphone(config::audio.excluded_audio_app, channels, sample_rate, frame_size,
+          [this, channels, sample_rate, frame_size] { return microphone_unfiltered(nullptr, channels, sample_rate, frame_size); });
+      }
+      return microphone_unfiltered(mapping, channels, sample_rate, frame_size);
+    }
+
+    std::unique_ptr<mic_t> microphone_unfiltered(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) {
       auto mic = std::make_unique<mic_wasapi_t>();
 
       if (mic->init(sample_rate, frame_size, channels)) {

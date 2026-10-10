@@ -527,6 +527,7 @@ namespace config {
     true,  // install_steam_drivers
     true, // keep_sink_default
     true, // auto_capture
+    {}, // beam_audio_exclude_app: opt-in process-tree exclusion
   };
 
   stream_t stream {
@@ -1235,6 +1236,7 @@ namespace config {
     bool_f(vars, "install_steam_audio_drivers", audio.install_steam_drivers);
     bool_f(vars, "keep_sink_default", audio.keep_default);
     bool_f(vars, "auto_capture_sink", audio.auto_capture);
+    string_f(vars, "beam_audio_exclude_app", audio.excluded_audio_app);
 
     string_restricted_f(vars, "origin_web_ui_allowed", nvhttp.origin_web_ui_allowed, {"pc"sv, "lan"sv, "wan"sv});
 
