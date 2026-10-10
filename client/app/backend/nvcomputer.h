@@ -103,6 +103,7 @@ public:
     bool isSupportedServerVersion;
     int beamPingMs = -1;  // Measured from the existing server-info request, no extra probe.
     int beamActiveSessions = -1;
+    bool beamIndependentDisplays = false;  // Runtime server capability; never persisted.
     bool beamPreviewSupported = false;
     QString beamPreview;  // In-memory data URI only, never serialized or written to disk.
     int beamPreviewAppId = 0;

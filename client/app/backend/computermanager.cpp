@@ -307,6 +307,12 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
     for (int i = 0; i < hosts; i++) {
         settings.setArrayIndex(i);
         NvComputer* computer = new NvComputer(settings);
+        const auto auxiliaryHost = qEnvironmentVariable("BEAM_AUXILIARY_HOST");
+        if (qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1 &&
+            !auxiliaryHost.isEmpty() && computer->uuid != auxiliaryHost) {
+            delete computer;
+            continue;
+        }
         m_KnownHosts[computer->uuid] = computer;
         m_LastSerializedHosts[computer->uuid] = *computer;
     }
@@ -448,6 +454,8 @@ void DelayedFlushThread::run() {
 
 void ComputerManager::saveHosts()
 {
+    // Extra screen workers read the shared profile, but never flush a stale host list over it.
+    if (qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1) return;
     Q_ASSERT(m_DelayedFlushThread != nullptr && m_DelayedFlushThread->isRunning());
 
     // Punt to a worker thread because QSettings on macOS can take ages (> 500 ms)

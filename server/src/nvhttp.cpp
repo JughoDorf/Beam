@@ -35,6 +35,7 @@
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
+#include "src/beam/capture_target.h"
 #include "platform/common.h"
 #include "process.h"
 #include "rtsp.h"
@@ -1423,6 +1424,7 @@ namespace nvhttp {
       }
     }
     tree.put("root.ServerCodecModeSupport", codec_mode_flags);
+    tree.put("root.BeamIndependentDisplays", video::beam_independent_displays_supported() ? 1 : 0);
 
     tree.put("root.PairStatus", pair_status);
 
@@ -1433,7 +1435,17 @@ namespace nvhttp {
       tree.put("root.currentgameuuid", "");
       tree.put("root.state", "SUNSHINE_SERVER_FREE");
       if (!get_verified_cert(request)->beam_guest) {
-        tree.put("root.BeamDisplay", beam_current_display_app_id());
+        int display_id = beam_current_display_app_id();
+        const auto channel = get_arg(request->parse_query_string(), "beamchannel", "");
+        if (!channel.empty()) {
+          display_id = 0;
+          if (const auto session = rtsp_stream::find_channel_session(get_verified_cert(request)->uuid, channel)) {
+            if (const auto target = stream::session::capture_target(*session)) {
+              if (const auto display = beam::displays::find_capture(target->requested())) display_id = display->app_id;
+            }
+          }
+        }
+        tree.put("root.BeamDisplay", display_id);
       }
     } else {
       tree.put("root.currentgame", 0);
@@ -1569,7 +1581,7 @@ namespace nvhttp {
       if (!user.enabled || (proc::proc.virtual_display && !user.control)) {
         return false;
       }
-      if (const auto display = beam::displays::find_capture(video::beam_current_display());
+      if (const auto display = beam::displays::find_capture(session.beam_target ? session.beam_target->requested() : video::beam_current_display());
           display && !beam::displays::allowed(user, *display)) {
         return false;
       }
@@ -1612,14 +1624,16 @@ namespace nvhttp {
 
   /**
    * @brief Beam: why switching the shared capture to a screen is not allowed, or empty.
-   * @details All streams share one capture, so a switch changes the picture for everyone
-   *          connected: it is refused when another connected user may not see that screen.
+   * @details Legacy clients follow one shared selection. Refuse a switch when another
+   *          legacy user may not see that screen; independent windows retain their target.
    */
   std::string beam_display_change_error(const beam::displays::display_t &display, const crypto::named_cert_t &requester) {
     if (video::beam_current_display() == display.capture_name) {
       return {};
     }
     for (const auto &uuid : rtsp_stream::get_all_session_uuids()) {
+      const auto sessions = rtsp_stream::find_sessions(uuid);
+      if (std::none_of(sessions.begin(), sessions.end(), [](const auto &session) { return !stream::session::capture_target(*session); })) continue;
       if (uuid == requester.uuid) {
         continue;
       }
@@ -1776,6 +1790,23 @@ namespace nvhttp {
     auto appid_str = get_arg(args, "appid", "0");
     auto appuuid_str = get_arg(args, "appuuid", "");
     auto named_cert_p = get_verified_cert(request);
+    const std::string channel {get_arg(args, "beamchannel", "")};
+    const bool independent = !channel.empty();
+    if (independent && (!beam::screens::valid_channel(channel) || !video::beam_independent_displays_supported())) {
+      tree.put("root.<xmlattr>.status_code", 409);
+      tree.put("root.<xmlattr>.status_message", "Сервер не поддерживает независимые экраны");
+      return;
+    }
+    if (independent && rtsp_stream::launch_session_pending()) {
+      tree.put("root.<xmlattr>.status_code", 503);
+      tree.put("root.<xmlattr>.status_message", "Дождитесь подключения другого окна и повторите попытку");
+      return;
+    }
+    if (independent && rtsp_stream::find_channel_session(named_cert_p->uuid, channel)) {
+      tree.put("root.<xmlattr>.status_code", 409);
+      tree.put("root.<xmlattr>.status_message", "Это окно уже подключено; дождитесь завершения прежнего сеанса");
+      return;
+    }
 
     // Beam: the client launches a screen; behind every screen runs one "application",
     // the desktop (with a virtual screen for that one)
@@ -1788,7 +1819,12 @@ namespace nvhttp {
         tree.put("root.<xmlattr>.status_message", "Нет доступа к этому экрану");
         return;
       }
-      if (!display->is_virtual) {
+      if (independent && display->is_virtual) {
+        tree.put("root.<xmlattr>.status_code", 409);
+        tree.put("root.<xmlattr>.status_message", "Независимые окна пока доступны только для физических мониторов");
+        return;
+      }
+      if (!independent && !display->is_virtual) {
         if (const auto error = beam_display_change_error(*display, *named_cert_p); !error.empty()) {
           tree.put("root.resume", 0);
           tree.put("root.<xmlattr>.status_code", 409);
@@ -1817,6 +1853,11 @@ namespace nvhttp {
       }
     }
 
+    if (independent && !beam_display) {
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "Для независимого окна требуется монитор");
+      return;
+    }
     auto appid = util::from_view(appid_str);
     auto current_appid = proc::proc.running();
     auto current_app_uuid = proc::proc.get_running_app_uuid();
@@ -1899,7 +1940,12 @@ namespace nvhttp {
         launch_session->perm = launch_session->perm & ~(PERM::_all_inputs | PERM::clipboard_set | PERM::clipboard_read);
       }
       launch_session->virtual_display = beam_display->is_virtual;
-      video::beam_request_display(beam_display->is_virtual ? std::string {} : beam_display->capture_name);
+      if (independent) {
+        launch_session->beam_channel = channel;
+        launch_session->beam_target = std::make_shared<beam::screens::capture_target_t>(beam_display->capture_name);
+      } else {
+        video::beam_request_display(beam_display->is_virtual ? std::string {} : beam_display->capture_name);
+      }
     }
 
     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
@@ -2213,6 +2259,18 @@ namespace nvhttp {
       beam_reply(response, 409, "Виртуальный экран открывается новым подключением");
       return;
     }
+    const auto channel = get_arg(args, "beamchannel", "");
+    if (!channel.empty()) {
+      const auto session = rtsp_stream::find_channel_session(named_cert_p->uuid, channel);
+      const auto target = session ? stream::session::capture_target(*session) : nullptr;
+      if (!target) {
+        beam_reply(response, 409, "Нет активного независимого окна");
+        return;
+      }
+      target->request(display->capture_name);
+      beam_reply(response, 200);
+      return;
+    }
     if (const auto error = beam_display_change_error(*display, *named_cert_p); !error.empty()) {
       beam_reply(response, 409, error);
       return;
@@ -2244,7 +2302,7 @@ namespace nvhttp {
       return;
     }
 
-    const auto session = rtsp_stream::find_session(named_cert_p->uuid);
+    const auto session = rtsp_stream::find_channel_session(named_cert_p->uuid, get_arg(args, "beamchannel", ""));
     if (!session) {
       beam_reply(response, 409, "Нет активного сеанса");
       return;
@@ -2339,7 +2397,7 @@ namespace nvhttp {
       return;
     }
 
-    const auto session = rtsp_stream::find_session(named_cert_p->uuid);
+    const auto session = rtsp_stream::find_channel_session(named_cert_p->uuid, get_arg(args, "beamchannel", ""));
     if (!session || !(stream::session::permissions(*session) & PERM::clipboard_read)) {
       response->write(SimpleWeb::StatusCode::client_error_forbidden);
       return;
@@ -2392,7 +2450,7 @@ namespace nvhttp {
       return;
     }
 
-    const auto session = rtsp_stream::find_session(named_cert_p->uuid);
+    const auto session = rtsp_stream::find_channel_session(named_cert_p->uuid, get_arg(args, "beamchannel", ""));
     if (!session || !(stream::session::permissions(*session) & PERM::clipboard_set)) {
       response->write(SimpleWeb::StatusCode::client_error_forbidden);
       return;
@@ -2678,12 +2736,9 @@ namespace nvhttp {
   }
 
   bool find_and_stop_session(const std::string& uuid, bool graceful) {
-    auto session = rtsp_stream::find_session(uuid);
-    if (session) {
-      stop_session(*session, graceful);
-      return true;
-    }
-    return false;
+    const auto sessions = rtsp_stream::find_sessions(uuid);
+    for (const auto &session : sessions) stop_session(*session, graceful);
+    return !sessions.empty();
   }
 
   void update_session_info(stream::session_t& session, const std::string& name, const crypto::PERM newPerm) {
@@ -2691,12 +2746,9 @@ namespace nvhttp {
   }
 
   bool find_and_udpate_session_info(const std::string& uuid, const std::string& name, const crypto::PERM newPerm) {
-    auto session = rtsp_stream::find_session(uuid);
-    if (session) {
-      update_session_info(*session, name, newPerm);
-      return true;
-    }
-    return false;
+    const auto sessions = rtsp_stream::find_sessions(uuid);
+    for (const auto &session : sessions) update_session_info(*session, name, newPerm);
+    return !sessions.empty();
   }
 
   bool update_device_info(
@@ -2767,17 +2819,18 @@ namespace nvhttp {
       }
       named_cert_p->perm = perm;
 
-      // A stream goes on with the new rights, unless its screen is no longer allowed
-      bool allowed = true;
-      if (proc::proc.virtual_display) {
-        allowed = user->control;
-      } else if (const auto display = beam::displays::find_capture(current)) {
-        allowed = beam::displays::allowed(*user, *display);
-      }
-      if (!allowed) {
-        find_and_stop_session(named_cert_p->uuid, true);
-      } else {
-        find_and_udpate_session_info(named_cert_p->uuid, named_cert_p->name, perm);
+      // Both the currently shown and queued monitor must remain allowed.
+      for (const auto &session : rtsp_stream::find_sessions(named_cert_p->uuid)) {
+        const auto target = stream::session::capture_target(*session);
+        bool allowed = !proc::proc.virtual_display || user->control;
+        for (const auto &capture : target ? std::vector<std::string> {target->active(), target->requested()}
+                                         : std::vector<std::string> {current}) {
+          if (capture.empty()) continue;
+          const auto display = beam::displays::find_capture(capture);
+          allowed = allowed && display && beam::displays::allowed(*user, *display);
+        }
+        if (!allowed) stop_session(*session, true);
+        else update_session_info(*session, named_cert_p->name, perm);
       }
     }
     save_state();
@@ -2801,10 +2854,7 @@ namespace nvhttp {
     load_state();
 
     if (removed) {
-      auto session = rtsp_stream::find_session(uuid);
-      if (session) {
-        stop_session(*session, true);
-      }
+      find_and_stop_session(std::string {uuid}, true);
 
       if (client.named_devices.empty()) {
         proc::proc.terminate();

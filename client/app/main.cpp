@@ -1012,6 +1012,13 @@ int main(int argc, char *argv[])
             StreamingPreferences* preferences = StreamingPreferences::get();
             StreamCommandLineParser streamParser;
             streamParser.parse(app.arguments(), preferences);
+            if (qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1) {
+                // Transient overrides, never saved into the user's selected settings.
+                preferences->windowMode = StreamingPreferences::WM_WINDOWED;
+                preferences->backgroundGamepad = false;
+                preferences->quitAppAfter = false;
+                preferences->enableMdns = false;
+            }
             QString host    = streamParser.getHost();
             QString appName = streamParser.getAppName();
             auto launcher   = new CliStartStream::Launcher(host, appName, preferences, &app);

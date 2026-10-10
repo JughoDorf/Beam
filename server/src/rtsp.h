@@ -8,6 +8,7 @@
 #include <atomic>
 #include <memory>
 #include <list>
+#include <vector>
 
 // local includes
 #include "crypto.h"
@@ -18,6 +19,7 @@
 #endif
 
 // Resolve circular dependencies
+namespace beam::screens { class capture_target_t; }
 namespace stream {
   struct session_t;
 }
@@ -37,6 +39,8 @@ namespace rtsp_stream {
     std::string device_name;
     std::string beam_user;  ///< Account assigned by password login or Moonlight PIN pairing.
     bool beam_moonlight = false;
+    std::string beam_channel;
+    std::shared_ptr<beam::screens::capture_target_t> beam_target;
     std::string unique_id;
     crypto::PERM perm;
 
@@ -66,6 +70,9 @@ namespace rtsp_stream {
   #endif
   };
 
+  /** A pending handshake cannot be replaced by another window. */
+  bool launch_session_pending();
+
   void launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
 
   /**
@@ -85,6 +92,9 @@ namespace rtsp_stream {
 
   std::list<std::string>
   get_all_session_uuids();
+
+  std::vector<std::shared_ptr<stream::session_t>> find_sessions(std::string_view uuid);
+  std::shared_ptr<stream::session_t> find_channel_session(std::string_view uuid, std::string_view channel);
 
   /**
    * @brief Terminates all running streaming sessions.

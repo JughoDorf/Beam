@@ -16,6 +16,7 @@ extern "C" {
 }
 
 struct AVPacket;
+namespace beam::screens { class capture_target_t; }
 
 namespace video {
 
@@ -48,7 +49,11 @@ namespace video {
 
     int encodingFramerate; // Requested display framerate
     bool input_only;
+    std::shared_ptr<beam::screens::capture_target_t> beam_target;  ///< Optional independent physical monitor.
   };
+
+  /** Independent physical monitors are available only with parallel Windows capture. */
+  bool beam_independent_displays_supported();
 
   platf::mem_type_e map_base_dev_type(AVHWDeviceType type);
   platf::pix_fmt_e map_pix_fmt(AVPixelFormat fmt);

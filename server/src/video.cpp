@@ -23,6 +23,7 @@ extern "C" {
 // local includes
 #include "process.h"
 #include "src/beam/display_switch.h"
+#include "src/beam/capture_target.h"
 #include "cbs.h"
 #include "config.h"
 #include "display_device.h"
@@ -1088,6 +1089,7 @@ namespace video {
   namespace {
     std::mutex beam_display_mutex;
     beam::screens::switch_state_t beam_display;  ///< Requested, opening and captured screen (capture names).
+    std::vector<std::weak_ptr<beam::screens::capture_target_t>> beam_legacy_targets;
 
     std::string beam_requested() {
       std::lock_guard lock {beam_display_mutex};
@@ -1148,6 +1150,19 @@ namespace video {
   void beam_request_display(const std::string &capture_name) {
     std::lock_guard lock {beam_display_mutex};
     auto event = mail::man->event<int>(mail::switch_display);
+    if (beam_independent_displays_supported() && !proc::proc.virtual_display && !capture_name.empty()) {
+      // Old clients still switch together, but reuse the same per-monitor source
+      // as independent windows. Windows permits only one duplication per output.
+      beam_display.request(capture_name);
+      beam_display.begin(capture_name, false);
+      std::erase_if(beam_legacy_targets, [&](const auto &weak) {
+        const auto target = weak.lock();
+        if (target) target->request(capture_name);
+        return !target;
+      });
+      event->pop(0ms);
+      return;
+    }
     if (beam_display.request(capture_name)) {
       event->raise(-1);
     } else {
@@ -1159,6 +1174,11 @@ namespace video {
   }
 
   void beam_request_display_index(int index) {
+    if (beam_independent_displays_supported() && !proc::proc.virtual_display) {
+      const auto names = platf::display_names(chosen_encoder->platform_formats->dev_type);
+      if (!names.empty()) beam_request_display(names[std::clamp(index, 0, (int) names.size() - 1)]);
+      return;
+    }
     std::lock_guard lock {beam_display_mutex};
     beam_display.request_hotkey();
     mail::man->event<int>(mail::switch_display)->raise(index);
@@ -1229,8 +1249,11 @@ namespace video {
     std::shared_ptr<safe::queue_t<capture_ctx_t>> capture_ctx_queue,
     sync_util::sync_t<std::weak_ptr<platf::display_t>> &display_wp,
     safe::signal_t &reinit_event,
-    const encoder_t &encoder
+    const encoder_t &encoder,
+    const std::string &fixed_display = {}
   ) {
+    const bool independent = !fixed_display.empty();
+    std::string capture_name;
     std::vector<capture_ctx_t> capture_ctxs;
 
     auto fg = util::fail_guard([&]() {
@@ -1257,30 +1280,32 @@ namespace video {
     std::vector<std::string> display_names;
     int display_p = -1;
     std::shared_ptr<platf::display_t> disp;
-    // Beam: the screen the client asked for, unless Beam created a virtual screen for the stream
-    if (const auto requested = beam_requested(); !requested.empty() && !proc::proc.virtual_display) {
-      proc::proc.display_name = requested;
-    }
-    if (!proc::proc.display_name.empty()) {
-      disp = platf::display(encoder.platform_formats->dev_type, proc::proc.display_name, capture_ctxs.front().config);
-    }
-    if (!disp) {
-      // Get all the monitor names now, rather than at boot, to
-      // get the most up-to-date list available monitors
-      refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
-      disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
-      if (disp) {
-        proc::proc.display_name = display_names[display_p];
-      } else {
-        return;
+    if (independent) {
+      // Never fall back to a different monitor: it might not be allowed by this account.
+      capture_name = fixed_display;
+      disp = platf::display(encoder.platform_formats->dev_type, capture_name, capture_ctxs.front().config);
+      if (!disp) return;
+      BOOST_LOG(info) << "Beam: independent capture opened [" << capture_name << ']';
+    } else {
+      if (const auto requested = beam_requested(); !requested.empty() && !proc::proc.virtual_display) {
+        proc::proc.display_name = requested;
       }
+      if (!proc::proc.display_name.empty()) {
+        disp = platf::display(encoder.platform_formats->dev_type, proc::proc.display_name, capture_ctxs.front().config);
+      }
+      if (!disp) {
+        refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+        disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
+        if (!disp) return;
+        proc::proc.display_name = display_names[display_p];
+      }
+      capture_name = proc::proc.display_name;
+      beam_switch_finished(capture_name, display_names);
     }
 
     display_wp = disp;
-    // A newer choice may have arrived while the first capture was opening.
-    beam_switch_finished(proc::proc.display_name, display_names);
-    auto beam_idle_guard = util::fail_guard([]() {
-      beam_set_active({});
+    auto beam_idle_guard = util::fail_guard([&]() {
+      if (!independent) beam_set_active({});
     });
 
     constexpr auto capture_buffer_size = 12;
@@ -1391,7 +1416,7 @@ namespace video {
 
       auto push_captured_image_callback = [&](std::shared_ptr<platf::img_t> &&img, bool frame_captured) -> bool {
         if (frame_captured && beam_switch_timing) {
-          BOOST_LOG(info) << beam_switch_timing->summary(proc::proc.display_name, std::chrono::steady_clock::now());
+          BOOST_LOG(info) << beam_switch_timing->summary(capture_name, std::chrono::steady_clock::now());
           beam_switch_timing.reset();
         }
 
@@ -1429,7 +1454,7 @@ namespace video {
           disp->set_capture_frame_rate(capture_frame_rate);
         }
 
-        if (switch_display_event->peek()) {
+        if (!independent && switch_display_event->peek()) {
           artificial_reinit = true;
           return false;
         }
@@ -1462,6 +1487,7 @@ namespace video {
             // Wait for the other shared_ptr's of display to be destroyed.
             // New displays will only be created in this thread.
             while (display_wp->use_count() != 1) {
+              if (independent && !capture_ctx_queue->running()) return;
               // Free images that weren't consumed by the encoders. These can reference the display and prevent
               // the ref count from reaching 1. We do this here rather than on the encoder thread to avoid race
               // conditions where the encoding loop might free a good frame after reinitializing if we capture
@@ -1490,26 +1516,31 @@ namespace video {
               // only support a single display session per device/application.
               disp.reset();
 
-              // Refresh display names since a display removal might have caused the reinitialization
-              refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, proc::proc.display_name);
-
-              // Process any pending display switch with the new list of displays
-              if (switch_display_event->peek()) {
-                display_p = beam_switch_index(display_names, display_p);
+              if (independent) {
+                const auto names = platf::display_names(encoder.platform_formats->dev_type);
+                if (std::find(names.begin(), names.end(), fixed_display) == names.end()) {
+                  BOOST_LOG(warning) << "Beam: independent monitor disconnected [" << fixed_display << ']';
+                  return;
+                }
+                capture_name = fixed_display;
+              } else {
+                refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, proc::proc.display_name);
+                if (switch_display_event->peek()) display_p = beam_switch_index(display_names, display_p);
+                capture_name = display_names[display_p];
               }
               if (beam_switch_timing) {
                 beam_switch_timing->enumerated = std::chrono::steady_clock::now();
               }
 
               // reset_display() will sleep between retries
-              reset_display(disp, encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
+              reset_display(disp, encoder.platform_formats->dev_type, capture_name, capture_ctxs.front().config);
               if (disp) {
-                proc::proc.display_name = display_names[display_p];
+                if (!independent) proc::proc.display_name = capture_name;
                 if (beam_switch_timing) {
                   beam_switch_timing->opened = std::chrono::steady_clock::now();
                 }
                 // Beam: the client chose another screen while this one was opening
-                beam_switch_finished(display_names[display_p], display_names);
+                if (!independent) beam_switch_finished(capture_name, display_names);
                 break;
               }
             }
@@ -2500,6 +2531,25 @@ namespace video {
     while (encode_run_sync(synced_session_ctxs, ctx, display_names, display_p) == encode_e::reinit) {}
   }
 
+  int start_capture_async_named(capture_thread_async_ctx_t &ctx, const std::string &name);
+
+  /** The legacy safe::shared_t is static-zero-initialized. Independent groups use
+   * standard shared ownership so heap instances have no implicit zero-init dependency. */
+  struct beam_capture_owner_t {
+    capture_thread_async_ctx_t context;
+    explicit beam_capture_owner_t(const std::string &name) { start_capture_async_named(context, name); }
+    ~beam_capture_owner_t() { end_capture_async(context); }
+  };
+  beam::screens::capture_registry_t<beam_capture_owner_t> beam_captures;
+
+  bool beam_independent_displays_supported() {
+#ifdef _WIN32
+    return chosen_encoder && (chosen_encoder->flags & PARALLEL_ENCODING);
+#else
+    return false;
+#endif
+  }
+
   void capture_async(
     safe::mail_t mail,
     config_t &config,
@@ -2507,80 +2557,112 @@ namespace video {
   ) {
     auto shutdown_event = mail->event<bool>(mail::shutdown);
 
-    auto images = std::make_shared<img_event_t::element_type>();
-    auto lg = util::fail_guard([&]() {
-      images->stop();
-      shutdown_event->raise(true);
+    auto session_guard = util::fail_guard([&]() { shutdown_event->raise(true); });
+    auto target = config.beam_target;
+    const bool legacy_physical = !target && beam_independent_displays_supported() && !proc::proc.virtual_display;
+    if (legacy_physical) {
+      std::vector<std::string> names;
+      int index = -1;
+      refresh_displays(chosen_encoder->platform_formats->dev_type, names, index, proc::proc.display_name);
+      std::lock_guard lock {beam_display_mutex};
+      const auto &name = beam_display.requested.empty() ? names[index] : beam_display.requested;
+      target = std::make_shared<beam::screens::capture_target_t>(name);
+      beam_legacy_targets.emplace_back(target);
+    }
+    auto legacy_guard = util::fail_guard([&]() {
+      if (!legacy_physical) return;
+      std::lock_guard lock {beam_display_mutex};
+      std::erase_if(beam_legacy_targets, [&](const auto &weak) {
+        const auto value = weak.lock();
+        return !value || value == target;
+      });
+      if (beam_legacy_targets.empty()) beam_display.finish({});
     });
-
-    auto ref = capture_thread_async.ref();
-    if (!ref) {
-      return;
-    }
-
-    ref->capture_ctx_queue->raise(capture_ctx_t {images, config});
-
-    if (!ref->capture_ctx_queue->running()) {
-      return;
-    }
-
     int frame_nr = 1;
 
-    auto touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
-    auto hdr_event = mail->event<hdr_info_t>(mail::hdr);
+    while (!shutdown_event->peek()) {
+      const auto selection = target ? target->selection() : beam::screens::capture_target_t::selection_t {};
+      const auto &name = selection.name;
+      auto images = std::make_shared<img_event_t::element_type>();
+      auto image_guard = util::fail_guard([&]() {
+        if (target) target->unbind();
+        images->stop();
+      });
+      if (target && !target->bind(selection, [weak = std::weak_ptr(images)]() {
+            if (const auto event = weak.lock()) event->stop();
+          })) continue;
 
-    // Encoding takes place on this thread
-    platf::adjust_thread_priority(platf::thread_priority_e::high);
+      auto owner = target ? beam_captures.acquire(name, [&]() {
+        return std::make_shared<beam_capture_owner_t>(name);
+      }) : nullptr;
+      auto legacy_ref = target ? safe::shared_t<capture_thread_async_ctx_t>::ptr_t {} : capture_thread_async.ref();
+      auto *ref = owner ? &owner->context : legacy_ref.get();
+      if (!ref) return;
+      ref->capture_ctx_queue->raise(capture_ctx_t {images, config});
+      if (!ref->capture_ctx_queue->running()) return;
 
-    while (!shutdown_event->peek() && images->running()) {
-      // Wait for the main capture event when the display is being reinitialized
-      if (ref->reinit_event.peek()) {
-        std::this_thread::sleep_for(20ms);
-        continue;
-      }
-      // Wait for the display to be ready
-      std::shared_ptr<platf::display_t> display;
-      {
-        auto lg = ref->display_wp.lock();
-        if (ref->display_wp->expired()) {
+      auto touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
+      auto hdr_event = mail->event<hdr_info_t>(mail::hdr);
+
+      // Encoding takes place on this thread
+      platf::adjust_thread_priority(platf::thread_priority_e::high);
+
+      while (!shutdown_event->peek() && images->running()) {
+        // Wait for the main capture event when the display is being reinitialized
+        if (ref->reinit_event.peek()) {
+          std::this_thread::sleep_for(20ms);
           continue;
         }
+        // Wait for the display to be ready
+        std::shared_ptr<platf::display_t> display;
+        {
+          auto lg = ref->display_wp.lock();
+          if (ref->display_wp->expired()) {
+            continue;
+          }
 
-        display = ref->display_wp->lock();
-      }
-
-      auto &encoder = *chosen_encoder;
-
-      auto encode_device = make_encode_device(*display, encoder, config);
-      if (!encode_device) {
-        return;
-      }
-
-      // absolute mouse coordinates require that the dimensions of the screen are known
-      touch_port_event->raise(make_port(display.get(), config));
-
-      // Update client with our current HDR display state
-      hdr_info_t hdr_info = std::make_unique<hdr_info_raw_t>(false);
-      if (colorspace_is_hdr(encode_device->colorspace)) {
-        if (display->get_hdr_metadata(hdr_info->metadata)) {
-          hdr_info->enabled = true;
-        } else {
-          BOOST_LOG(error) << "Couldn't get display hdr metadata when colorspace selection indicates it should have one";
+          display = ref->display_wp->lock();
         }
-      }
-      hdr_event->raise(std::move(hdr_info));
 
-      encode_run(
-        frame_nr,
-        mail,
-        images,
-        config,
-        display,
-        std::move(encode_device),
-        ref->reinit_event,
-        *ref->encoder_p,
-        channel_data
-      );
+        const auto &encoder = *ref->encoder_p;
+        if (target) {
+          target->opened(name);
+          if (legacy_physical) beam_set_active(name);
+          mail->event<bool>(mail::idr)->raise(true);
+        }
+
+        auto encode_device = make_encode_device(*display, encoder, config);
+        if (!encode_device) {
+          return;
+        }
+
+        // absolute mouse coordinates require that the dimensions of the screen are known
+        touch_port_event->raise(make_port(display.get(), config));
+
+        // Update client with our current HDR display state
+        hdr_info_t hdr_info = std::make_unique<hdr_info_raw_t>(false);
+        if (colorspace_is_hdr(encode_device->colorspace)) {
+          if (display->get_hdr_metadata(hdr_info->metadata)) {
+            hdr_info->enabled = true;
+          } else {
+            BOOST_LOG(error) << "Couldn't get display hdr metadata when colorspace selection indicates it should have one";
+          }
+        }
+        hdr_event->raise(std::move(hdr_info));
+
+        encode_run(
+          frame_nr,
+          mail,
+          images,
+          config,
+          display,
+          std::move(encode_device),
+          ref->reinit_event,
+          *ref->encoder_p,
+          channel_data
+        );
+      }
+      if (!target || target->selection().revision == selection.revision) return;
     }
   }
 
@@ -3128,7 +3210,7 @@ namespace video {
   }
 #endif
 
-  int start_capture_async(capture_thread_async_ctx_t &capture_thread_ctx) {
+  int start_capture_async_named(capture_thread_async_ctx_t &capture_thread_ctx, const std::string &name) {
     capture_thread_ctx.encoder_p = chosen_encoder;
     capture_thread_ctx.reinit_event.reset();
 
@@ -3139,10 +3221,15 @@ namespace video {
       capture_thread_ctx.capture_ctx_queue,
       std::ref(capture_thread_ctx.display_wp),
       std::ref(capture_thread_ctx.reinit_event),
-      std::ref(*capture_thread_ctx.encoder_p)
+      std::ref(*capture_thread_ctx.encoder_p),
+      name
     };
 
     return 0;
+  }
+
+  int start_capture_async(capture_thread_async_ctx_t &ctx) {
+    return start_capture_async_named(ctx, {});
   }
 
   void end_capture_async(capture_thread_async_ctx_t &capture_thread_ctx) {

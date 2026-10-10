@@ -16,6 +16,7 @@ class BeamBar
 public:
     struct Button
     {
+        int targetAppId = 0;    // Optional monitor for a local window action.
         int action = 0;         // app ID of a display, or one of the Action* values
         QString label;
         bool active = false;    // current display / current mode
@@ -33,6 +34,8 @@ public:
         ActionAudio = -6,
         ActionHide = -7,
         ActionDisconnect = -8,
+        ActionWindowMenu = -9,
+        ActionOpenWindow = -10,
     };
 
     BeamBar();

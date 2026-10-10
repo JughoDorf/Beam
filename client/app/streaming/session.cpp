@@ -64,6 +64,10 @@ static void pushBeamClipboardReply(uint32_t generation, BeamClipboardSync<QStrin
 #include <functional>
 #include <cmath>
 #include <QCoreApplication>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QDir>
+#include <QUuid>
 #include <QSettings>
 #include <QThreadPool>
 #include <QElapsedTimer>
@@ -632,6 +636,11 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
 {
     m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
     m_BeamStretch = m_Preferences->beamStretch;
+    beamSetTarget(app);
+    if (qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1) {
+        m_BeamAudioMuted.store(true);
+        m_BeamDisconnectOnly = true;
+    }
 }
 
 // Beam: every screen is streamed at the settings of the mode in use; the host creates
@@ -653,6 +662,12 @@ void Session::beamSetTarget(const NvApp& display)
 {
     m_App = display;
     m_BeamDisplayAppId = display.id;
+    bool independent;
+    { QReadLocker lock(&m_Computer->lock); independent = m_Computer->beamIndependentDisplays; }
+    if (independent && !display.beamVirtual) {
+        if (m_BeamChannel.isEmpty()) m_BeamChannel = QUuid::createUuid().toRfc4122().toHex();
+        m_BeamDisconnectOnly = true;
+    } else m_BeamChannel.clear();
 }
 
 // Beam: "Экран 2" once the picture of another screen is up
@@ -769,7 +784,8 @@ public:
           m_Action(std::move(action)),
           m_SuccessText(std::move(successText)),
           m_Quiet(quiet),
-          m_Generation(Session::get()->beamGeneration())
+          m_Generation(Session::get()->beamGeneration()),
+          m_Channel(Session::get()->beamChannel())
     {
     }
 
@@ -778,6 +794,7 @@ public:
         QString text = m_SuccessText;
         try {
             NvHTTP http(m_Computer);
+            http.setBeamChannel(m_Channel);
             m_Action(http);
         } catch (const GfeHttpResponseException& e) {
             text = QString::fromUtf8(e.getStatusMessage());
@@ -805,6 +822,7 @@ private:
     QString m_SuccessText;
     bool m_Quiet;
     uint32_t m_Generation;
+    QString m_Channel;
 };
 
 bool Session::beamClipboardEnabled() const
@@ -943,15 +961,22 @@ void Session::beamSwitchToApp(int appId, const QString& label)
 
 class BeamDisplaySwitchThread : public QThread {
 public:
-    BeamDisplaySwitchThread(NvComputer* computer, int id, uint32_t generation, QString title)
-        : appId(id), label(std::move(title)), m_Computer(computer), m_Generation(generation) { setObjectName("Beam Display Switch"); }
+    BeamDisplaySwitchThread(NvComputer* computer, int id, uint32_t generation, QString title, QString channel, bool restart = false)
+        : appId(id), restream(restart), label(std::move(title)), m_Computer(computer), m_Generation(generation), m_Channel(std::move(channel)) { setObjectName("Beam Display Switch"); }
     int appId;
+    bool restream;
     QString label, error;
     qint64 elapsed = 0;
     void run() override {
         QElapsedTimer timer; timer.start();
         try {
-            NvHTTP http(m_Computer); http.setCancelableRequests(true); http.beamSwitchDisplay(appId);
+            NvHTTP http(m_Computer); http.setBeamChannel(m_Channel); http.setCancelableRequests(true);
+            if (restream) {
+                // Check before tearing down this window's decoder and connection.
+                const QString info = http.getServerInfo(NvHTTP::NVLL_NONE, true);
+                if (NvHTTP::getXmlString(info, "BeamActiveSessions").toInt() > 1)
+                    error = "Для перехода на виртуальный экран сначала закройте остальные окна сеанса";
+            } else http.beamSwitchDisplay(appId);
         } catch (const GfeHttpResponseException& e) { error = e.toQString(); }
           catch (const QtNetworkReplyException& e) { error = e.toQString(); }
         elapsed = timer.elapsed();
@@ -961,6 +986,7 @@ public:
 private:
     NvComputer* m_Computer;
     uint32_t m_Generation;
+    QString m_Channel;
 };
 
 void Session::beamStartDisplaySwitch(int appId, const QString& label)
@@ -981,12 +1007,8 @@ void Session::beamStartDisplaySwitch(int appId, const QString& label)
         }
     }
     if (target == nullptr) { beamShowMessage("Экран больше недоступен"); beamFinishDisplaySwitch(); return; }
-    if (target->beamVirtual || currentVirtual) {
-        beamRestream(*target, label);
-        return;
-    }
-
-    m_BeamDisplaySwitchThread = new BeamDisplaySwitchThread(m_Computer, appId, m_BeamGeneration, label);
+    m_BeamDisplaySwitchThread = new BeamDisplaySwitchThread(m_Computer, appId, m_BeamGeneration, label, m_BeamChannel,
+                                                          target->beamVirtual || currentVirtual);
     m_BeamDisplaySwitchThread->start();
 }
 
@@ -995,6 +1017,15 @@ void Session::beamDisplaySwitchFinished()
     auto task = static_cast<BeamDisplaySwitchThread*>(m_BeamDisplaySwitchThread);
     if (!task) return;
     task->wait();
+    if (task->restream && task->error.isEmpty()) {
+        const int appId = task->appId;
+        const QString label = task->label;
+        delete task; m_BeamDisplaySwitchThread = nullptr;
+        for (const NvApp& display : beamDisplays()) {
+            if (display.id == appId) { beamRestream(display, label); return; }
+        }
+        beamShowMessage("Экран больше недоступен"); beamFinishDisplaySwitch(); return;
+    }
     if (task->error.isEmpty()) {
         m_BeamDisplayAppId = task->appId;
         beamRenderBar(); beamShowMessage(task->label);
@@ -1019,7 +1050,7 @@ void Session::beamStopDisplaySwitch()
 
 void Session::beamRefreshCurrentDisplay()
 {
-    // Capture is shared: another user may have switched the screen
+    // New servers report this window's channel; legacy servers report shared capture.
     QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [generation=m_BeamGeneration](NvHTTP& http) {
         const QString serverInfo = http.getServerInfo(NvHTTP::NVLL_NONE, true);
         const int appId = NvHTTP::getXmlString(serverInfo, "BeamDisplay").toInt();
@@ -1068,6 +1099,7 @@ void Session::beamShowBar(bool pinned)
 void Session::beamHideBar(bool restoreCapture)
 {
     m_BeamBarShown = false;
+    m_BeamWindowMenu = false;
     m_BeamBarHover = -1;
     if (m_BeamBarRestoreCapture) {
         m_BeamBarRestoreCapture = false;
@@ -1112,11 +1144,22 @@ void Session::beamRenderBar(bool force)
     else {
         add(BeamBar::ActionClose, "Вернуться к экрану · Esc");
         const QVector<NvApp> displays = beamDisplays();
+        int physicalCount = 0;
         for (int i = 0; i < displays.size(); i++) {
             const NvApp& display = displays.at(i);
-            add(display.id, display.beamVirtual ? QString("Виртуальный экран")
-                : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1),
-                display.id == m_BeamDisplayAppId);
+            if (!display.beamVirtual) ++physicalCount;
+            const QString label = display.beamVirtual ? QString("Виртуальный экран")
+                : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
+            if (m_BeamWindowMenu) {
+                if (display.beamVirtual || display.id == m_BeamDisplayAppId) continue;
+                add(BeamBar::ActionOpenWindow, label + " · отдельное окно");
+                buttons.last().targetAppId = display.id;
+            } else add(display.id, label, display.id == m_BeamDisplayAppId);
+        }
+        if (m_BeamWindowMenu) {
+            add(BeamBar::ActionWindowMenu, "Назад к меню сеанса");
+        } else if (!m_BeamChannel.isEmpty() && physicalCount > 1) {
+            add(BeamBar::ActionWindowMenu, "Другой экран в отдельном окне…");
         }
         bool control;
         { QReadLocker lock(&m_Computer->lock); control = m_Computer->beamControl; }
@@ -1151,6 +1194,10 @@ void Session::beamBarActivate(int index)
     switch (button.action) {
     case BeamBar::ActionOpen: beamShowBar(true); return;
     case BeamBar::ActionClose: beamHideBar(); return;
+    case BeamBar::ActionWindowMenu:
+        m_BeamWindowMenu = !m_BeamWindowMenu; m_BeamBarScrollRow = 0; beamRenderBar(); return;
+    case BeamBar::ActionOpenWindow:
+        beamOpenDisplayWindow(button.targetAppId); return;
     case BeamBar::ActionToggleMode: beamToggleViewOnly(); beamRenderBar(); return;
     case BeamBar::ActionStats:
         m_OverlayManager.setOverlayState(Overlay::OverlayDebug,
@@ -1172,6 +1219,36 @@ void Session::beamBarActivate(int index)
     }
     default: beamHideBar(); beamSwitchToApp(button.action, button.label); return;
     }
+}
+
+void Session::beamOpenDisplayWindow(int appId)
+{
+    if (m_BeamChannel.isEmpty()) { beamShowMessage("Обновите сервер для независимых окон"); return; }
+    const auto displays = beamDisplays();
+    const auto it = std::find_if(displays.begin(), displays.end(), [appId](const NvApp& app) { return app.id == appId && !app.beamVirtual; });
+    if (it == displays.end()) { beamShowMessage("Экран больше недоступен"); return; }
+    QProcess worker;
+    worker.setProgram(QCoreApplication::applicationFilePath());
+    worker.setWorkingDirectory(QDir::currentPath()); // Preserve the same portable profile, if used.
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("BEAM_AUXILIARY_WINDOW", "1");
+    QString host;
+    { QReadLocker lock(&m_Computer->lock); host = m_Computer->uuid; }
+    environment.insert("BEAM_AUXILIARY_HOST", host);
+    worker.setProcessEnvironment(environment);
+    QStringList args {"stream", host, it->name,
+        "--display-mode", "windowed", "--no-quit-after", "--no-background-gamepad",
+        "--resolution", QString("%1x%2").arg(m_StreamConfig.width).arg(m_StreamConfig.height),
+        "--fps", QString::number(m_StreamConfig.fps), "--bitrate", QString::number(m_StreamConfig.bitrate)};
+    args << (m_Preferences->enableVsync ? "--vsync" : "--no-vsync")
+         << (m_Preferences->framePacing ? "--frame-pacing" : "--no-frame-pacing")
+         << (m_Preferences->enableHdr ? "--hdr" : "--no-hdr")
+         << (m_Preferences->enableYUV444 ? "--yuv444" : "--no-yuv444");
+    if (m_BeamViewOnly) args << "--view-only";
+    worker.setArguments(args);
+    if (!worker.startDetached()) { beamShowMessage("Не удалось открыть окно экрана"); return; }
+    beamHideBar();
+    beamShowMessage("Открываю второй экран · звук в новом окне выключен");
 }
 
 bool Session::beamBarHandleEvent(const SDL_Event& event)
@@ -1208,6 +1285,17 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
     }
     // Handle complete gestures locally, including releases after the menu closed.
     if (m_BeamOverlayInput.consumeTail(event)) return true;
+    // F-key display shortcuts must stay in this window, rather than switching
+    // the legacy shared capture used by a different Moonlight connection.
+    if (!m_BeamChannel.isEmpty() && event.type == SDL_KEYDOWN && !event.key.repeat &&
+        ((event.key.keysym.scancode >= SDL_SCANCODE_F1 && event.key.keysym.scancode <= SDL_SCANCODE_F12) ||
+         event.key.keysym.scancode == SDL_SCANCODE_F13) &&
+        (event.key.keysym.mod & KMOD_CTRL) && (event.key.keysym.mod & KMOD_ALT) && (event.key.keysym.mod & KMOD_SHIFT)) {
+        m_BeamOverlayInput.remember(event);
+        m_InputHandler->raiseAllKeys();
+        beamSwitchDisplay(event.key.keysym.scancode == SDL_SCANCODE_F13 ? 13 : event.key.keysym.scancode - SDL_SCANCODE_F1 + 1);
+        return true;
+    }
     auto inBar = [this](int x, int y) {
         return x >= m_BeamBarRect.x && x < m_BeamBarRect.x + m_BeamBarRect.w &&
                y >= m_BeamBarRect.y && y < m_BeamBarRect.y + m_BeamBarRect.h;
@@ -1272,7 +1360,14 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
                 beamHideBar();
             }
             else if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_9) {
-                beamHideBar(); beamSwitchDisplay(key - SDL_SCANCODE_1 + 1);
+                const int number = key - SDL_SCANCODE_1 + 1;
+                if (m_BeamWindowMenu) {
+                    for (const auto &display : beamDisplays()) {
+                        if (!display.beamVirtual && display.beamNumber == number && display.id != m_BeamDisplayAppId) {
+                            beamOpenDisplayWindow(display.id); break;
+                        }
+                    }
+                } else { beamHideBar(); beamSwitchDisplay(number); }
             }
             else if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE) beamBarActivate(m_BeamBarHover);
             else if (key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_UP || key == SDL_SCANCODE_TAB) {
@@ -2324,7 +2419,7 @@ bool Session::startConnectionAsync()
     QElapsedTimer connectionTimer; connectionTimer.start();
     // The UI should have ensured the old game was already quit
     // if we decide to stream a different game.
-    Q_ASSERT(m_Computer->currentGameId == 0 ||
+    Q_ASSERT(m_Computer->isBeamServer || m_Computer->currentGameId == 0 ||
              m_Computer->currentGameId == m_App.id);
 
     bool enableGameOptimizations;
@@ -2354,6 +2449,7 @@ bool Session::startConnectionAsync()
 
     try {
         NvHTTP http(m_Computer);
+        http.setBeamChannel(m_BeamChannel);
         http.startApp(m_Computer->isBeamServer || m_Computer->currentGameId == 0 ? "launch" : "resume",
                       m_Computer->isNvidiaServerSoftware,
                       m_App.id, &m_StreamConfig,
@@ -2510,6 +2606,7 @@ void Session::start()
     // Initialize the gamepad code with our preferences
     // NB: m_InputHandler must be initialize before starting the connection.
     m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height);
+    if (!m_BeamChannel.isEmpty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "0");
     m_InputHandler->setViewOnly(m_BeamViewOnly);
 
     // Beam: as they are before LiStartConnection() fills them in, for starting the

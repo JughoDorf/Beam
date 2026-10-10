@@ -192,6 +192,7 @@ public:
     // Beam: switch the captured display during a stream (appId from the app list)
     void
     beamSwitchDisplay(int appId);
+    void setBeamChannel(const QString& channel) { m_BeamChannel = channel; }
     void setCancelableRequests(bool enabled) { m_CancelableRequests = enabled; }
 
     // Beam: turn control on or off for this client's streams
@@ -244,5 +245,6 @@ private:
     bool m_UseTrueUid;
     bool m_TrustOnFirstUse = false;
     bool m_CancelableRequests = false;
+    QString m_BeamChannel;
     QSslCertificate m_LastPeerCert;
 };

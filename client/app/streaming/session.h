@@ -127,6 +127,7 @@ public:
     }
 
     bool beamStretchEnabled() const { return m_BeamStretch; }
+    QString beamChannel() const { return m_BeamChannel; }
     uint32_t beamGeneration() const { return m_BeamGeneration; }
 
     Overlay::OverlayManager& getOverlayManager()
@@ -323,6 +324,7 @@ private:
     void beamFinishDisplaySwitch();
     void beamStopDisplaySwitch();
     void beamRefreshCurrentDisplay();
+    void beamOpenDisplayWindow(int appId);
     float beamUiScale();
     QVector<NvApp> beamDisplays();
 
@@ -333,6 +335,8 @@ private:
     bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
+    bool m_BeamWindowMenu = false;
+    QString m_BeamChannel;
     bool m_BeamStretch = false; // Immutable while the renderer/input threads run.
     bool m_BeamLauncherHidden = false;
     int m_BeamBarScrollRow = 0;

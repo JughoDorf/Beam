@@ -604,6 +604,15 @@ namespace rtsp_stream {
       clear();
     }
 
+    std::vector<std::shared_ptr<stream::session_t>> find_sessions(std::string_view uuid) {
+      auto lg = _session_slots.lock();
+      std::vector<std::shared_ptr<stream::session_t>> sessions;
+      for (const auto &slot : *_session_slots) {
+        if (slot && stream::session::uuid_match(*slot, uuid)) sessions.push_back(slot);
+      }
+      return sessions;
+    }
+
     std::shared_ptr<stream::session_t>
     find_session(const std::string_view& uuid) {
       auto lg = _session_slots.lock();
@@ -643,6 +652,10 @@ namespace rtsp_stream {
 
   rtsp_server_t server {};
 
+  bool launch_session_pending() {
+    return bool(server.launch_event.view(0s));
+  }
+
   void launch_session_raise(std::shared_ptr<launch_session_t> launch_session) {
     server.session_raise(std::move(launch_session));
   }
@@ -660,6 +673,17 @@ namespace rtsp_stream {
 
   std::shared_ptr<stream::session_t> find_session(const std::string_view& uuid) {
     return server.find_session(uuid);
+  }
+
+  std::vector<std::shared_ptr<stream::session_t>> find_sessions(std::string_view uuid) {
+    return server.find_sessions(uuid);
+  }
+
+  std::shared_ptr<stream::session_t> find_channel_session(std::string_view uuid, std::string_view channel) {
+    for (const auto &session : find_sessions(uuid)) {
+      if (stream::session::channel_match(*session, channel)) return session;
+    }
+    return {};
   }
 
   std::list<std::string> get_all_session_uuids() {
@@ -1046,6 +1070,7 @@ namespace rtsp_stream {
       }
 
       config.monitor.input_only = session.input_only;
+      config.monitor.beam_target = session.beam_target;
 
       configuredBitrateKbps = util::from_view(args.at("x-ml-video.configuredBitrateKbps"sv));
 

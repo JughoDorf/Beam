@@ -226,6 +226,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->isBeamServer = !NvHTTP::getXmlString(serverInfo, "BeamServer").isEmpty();
     this->beamUser = NvHTTP::getXmlString(serverInfo, "BeamUser");
     this->beamControl = NvHTTP::getXmlString(serverInfo, "BeamControl") != "0";
+    this->beamIndependentDisplays = NvHTTP::getXmlString(serverInfo, "BeamIndependentDisplays") == "1";
     this->beamPreviewSupported = NvHTTP::getXmlString(serverInfo, "BeamPreviewSupported") == "1";
     const auto sessions = NvHTTP::getXmlString(serverInfo, "BeamActiveSessions");
     this->beamActiveSessions = sessions.isEmpty() ? -1 : sessions.toInt();
@@ -582,6 +583,7 @@ bool NvComputer::update(const NvComputer& that, bool* pingChanged)
     ASSIGN_IF_CHANGED(isBeamServer);
     ASSIGN_IF_CHANGED(beamUser);
     ASSIGN_IF_CHANGED(beamControl);
+    ASSIGN_IF_CHANGED(beamIndependentDisplays);
     // The ping differs on almost every poll: the polling thread refreshes only its label
     if (this->beamPingMs != that.beamPingMs) {
         this->beamPingMs = that.beamPingMs;

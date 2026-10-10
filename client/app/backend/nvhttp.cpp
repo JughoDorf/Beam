@@ -633,6 +633,7 @@ NvHTTP::openConnection(QUrl baseUrl,
     // Use a placeholder UID for GFE allow them to quit games for each other.
     url.setQuery("uniqueid=" + (m_UseTrueUid ? IdentityManager::get()->getUniqueId() : "0123456789ABCDEF") +
                  "&uuid=" + QUuid::createUuid().toRfc4122().toHex() +
+                 (m_BeamChannel.isEmpty() ? QString() : "&beamchannel=" + QString::fromLatin1(QUrl::toPercentEncoding(m_BeamChannel))) +
                  ((arguments != nullptr) ? ("&" + arguments) : ""));
 
     QNetworkRequest request(url);

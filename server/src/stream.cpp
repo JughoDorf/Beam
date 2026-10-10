@@ -422,6 +422,7 @@ namespace stream {
     std::string connection_label;  ///< Immutable account/device label captured at launch.
     std::string beam_user;
     bool beam_moonlight = false;
+    std::string beam_channel;
     bool beam_notification_silent = false;
     std::atomic<crypto::PERM> permission {crypto::PERM::_no};  ///< Effective session rights shared with HTTP handlers.
     std::atomic<bool> beam_view_only {false};  ///< Client-requested view-only restriction.
@@ -2070,6 +2071,14 @@ namespace stream {
       return session.device_uuid;
     }
 
+    bool channel_match(const session_t &session, std::string_view channel) {
+      return session.beam_channel == channel;
+    }
+
+    std::shared_ptr<beam::screens::capture_target_t> capture_target(const session_t &session) {
+      return session.config.monitor.beam_target;
+    }
+
     bool uuid_match(const session_t &session, const std::string_view& uuid) {
       return session.device_uuid == uuid;
     }
@@ -2284,6 +2293,7 @@ namespace stream {
       session->connection_label = beam::connections::label(launch_session.beam_user, launch_session.device_name);
       session->beam_user = launch_session.beam_user;
       session->beam_moonlight = launch_session.beam_moonlight;
+      session->beam_channel = launch_session.beam_channel;
       if (const auto user = beam::users::find(session->beam_user)) session->beam_notification_silent = user->silent;
       session->beam_view_only.store(launch_session.beam_view_only);
       session->permission.store(beam::access::effective_permissions(launch_session.perm, launch_session.beam_view_only));
