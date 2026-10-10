@@ -9,6 +9,10 @@ production `app/gui` directory and supports `QT_QPA_PLATFORM=offscreen`.
 
 * `screen_switch`: one request in flight, latest queued monitor, return to the
   original monitor, duplicate choice, failure and closing.
+* `clipboard.cpp`: compile with C++17 (no Qt/SDL dependency). Production retry
+  state with a scripted clipboard: frames/input can be dispatched between attempts,
+  ten-attempt bounds, echo suppression, focus/disable cancellation, stale HTTP
+  replies and tick rollover. It never reads or changes the Windows clipboard.
 * `cancellation`: real loopback HTTP stalled for a physical switch; interruption
   finishes without waiting the normal five-second deadline. Other NvHTTP requests
   retain their normal behavior. Fixtures use no real account or certificate.
@@ -25,6 +29,9 @@ production `app/gui` directory and supports `QT_QPA_PLATFORM=offscreen`.
   combinations, then alternate 80 full menu renders per implementation/DPI.
   Only the font provider is substituted; no window, network or remote input is
   created. This measures CPU menu rendering, not stream FPS or WAN latency.
+  Also checks that the closed launcher loads no menu font and can retain its
+  texture until hover, size or expansion changes. Session forces an upload after
+  renderer recreation and window resize; hiding/showing restores the image.
 
 Hardware acceptance still requires a server with several physical monitors.
 Connect, select 2 → 3 → 1 quickly, and verify the final image is monitor 1 without

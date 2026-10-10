@@ -91,8 +91,7 @@ void fillRoundedRect(SDL_Surface* surface, const SDL_Rect& rect, int radius, Rgb
 }
 
 BeamBar::BeamBar()
-    : m_FontData(Overlay::OverlayManager::readUiFontData()),
-      m_Font(nullptr),
+    : m_Font(nullptr),
       m_FontSize(0),
       m_Icon(256, 256, QImage::Format_ARGB32_Premultiplied)
 {
@@ -129,6 +128,10 @@ TTF_Font* BeamBar::fontFor(float scale)
         m_Font = nullptr;
     }
     if (m_FontData.isEmpty()) {
+        // The launcher has no text. Load the menu font only on first expansion.
+        m_FontData = Overlay::OverlayManager::readUiFontData();
+    }
+    if (m_FontData.isEmpty()) {
         return nullptr;
     }
 
@@ -156,6 +159,11 @@ int BeamBar::launcherSize(float scale, int maxWidth, int maxHeight)
     const float fitted = SDL_max(0.5f, SDL_min(scale,
         SDL_min(maxWidth / 300.0f, maxHeight / 220.0f)));
     return SDL_min(SDL_min(maxWidth, maxHeight), (int)std::lround(48 * fitted));
+}
+
+bool BeamBar::launcherUnchanged(int size, int hoverIndex) const
+{
+    return size > 0 && m_LastLauncherSize == size && m_LastLauncherHovered == (hoverIndex == 0);
 }
 
 SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float scale,
@@ -206,8 +214,11 @@ SDL_Surface* BeamBar::render(QVector<Button>& buttons, int hoverIndex, float sca
                 pixels[x] = (pixels[x] & 0xFFFFFF) | (alpha << 24);
             }
         }
+        m_LastLauncherSize = width;
+        m_LastLauncherHovered = hoverIndex == 0;
         return surface;
     }
+    m_LastLauncherSize = 0;
     TTF_Font* font = fontFor(scale);
     if (font == nullptr) {
         SDL_FreeSurface(surface);

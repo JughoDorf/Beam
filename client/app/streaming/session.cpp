@@ -39,6 +39,24 @@
 
 static std::atomic<uint32_t> beamSessionGeneration {0};
 
+struct BeamClipboardReply
+{
+    BeamClipboardSync<QString>::Serial serial;
+    QString text;
+    bool sent;
+};
+
+static void pushBeamClipboardReply(uint32_t generation, BeamClipboardSync<QString>::Serial serial,
+                                   const QString& text, bool sent)
+{
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_BEAM_CLIPBOARD;
+    event.user.data1 = new BeamClipboardReply{serial, text, sent};
+    event.user.data2 = (void*)(uintptr_t)generation;
+    if (SDL_PushEvent(&event) != 1) delete static_cast<BeamClipboardReply*>(event.user.data1);
+}
+
 
 #include <openssl/rand.h>
 
@@ -802,34 +820,13 @@ bool Session::beamClipboardEnabled() const
 // Called on the main thread when the stream window gets the focus
 void Session::beamClipboardToHost()
 {
-    if (!beamClipboardEnabled() || !SDL_HasClipboardText()) {
+    if (!beamClipboardEnabled()) {
         return;
     }
-    // Clipboard viewers open the clipboard for a moment after every change; SDL gives
-    // up at once and returns an empty text then
-    QString text;
-    for (int attempt = 0; attempt < 10 && text.isEmpty(); attempt++) {
-        if (attempt > 0) {
-            SDL_Delay(20);
-        }
-        char* raw = SDL_GetClipboardText();
-        text = QString::fromUtf8(raw != nullptr ? raw : "");
-        SDL_free(raw);
-    }
-    // Unchanged since the last exchange, or too long for the server
-    if (text.isEmpty() || text == m_BeamClipboardSynced || text.size() > 2 * 1024 * 1024) {
-        return;
-    }
-    // Counts as sent once the server confirms (a refusal leaves it for the next focus)
-    m_BeamClipboardSending = text;
-
-    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [text](NvHTTP& http) {
-        http.beamSetClipboard(text);
-        SDL_Event event = {};
-        event.type = SDL_USEREVENT;
-        event.user.code = SDL_CODE_BEAM_CLIPBOARD;
-        SDL_PushEvent(&event);
-    }, QString(), true));
+    // Focus returned even if the local clipboard is empty: discard the older GET.
+    m_BeamClipboard.cancel();
+    if (!SDL_HasClipboardText()) return;
+    m_BeamClipboard.requestLocal(SDL_GetTicks());
 }
 
 // Called on the main thread when the stream window loses the focus
@@ -838,51 +835,44 @@ void Session::beamClipboardFromHost()
     if (!beamClipboardEnabled()) {
         return;
     }
-    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [](NvHTTP& http) {
+    const auto serial = m_BeamClipboard.requestRemote();
+    QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [generation=m_BeamGeneration, serial](NvHTTP& http) {
         QString text;
         if (!http.beamGetClipboard(text)) {
             return;
         }
-        SDL_Event event = {};
-        event.type = SDL_USEREVENT;
-        event.user.code = SDL_CODE_BEAM_CLIPBOARD;
-        event.user.data1 = new QString(text);
-        if (SDL_PushEvent(&event) != 1) {
-            delete (QString*)event.user.data1;
-        }
+        pushBeamClipboardReply(generation, serial, text, false);
     }, QString(), true));
 }
 
-// On the main thread: the server's text to put here, or nullptr after sending ours
-void Session::beamClipboardArrived(QString* text)
+// SDL clipboard calls stay on the main thread; retry waits return to the event loop.
+void Session::beamPollClipboard()
 {
-    if (text == nullptr) {
-        m_BeamClipboardSynced = m_BeamClipboardSending;
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard to the host (%d characters)", (int)m_BeamClipboardSynced.size());
+    if (!beamClipboardEnabled()) {
+        m_BeamClipboard.cancel();
         return;
     }
-    // Turned off (or view only) meanwhile, or nothing new on the server (what was
-    // exchanged last is there: no echo of our own text)
-    if (!beamClipboardEnabled() || *text == m_BeamClipboardSynced) {
-        delete text;
-        return;
+    const auto result = m_BeamClipboard.poll(SDL_GetTicks(), [] {
+        char* raw = SDL_GetClipboardText();
+        QString text = QString::fromUtf8(raw != nullptr ? raw : "");
+        SDL_free(raw);
+        return text;
+    }, [](const QString& text) {
+        return SDL_SetClipboardText(text.toUtf8().constData()) == 0;
+    }, [this](BeamClipboardSync<QString>::Serial serial, const QString& text) {
+        // An oversized value is rejected once, rather than read again on each retry.
+        if (text.size() > 2 * 1024 * 1024) return;
+        QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [generation=m_BeamGeneration, serial, text](NvHTTP& http) {
+            http.beamSetClipboard(text);
+            pushBeamClipboardReply(generation, serial, text, true);
+        }, QString(), true));
+    });
+    if (result == BeamClipboardSync<QString>::Result::Written) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard from the host set");
     }
-    const QByteArray utf8 = text->toUtf8();
-    bool set = false;
-    for (int attempt = 0; attempt < 10 && !set; attempt++) {
-        if (attempt > 0) {
-            SDL_Delay(20);
-        }
-        set = SDL_SetClipboardText(utf8.constData()) == 0;
-    }
-    if (set) {
-        m_BeamClipboardSynced = *text;
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard from the host (%d characters)", (int)text->size());
-    }
-    else {
+    else if (result == BeamClipboardSync<QString>::Result::WriteFailed) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Beam: clipboard from the host not set: %s", SDL_GetError());
     }
-    delete text;
 }
 
 // Beam: tell the event loop which display is streamed now
@@ -1087,15 +1077,29 @@ void Session::beamHideBar(bool restoreCapture)
     else m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, nullptr);
 }
 
-void Session::beamRenderBar()
+void Session::beamRenderBar(bool force)
 {
-    if (m_BeamBar == nullptr) m_BeamBar = new BeamBar();
     if (!m_BeamBarShown && m_BeamLauncherHidden) {
         m_BeamBarRect = {};
         m_BeamBarButtons.clear();
-        m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, nullptr);
+        if (m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar))
+            m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, nullptr);
         return;
     }
+    int windowWidth, windowHeight;
+    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+    if (windowWidth < 64 || windowHeight < 64) return;
+    const float scale = beamUiScale();
+    const int buttonSize = BeamBar::launcherSize(scale, windowWidth, windowHeight);
+    m_BeamOverlayDrag.constrain(windowWidth, windowHeight, buttonSize);
+    if (!force && !m_BeamBarShown && m_BeamBar != nullptr &&
+        m_BeamBar->launcherUnchanged(buttonSize, m_BeamBarHover) &&
+        m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar)) {
+        m_BeamBarRect = {m_BeamOverlayDrag.position.x, m_BeamOverlayDrag.position.y, buttonSize, buttonSize};
+        m_OverlayManager.setBeamPosition(m_BeamOverlayDrag.position);
+        return;
+    }
+    if (m_BeamBar == nullptr) m_BeamBar = new BeamBar();
     QVector<BeamBar::Button> buttons;
     auto add = [&](int action, const QString& label, bool active = false, bool enabled = true) {
         BeamBar::Button b;
@@ -1126,16 +1130,11 @@ void Session::beamRenderBar()
         add(BeamBar::ActionHide, m_BeamLauncherHidden ? "Показывать кнопку Beam" : "Скрыть кнопку Beam");
         add(BeamBar::ActionDisconnect, "Отключиться");
     }
-    int windowWidth, windowHeight;
-    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
-    if (windowWidth < 64 || windowHeight < 64) return;
     const QString subtitle = QString("%1 × %2 · запрос %3 FPS").arg(m_StreamConfig.width)
                                 .arg(m_StreamConfig.height).arg(m_StreamConfig.fps);
-    SDL_Surface* surface = m_BeamBar->render(buttons, m_BeamBarHover, beamUiScale(),
+    SDL_Surface* surface = m_BeamBar->render(buttons, m_BeamBarHover, scale,
         windowWidth, windowHeight, subtitle, m_BeamBarShown, m_BeamBarScrollRow);
     if (surface == nullptr) return;
-    const int buttonSize = BeamBar::launcherSize(beamUiScale(), windowWidth, windowHeight);
-    m_BeamOverlayDrag.constrain(windowWidth, windowHeight, buttonSize);
     const SDL_Point position = m_BeamBarShown
         ? m_BeamOverlayDrag.menuPosition(windowWidth, windowHeight, surface->w, surface->h, buttonSize)
         : m_BeamOverlayDrag.position;
@@ -1297,8 +1296,8 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
             SDL_CaptureMouse(SDL_FALSE);
             beamHideBar(false);
         }
-        else if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-                 event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) beamRenderBar();
+        else if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) beamRenderBar(true);
+        else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) beamRenderBar();
         return false;
     }
     return false;
@@ -1331,6 +1330,8 @@ Session::~Session()
 
 bool Session::initialize(QQuickWindow* qtWindow)
 {
+    QElapsedTimer preparationTimer;
+    preparationTimer.start();
     m_QtWindow = qtWindow;
 
 #ifdef Q_OS_DARWIN
@@ -1668,7 +1669,9 @@ bool Session::initialize(QQuickWindow* qtWindow)
 
     // Check for validation errors/warnings and emit
     // signals for them, if appropriate
+    const qint64 validationStart = preparationTimer.elapsed();
     bool ret = validateLaunch(testWindow);
+    const qint64 validationEnd = preparationTimer.elapsed();
 
     if (ret) {
         // Video format is now locked in
@@ -1680,6 +1683,12 @@ bool Session::initialize(QQuickWindow* qtWindow)
     }
 
     SDL_DestroyWindow(testWindow);
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Beam: preparation %lld ms (codec selection %lld, validation %lld, decoder properties/cleanup %lld), success %d",
+                (long long)preparationTimer.elapsed(), (long long)validationStart,
+                (long long)(validationEnd - validationStart),
+                (long long)(preparationTimer.elapsed() - validationEnd), ret);
 
     if (!ret) {
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -2731,6 +2740,7 @@ void Session::exec()
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
     for (;;) {
+        beamPollClipboard();
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
@@ -2741,7 +2751,7 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, 1000)) {
+        if (!SDL_WaitEventTimeout(&event, m_BeamClipboard.waitMs(SDL_GetTicks(), 1000))) {
             presence.runCallbacks();
             continue;
         }
@@ -2849,9 +2859,15 @@ void Session::exec()
                     m_BeamMessageTimer = 0;
                 }
                 break;
-            case SDL_CODE_BEAM_CLIPBOARD:
-                beamClipboardArrived((QString*)event.user.data1);
+            case SDL_CODE_BEAM_CLIPBOARD: {
+                auto reply = static_cast<BeamClipboardReply*>(event.user.data1);
+                if ((uint32_t)(uintptr_t)event.user.data2 == m_BeamGeneration && beamClipboardEnabled()) {
+                    if (reply->sent) m_BeamClipboard.acknowledged(reply->serial, reply->text);
+                    else m_BeamClipboard.remoteArrived(reply->serial, reply->text, SDL_GetTicks());
+                }
+                delete reply;
                 break;
+            }
             case SDL_CODE_GAMECONTROLLER_RUMBLE:
                 m_InputHandler->rumble((uint16_t)(uintptr_t)event.user.data1,
                                        (uint16_t)((uintptr_t)event.user.data2 >> 16),
@@ -3091,7 +3107,7 @@ void Session::exec()
             }
 
             // Re-upload the local menu/launcher to a recreated rendering device.
-            beamRenderBar();
+            beamRenderBar(true);
 
             // Request an IDR frame to complete the reset
             LiRequestIdrFrame();
@@ -3189,6 +3205,7 @@ DispatchDeferredCleanup:
     // Beam: a reconnect for another screen may still be running
     beamStopRestream();
     beamStopDisplaySwitch();
+    m_BeamClipboard.cancel();
     if (m_BeamMessageTimer) { SDL_RemoveTimer(m_BeamMessageTimer); m_BeamMessageTimer = 0; }
 
     // Switch back to synchronous logging mode

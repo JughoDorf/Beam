@@ -239,6 +239,7 @@ HEADERS += \
     streaming/input/input.h \
     streaming/session.h \
     streaming/beambar.h \
+    streaming/beamclipboardsync.h \
     streaming/beamoverlayinput.h \
     streaming/beamoverlaydrag.h \
     streaming/audio/renderers/renderer.h \

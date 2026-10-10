@@ -18,6 +18,7 @@
 #include "beamscreenswitch.h"
 #include "backend/nvhttp.h"
 #include "beambar.h"
+#include "beamclipboardsync.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -314,7 +315,7 @@ private:
     bool beamBarHandleEvent(const SDL_Event& event);
     void beamShowBar(bool pinned);
     void beamHideBar(bool restoreCapture = true);
-    void beamRenderBar();
+    void beamRenderBar(bool force = false);
     void beamBarActivate(int index);
     void beamSwitchToApp(int appId, const QString& label);
     void beamStartDisplaySwitch(int appId, const QString& label);
@@ -358,17 +359,13 @@ private:
     // second start needs them as they were before the first
     DECODER_RENDERER_CALLBACKS m_BeamVideoCallbacks;
     AUDIO_RENDERER_CALLBACKS m_BeamAudioCallbacks;
-    // Unstable network (VPN) profile for this stream: smaller video packets, an audio
-    // jitter buffer and a deeper decode queue here, even pacing on the server
-
     // Beam: shared clipboard. The text goes to the server when the stream window gets
     // the focus, the server's comes here when the window loses it.
     bool beamClipboardEnabled() const;
     void beamClipboardToHost();
     void beamClipboardFromHost();
-    void beamClipboardArrived(QString* text);
-    QString m_BeamClipboardSynced;   // text both sides have (sent or received last)
-    QString m_BeamClipboardSending;  // text on its way to the server
+    void beamPollClipboard();
+    BeamClipboardSync<QString> m_BeamClipboard;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

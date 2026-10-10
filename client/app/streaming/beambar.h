@@ -48,6 +48,10 @@ public:
     static int visibleRows(float scale, int maxHeight);
     static int launcherSize(float scale, int maxWidth, int maxHeight);
 
+    /** A closed launcher depends only on its pixel size and hover opacity.
+     * Its existing renderer texture can be kept when both are unchanged. */
+    bool launcherUnchanged(int size, int hoverIndex) const;
+
     // Index of the button at a point relative to the bar, or -1
     static int hitTest(const QVector<Button>& buttons, int x, int y);
 
@@ -58,4 +62,6 @@ private:
     TTF_Font* m_Font;
     int m_FontSize;
     QImage m_Icon;
+    int m_LastLauncherSize = 0;
+    bool m_LastLauncherHovered = false;
 };

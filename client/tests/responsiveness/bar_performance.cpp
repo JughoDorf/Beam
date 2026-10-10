@@ -10,7 +10,9 @@
 #include <cstdlib>
 #include <cstring>
 
+static int fontReads = 0;
 QByteArray Overlay::OverlayManager::readUiFontData() {
+    ++fontReads;
     QFile file("C:/Windows/Fonts/seguisb.ttf");
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
@@ -25,7 +27,22 @@ template<class Bar> static QVector<typename Bar::Button> buttons() {
     return result;
 }
 int main(int argc, char** argv) {
-    QCoreApplication app(argc, argv); BeamBar current; BeamBarBaseline baseline;
+    QCoreApplication app(argc, argv); BeamBar current;
+    require(fontReads == 0, "launcher construction does not load menu font");
+    auto launcher = buttons<BeamBar>();
+    int launcherRow = 0;
+    auto surface = current.render(launcher, -1, 1, 900, 600, "ignored", false, launcherRow);
+    require(surface && fontReads == 0 && current.launcherUnchanged(48, -1), "launcher is font-free and reusable");
+    require(current.launcherUnchanged(48, 9), "non-hover states share the same opacity");
+    require(!current.launcherUnchanged(48, 0) && !current.launcherUnchanged(72, -1), "hover and DPI change require update");
+    SDL_FreeSurface(surface);
+    surface = current.render(launcher, 0, 1, 900, 600, "ignored", false, launcherRow);
+    require(surface && current.launcherUnchanged(48, 0), "hover updates cached opacity");
+    SDL_FreeSurface(surface);
+    surface = current.render(launcher, -1, 1, 900, 600, "menu", true, launcherRow);
+    require(surface && fontReads == 1 && !current.launcherUnchanged(48, 0), "menu invalidates launcher and loads font once");
+    SDL_FreeSurface(surface);
+    BeamBarBaseline baseline;
     auto a = buttons<BeamBar>();
     auto b = buttons<BeamBarBaseline>();
     int cases = 0;
