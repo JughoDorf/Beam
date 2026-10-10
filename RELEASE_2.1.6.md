@@ -45,3 +45,31 @@ menu was not automated (it would inject keys into the desktop). The complete fre
 remote PC reported with two-way sessions is still unexplained; this release does not claim to
 fix it — the read-only diagnostics package is still needed. Local test artifacts only: the
 website and public releases are not updated.
+
+## Server 2.1.3 and BeamSetup 2.1.6 — tidier web panel and one installer for everything
+
+Web panel: one page header matching the menu; a sticky save bar in Settings (unsaved changes,
+the server's refusal reason, saved/apply state, a warning before leaving); tabs reachable by
+link; checkboxes show the description under the label and the default as a quiet note;
+Diagnostics as a grid with a readable log (last 3000 lines, updated only when it changes,
+no polling in a hidden tab, follows the end); users as cards and settings tabs as one
+scrolling strip on phones (no horizontal scroll at 375 px); welcome and login as one Beam
+card. 214 machine-translated Russian strings rewritten, 32 missing ones added, exclusion
+errors in Russian. Capture, encoders and the stream path are unchanged.
+
+BeamSetup-2.1.6.exe is one wizard for the server (2.1.3), the client (2.1.6) and the EasyTier
+module. It carries BeamServerSetup-2.1.3.exe and BeamClientSetup-2.1.6.exe byte for byte and
+runs them silently with the chosen options, so installs, updates, settings and the two
+uninstall entries behave exactly as with the separate installers, which are still published.
+The admin password is entered once and handed to the server installer in a temporary file
+(read once, deleted), never on a command line. New optional server-installer switches:
+/NOAUTOSTART /NOGAMEPAD /NOVIRTUAL /EASYTIER /NOEASYTIER /ADMINPASSWORDFILE=.
+
+Validation: web UI checked in both themes at 1280 px and 375 px, save-bar states and the
+server-side refusal on a disposable loopback server; node web tests 40/40; API check on
+server 2.1.3 (401 anonymous, six invalid values refused, config intact); switch parsing and
+password hand-over tested with a user-rights test build that installs nothing (8/8, including
+a quoted path with spaces and Cyrillic); package check 762/762 (payloads equal the stage and
+the tested binaries, inner installers byte-identical, no private files). A look-only preview
+of the wizard was captured page by page. The real install through BeamSetup was not run here
+(installers are never started on this PC) and needs a check on the owner's computer.

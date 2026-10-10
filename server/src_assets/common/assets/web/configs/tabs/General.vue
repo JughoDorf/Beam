@@ -142,17 +142,17 @@ onMounted(() => {
             ></Checkbox>
           </td>
           <td class="text-end">
-            <button class="btn btn-danger me-2" @click="removeCmd(cmds[type], i)">
+            <button class="btn btn-outline-danger me-2" title="Удалить" aria-label="Удалить" @click="removeCmd(cmds[type], i)">
               <i class="fas fa-trash"></i>
             </button>
-            <button class="btn btn-success" @click="addCmd(cmds[type], prepCmdTemplate, i)">
+            <button class="btn btn-outline-primary" title="Добавить после" aria-label="Добавить после" @click="addCmd(cmds[type], prepCmdTemplate, i)">
               <i class="fas fa-plus"></i>
             </button>
           </td>
         </tr>
         </tbody>
       </table>
-      <button class="ms-0 mt-2 btn btn-success" style="margin: 0 auto" @click="addCmd(cmds[type], prepCmdTemplate, -1)">
+      <button class="ms-0 mt-2 btn btn-outline-primary" @click="addCmd(cmds[type], prepCmdTemplate, -1)">
         &plus; {{ $t('config.add') }}
       </button>
     </div>
@@ -187,17 +187,17 @@ onMounted(() => {
             </div>
           </td>
           <td class="text-end">
-            <button class="btn btn-danger me-2" @click="removeCmd(serverCmd, i)">
+            <button class="btn btn-outline-danger me-2" title="Удалить" aria-label="Удалить" @click="removeCmd(serverCmd, i)">
               <i class="fas fa-trash"></i>
             </button>
-            <button class="btn btn-success" @click="addCmd(serverCmd, serverCmdTemplate, i)">
+            <button class="btn btn-outline-primary" title="Добавить после" aria-label="Добавить после" @click="addCmd(serverCmd, serverCmdTemplate, i)">
               <i class="fas fa-plus"></i>
             </button>
           </td>
         </tr>
         </tbody>
       </table>
-      <button class="ms-0 mt-2 btn btn-success" style="margin: 0 auto" @click="addCmd(serverCmd, serverCmdTemplate, -1)">
+      <button class="ms-0 mt-2 btn btn-outline-primary" @click="addCmd(serverCmd, serverCmdTemplate, -1)">
         &plus; {{ $t('config.add') }}
       </button>
     </div>

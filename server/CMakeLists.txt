@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 # todo - set this conditionally
 
 # Beam: the Beam remote desktop server, built on Beam (itself a fork of Sunshine)
-project(Beam VERSION 2.1.2
+project(Beam VERSION 2.1.3
         DESCRIPTION "Beam remote desktop server"
         HOMEPAGE_URL "")
 

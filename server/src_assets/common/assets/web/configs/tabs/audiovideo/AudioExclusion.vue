@@ -43,8 +43,8 @@ onMounted(refresh)
         <option value="Telegram.exe">Telegram</option>
         <option v-for="app in applications" :key="app" :value="app" />
       </datalist>
-      <button type="button" class="btn btn-secondary" @click="refresh">Обновить список</button>
-      <button type="button" class="btn btn-secondary" :disabled="!props.config.beam_audio_exclude_app" @click="choose('')">Выключить</button>
+      <button type="button" class="btn btn-outline-secondary" @click="refresh">Обновить список</button>
+      <button type="button" class="btn btn-outline-secondary" :disabled="!props.config.beam_audio_exclude_app" @click="choose('')">Выключить</button>
     </div>
     <p v-if="!valid" class="text-danger mt-2 mb-0">Укажите только имя файла программы, например Discord.exe — без пути и символов / \ : ; = # " &lt; &gt; | * ?</p>
     <div v-if="available" class="d-flex flex-wrap gap-2 mt-2 align-items-center">

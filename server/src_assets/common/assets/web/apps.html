@@ -85,12 +85,11 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <div class="container">
-    <div class="my-4" v-if="!showEditForm">
-        <h1>{{ $t('apps.applications_title') }}</h1>
-        <div>{{ $t('apps.applications_desc') }}</div>
-        <div>{{ $t('apps.applications_reorder_desc') }}</div>
-        <div class="pre-wrap">{{ $t('apps.applications_tips') }}</div>
-    </div>
+    <header class="beam-page-head" v-if="!showEditForm">
+      <div><h1>{{ $t('apps.applications_title') }}</h1>
+        <p>{{ $t('apps.applications_desc') }} {{ $t('apps.applications_reorder_desc') }}</p>
+        <p class="pre-wrap small mt-2">{{ $t('apps.applications_tips') }}</p></div>
+    </header>
     <div class="my-4" v-else>
         <h1>{{ editForm.name || "&lt; NO NAME &gt;"}}</h1>
         <div>

@@ -10,10 +10,10 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <main class="container pb-5">
-    <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center my-4">
-      <div><h1>Экраны</h1><p class="text-body-secondary mb-0">Физические экраны и виртуальный экран Beam</p></div>
-      <button class="btn btn-outline-primary" @click="load" :disabled="loading || busy">Обновить</button>
-    </div>
+    <header class="beam-page-head">
+      <div><h1>Экраны</h1><p>Подключённые мониторы и виртуальный экран Beam для сеансов без монитора.</p></div>
+      <div class="beam-page-actions"><button class="btn btn-outline-primary" @click="load" :disabled="loading || busy">Обновить</button></div>
+    </header>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="saved" class="alert alert-success" role="status">Настройки сохранены. Они начнут действовать после перезапуска сервера.</div>
     <div v-if="loading && !loaded" role="status" class="text-body-secondary">Получение экранов…</div>

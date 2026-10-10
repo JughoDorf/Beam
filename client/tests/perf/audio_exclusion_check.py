@@ -276,17 +276,19 @@ def main():
     parser.add_argument('--variant', required=True)
     parser.add_argument('--probe', required=True)
     parser.add_argument('--cpu-seconds', type=int, default=20)
+    parser.add_argument('--api-only', action='store_true', help='authenticated API and config validation only; plays no sound')
     parser.add_argument('--out')
     args = parser.parse_args()
     check = Check(args)
     try:
         check.results['prepare'] = rs.prepare(check.f)
         check.api()
-        check.excluded_client()
-        check.sound_off()
-        check.follow_application()
-        if args.cpu_seconds:
-            check.cpu(args.cpu_seconds)
+        if not args.api_only:
+            check.excluded_client()
+            check.sound_off()
+            check.follow_application()
+            if args.cpu_seconds:
+                check.cpu(args.cpu_seconds)
     finally:
         check.f.stop_all()
     check.results['failures'] = check.failures

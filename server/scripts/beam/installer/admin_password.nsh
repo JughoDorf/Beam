@@ -169,6 +169,42 @@ Function AdminPasswordCopyDone
   ${NSD_SetText} $AdminPasswordCopyButton "Копировать"
 FunctionEnd
 
+!ifndef BEAM_PASSWORD_PAGE_ONLY
+; The combined installer (BeamSetup) asks on its own page and hands the password over in a
+; UTF-16LE file. In: $R1 - the file path, optionally quoted. The file is deleted at once.
+Function AdminPasswordFromFile
+  StrCpy $R2 $R1 1
+  ${If} $R2 == '"'
+    StrCpy $R1 $R1 "" 1
+    StrCpy $R1 $R1 -1
+  ${EndIf}
+  ClearErrors
+  FileOpen $R3 $R1 r
+  ${IfNot} ${Errors}
+    FileReadWord $R3 $R4
+    ${If} $R4 != 65279 ; no byte order mark
+      FileSeek $R3 0 SET
+    ${EndIf}
+    FileReadUTF16LE $R3 $R5 1024
+    FileClose $R3
+    ; A single line: drop a trailing line break if one was written
+    StrCpy $R2 $R5 1 -1
+    ${If} $R2 == "$\n"
+      StrCpy $R5 $R5 -1
+    ${EndIf}
+    StrCpy $R2 $R5 1 -1
+    ${If} $R2 == "$\r"
+      StrCpy $R5 $R5 -1
+    ${EndIf}
+    StrLen $R2 $R5
+    ${If} $R2 >= ${BEAM_PASSWORD_MIN}
+      StrCpy $AdminPassword $R5
+    ${EndIf}
+    StrCpy $R5 ""
+  ${EndIf}
+  Delete $R1
+FunctionEnd
+
 ; After --beam-defaults: admin gets the password from the page. Out: $0 - empty when the
 ; page was not shown (silent install), 0 when set, else the server's exit code.
 Function AdminPasswordApply
@@ -190,3 +226,4 @@ Function AdminPasswordApply
   ; The server deletes it; in case it could not even start
   Delete $1
 FunctionEnd
+!endif

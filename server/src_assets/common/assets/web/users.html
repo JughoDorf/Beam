@@ -8,8 +8,10 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <div class="container">
-    <h1 class="my-4">Пользователи Beam</h1>
-    <p class="text-body-secondary">Учётные записи Beam, сопряжение клиентов по PIN и уведомления на этом компьютере.</p>
+    <header class="beam-page-head">
+      <div><h1>Пользователи</h1>
+        <p>Учётные записи Beam, сопряжение клиентов по PIN и уведомления на этом компьютере.</p></div>
+    </header>
     <div class="nav nav-pills gap-2 mb-4" aria-label="Разделы пользователей">
       <button class="nav-link" :class="{active: tab === 'accounts'}" @click="selectTab('accounts')">Учётные записи</button>
       <button class="nav-link" :class="{active: tab === 'pin'}" @click="selectTab('pin')">Сопряжение по PIN</button>
@@ -21,7 +23,7 @@
     <div class="alert alert-danger" v-if="error">{{ error }}</div>
     <div class="alert alert-success" v-if="saved">{{ saved }}</div>
 
-    <div class="table-responsive mb-4" v-if="users.length"><table class="table align-middle">
+    <div class="table-responsive mb-4" v-if="users.length"><table class="table align-middle beam-stack">
       <thead>
         <tr>
           <th>Имя</th>
@@ -36,16 +38,16 @@
           <td>
             <b>{{ user.name }}</b>
             <span v-if="!user.enabled" class="badge text-bg-secondary ms-2">отключён</span>
-            <span v-if="user.silent" class="badge text-bg-light ms-2" title="Без уведомлений о подключении и отключении">тихий</span>
+            <span v-if="user.silent" class="badge beam-soft ms-2" title="Без уведомлений о подключении и отключении">тихий</span>
           </td>
-          <td>{{ user.control ? 'Управление' : 'Только просмотр' }}</td>
-          <td>{{ screensText(user) }}</td>
-          <td>{{ user.devices }}</td>
+          <td data-label="Права">{{ user.control ? 'Управление' : 'Только просмотр' }}</td>
+          <td data-label="Экраны">{{ screensText(user) }}</td>
+          <td data-label="Устройств">{{ user.devices }}</td>
           <td class="text-end">
             <button class="btn btn-sm btn-outline-primary me-2" @click="edit(user)">
-              <i class="fas fa-edit"></i> Изменить
+              <i class="fas fa-edit"></i>Изменить
             </button>
-            <button class="btn btn-sm btn-outline-danger" title="Удалить" @click="remove(user)">
+            <button class="btn btn-sm btn-outline-danger" :title="'Удалить ' + user.name" :aria-label="'Удалить ' + user.name" @click="remove(user)">
               <i class="fas fa-trash"></i>
             </button>
           </td>
@@ -54,7 +56,7 @@
     </table></div>
 
     <button class="btn btn-primary mb-4" v-if="!form" @click="create()">
-      <i class="fas fa-user-plus"></i> Добавить пользователя
+      <i class="fas fa-user-plus"></i>Добавить пользователя
     </button>
 
     <form class="card p-4 mb-4" v-if="form" @submit.prevent="save">

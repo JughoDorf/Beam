@@ -17,7 +17,7 @@
     <div class="row g-4 mb-4">
       <div class="col-lg-4"><section class="card card-body h-100">
         <div class="beam-feature-icon mb-3"><monitor :size="24" aria-hidden="true"></monitor></div><h2 class="h4">Экраны</h2>
-        <p class="text-body-secondary">{{ screenCount }} физических · виртуальный экран {{ virtualReady ? 'готов' : 'не готов' }}</p>
+        <p class="text-body-secondary">{{ screensSummary }} · виртуальный экран {{ virtualReady ? 'готов' : 'не готов' }}</p>
         <p>Расположение экранов, состояние драйвера и настройки виртуального сеанса.</p>
         <a class="btn btn-primary mt-auto" href="./screens">Открыть экраны</a>
       </section></div>
@@ -53,6 +53,15 @@ import { Monitor, Users, SlidersHorizontal } from '@lucide/vue'
 const app = createApp({
   components: { Navbar, Monitor, Users, SlidersHorizontal },
   data: () => ({ version: '', screenCount: '…', userCount: '…', virtualReady: false, fatalLogs: [], error: '' }),
+  computed: {
+    // Beam: "1 физический экран", "2 физических экрана", "5 физических экранов"
+    screensSummary() {
+      const n = this.screenCount
+      if (typeof n !== 'number') return 'Физические экраны…'
+      const tail = n % 100 >= 11 && n % 100 <= 14 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2
+      return n + ' ' + ['физический экран', 'физических экрана', 'физических экранов'][tail]
+    }
+  },
   async created() {
     try {
       const [config, screens, users] = await Promise.all(['config', 'beam/screens', 'beam/users'].map(async path => {

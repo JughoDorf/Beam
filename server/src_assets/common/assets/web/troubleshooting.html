@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="ru" data-bs-theme="auto">
 
 <head>
       <%- header %>
@@ -14,127 +14,89 @@
           position: relative;
         }
 
-        .copy-icon {
-          position: absolute;
-          top: 8px;
-          right: 8px;
-          padding: 8px;
-          cursor: pointer;
-          color: rgba(0, 0, 0, 1);
-          appearance: none;
-          border: none;
-          background: none;
-        }
-
-        .copy-icon:hover {
-          color: rgba(0, 0, 0, 0.75);
-        }
-
-        .copy-icon:active {
-          color: rgba(0, 0, 0, 1);
-        }
       </style>
 </head>
 
 <body id="app" v-cloak>
   <Navbar></Navbar>
-  <div class="container">
-    <h1 class="my-4">{{ $t('troubleshooting.troubleshooting') }}</h1>
-    <!-- Force Close App -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="close_apps">{{ $t('troubleshooting.force_close') }}</h2>
-        <br>
-        <p>{{ $t('troubleshooting.force_close_desc') }}</p>
-        <div class="alert alert-success" v-if="closeAppStatus === true">
-          {{ $t('troubleshooting.force_close_success') }}
-        </div>
-        <div class="alert alert-danger" v-if="closeAppStatus === false">
-          {{ $t('troubleshooting.force_close_error') }}
-        </div>
-        <div>
-          <button class="btn btn-warning" :disabled="closeAppPressed" @click="closeApp">
-            {{ $t('troubleshooting.force_close') }}
-          </button>
-        </div>
+  <main class="container pb-5">
+    <header class="beam-page-head">
+      <div><h1>{{ $t('troubleshooting.troubleshooting') }}</h1>
+        <p>Перезапуск и остановка сервера, сброс настроек экранов и журнал событий.</p></div>
+    </header>
+    <div class="row g-3 beam-actions mb-4">
+      <!-- Force Close App -->
+      <div class="col-md-6">
+        <section class="card card-body">
+          <h2 id="close_apps">{{ $t('troubleshooting.force_close') }}</h2>
+          <p>{{ $t('troubleshooting.force_close_desc') }}</p>
+          <div class="alert alert-success py-2" v-if="closeAppStatus === true">{{ $t('troubleshooting.force_close_success') }}</div>
+          <div class="alert alert-danger py-2" v-if="closeAppStatus === false">{{ $t('troubleshooting.force_close_error') }}</div>
+          <div class="mt-auto">
+            <button class="btn btn-outline-warning" :disabled="closeAppPressed" @click="closeApp">{{ $t('troubleshooting.force_close') }}</button>
+          </div>
+        </section>
       </div>
-    </div>
-    <!-- Restart Beam -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="restart">{{ $t('troubleshooting.restart_beam') }}</h2>
-        <br>
-        <p>{{ $t('troubleshooting.restart_beam_desc') }}</p>
-        <div class="alert alert-success" v-if="serverRestarting">
-          {{ $t('troubleshooting.restart_beam_success') }}
-        </div>
-        <div>
-          <button class="btn btn-warning" :disabled="serverQuitting || serverRestarting" @click="restart">
-            {{ $t('troubleshooting.restart_beam') }}
-          </button>
-        </div>
+      <!-- Restart Beam -->
+      <div class="col-md-6">
+        <section class="card card-body">
+          <h2 id="restart">{{ $t('troubleshooting.restart_beam') }}</h2>
+          <p>{{ $t('troubleshooting.restart_beam_desc') }}</p>
+          <div class="alert alert-success py-2" v-if="serverRestarting">{{ $t('troubleshooting.restart_beam_success') }}</div>
+          <div class="mt-auto">
+            <button class="btn btn-warning" :disabled="serverQuitting || serverRestarting" @click="restart">{{ $t('troubleshooting.restart_beam') }}</button>
+          </div>
+        </section>
       </div>
-    </div>
-    <!-- Quit Beam -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="quit">{{ $t('troubleshooting.quit_beam') }}</h2>
-        <br>
-        <p>{{ $t('troubleshooting.quit_beam_desc') }}</p>
-        <div class="alert alert-success" v-if="serverQuit">
-          {{ $t('troubleshooting.quit_beam_success') }}
-        </div>
-        <div class="alert alert-success" v-if="serverQuitting">
-          {{ $t('troubleshooting.quit_beam_success_ongoing') }}
-        </div>
-        <div>
-          <button class="btn btn-warning" :disabled="serverQuitting || serverRestarting" @click="quit">
-            {{ $t('troubleshooting.quit_beam') }}
-          </button>
-        </div>
+      <!-- Reset persistent display device settings -->
+      <div class="col-md-6" v-if="platform === 'windows'">
+        <section class="card card-body">
+          <h2 id="dd_reset">{{ $t('troubleshooting.dd_reset') }}</h2>
+          <p style="white-space: pre-line">{{ $t('troubleshooting.dd_reset_desc') }}</p>
+          <div class="alert alert-success py-2" v-if="ddResetStatus === true">{{ $t('troubleshooting.dd_reset_success') }}</div>
+          <div class="alert alert-danger py-2" v-if="ddResetStatus === false">{{ $t('troubleshooting.dd_reset_error') }}</div>
+          <div class="mt-auto">
+            <button class="btn btn-outline-primary" :disabled="ddResetPressed" @click="ddResetPersistence">{{ $t('troubleshooting.dd_reset') }}</button>
+          </div>
+        </section>
       </div>
-    </div>
-    <!-- Reset persistent display device settings -->
-    <div class="card p-2 my-4" v-if="platform === 'windows'">
-      <div class="card-body">
-        <h2 id="dd_reset">{{ $t('troubleshooting.dd_reset') }}</h2>
-        <br>
-        <p style="white-space: pre-line">{{ $t('troubleshooting.dd_reset_desc') }}</p>
-        <div class="alert alert-success" v-if="ddResetStatus === true">
-          {{ $t('troubleshooting.dd_reset_success') }}
-        </div>
-        <div class="alert alert-danger" v-if="ddResetStatus === false">
-          {{ $t('troubleshooting.dd_reset_error') }}
-        </div>
-        <div>
-          <button class="btn btn-warning" :disabled="ddResetPressed" @click="ddResetPersistence">
-            {{ $t('troubleshooting.dd_reset') }}
-          </button>
-        </div>
+      <!-- Quit Beam -->
+      <div class="col-md-6">
+        <section class="card card-body">
+          <h2 id="quit">{{ $t('troubleshooting.quit_beam') }}</h2>
+          <p>{{ $t('troubleshooting.quit_beam_desc') }}</p>
+          <div class="alert alert-success py-2" v-if="serverQuit">{{ $t('troubleshooting.quit_beam_success') }}</div>
+          <div class="alert alert-warning py-2" v-if="serverQuitting">{{ $t('troubleshooting.quit_beam_success_ongoing') }}</div>
+          <div class="alert alert-danger py-2" v-if="quitFailed">Сервер не остановился. Попробуйте ещё раз или перезапустите его.</div>
+          <div class="mt-auto">
+            <button class="btn btn-outline-danger" :disabled="serverQuitting || serverRestarting" @click="quit">{{ $t('troubleshooting.quit_beam') }}</button>
+          </div>
+        </section>
       </div>
     </div>
     <!-- Logs -->
-    <div class="card p-2 my-4">
-      <div class="card-body">
-        <h2 id="logs">{{ $t('troubleshooting.logs') }}</h2>
-        <br>
-        <div class="d-flex justify-content-between align-items-baseline py-2">
-          <p>{{ $t('troubleshooting.logs_desc') }}</p>
-          <input type="text" class="form-control" v-model="logFilter" :placeholder="$t('troubleshooting.logs_find')" style="width: 300px">
-        </div>
+    <section class="card card-body">
+      <div class="beam-logs-head">
         <div>
-          <div class="troubleshooting-logs">
-            <button class="copy-icon"><i class="fas fa-copy " @click="copyLogs"></i></button>{{actualLogs}}
-          </div>
+          <h2 id="logs" class="h5 mb-1">{{ $t('troubleshooting.logs') }}</h2>
+          <div class="form-text m-0">{{ $t('troubleshooting.logs_desc') }}
+            <template v-if="!logFilter && hiddenLines">Показаны последние {{ shownLines }} строк из {{ shownLines + hiddenLines }}.</template></div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 flex-grow-1 justify-content-end">
+          <input type="search" class="form-control" v-model="logFilter" :placeholder="$t('troubleshooting.logs_find')" aria-label="Поиск в журнале">
+          <button type="button" class="btn btn-outline-secondary" @click="copyLogs"><i class="fas fa-copy"></i>{{ copied ? 'Скопировано' : 'Копировать' }}</button>
         </div>
       </div>
-    </div>
-  </div>
+      <pre class="troubleshooting-logs mb-0" ref="logView" @scroll="followTail = atBottom()">{{ actualLogs }}</pre>
+    </section>
+  </main>
 
   <script type="module">
     import { createApp } from 'vue'
     import { initApp } from './init'
     import Navbar from './Navbar.vue'
+
+    const LOG_TAIL = 3000;
 
     const app = createApp({
       components: {
@@ -148,8 +110,11 @@
           closeAppStatus: null,
           ddResetPressed: false,
           ddResetStatus: null,
-          logs: 'Loading...',
+          logs: 'Загрузка журнала…',
           logFilter: null,
+          copied: false,
+          followTail: true,
+          quitFailed: false,
           logInterval: null,
           serverRestarting: false,
           serverQuitting: false,
@@ -158,11 +123,20 @@
         };
       },
       computed: {
+        logLines() {
+          return this.logs.split("\n");
+        },
+        // Beam: render only the tail of a long log; search still covers every line.
+        shownLines() {
+          return Math.min(this.logLines.length, LOG_TAIL);
+        },
+        hiddenLines() {
+          return this.logLines.length - this.shownLines;
+        },
         actualLogs() {
-          if (!this.logFilter) return this.logs;
-          let lines = this.logs.split("\n");
-          lines = lines.filter(x => x.indexOf(this.logFilter) !== -1);
-          return lines.join("\n");
+          if (!this.logFilter) return this.logLines.slice(-LOG_TAIL).join("\n");
+          const needle = this.logFilter.toLowerCase();
+          return this.logLines.filter(x => x.toLowerCase().includes(needle)).join("\n");
         }
       },
       created() {
@@ -181,7 +155,13 @@
         clearInterval(this.logInterval);
       },
       methods: {
+        atBottom() {
+          const view = this.$refs.logView;
+          return !view || view.scrollHeight - view.scrollTop - view.clientHeight < 24;
+        },
         refreshLogs() {
+          // Beam: no polling work while the tab is hidden.
+          if (document.hidden) return;
           fetch("./api/logs", {
             credentials: 'include'
           })
@@ -199,7 +179,13 @@
               });
             })
             .then(text => {
+              if (text === this.logs) return;
+              const follow = this.followTail;
               this.logs = text;
+              if (follow) this.$nextTick(() => {
+                const view = this.$refs.logView;
+                if (view) view.scrollTop = view.scrollHeight;
+              });
             })
             .catch(error => console.error("Error fetching logs:", error));
         },
@@ -222,7 +208,10 @@
             });
         },
         copyLogs() {
-          navigator.clipboard.writeText(this.actualLogs);
+          navigator.clipboard.writeText(this.actualLogs).then(() => {
+            this.copied = true;
+            setTimeout(() => { this.copied = false }, 2000);
+          });
         },
         restart() {
           this.serverRestarting = true;
@@ -254,6 +243,7 @@
           });
         },
         quit() {
+          this.quitFailed = false;
           if (window.confirm(this.i18n.t('troubleshooting.quit_beam_confirm'))) {
             this.serverQuitting = true;
             fetch("./api/quit", {
@@ -266,7 +256,7 @@
             .then(() => {
               this.serverQuitting = false;
               this.serverQuit = false;
-              alert("Exit failed!");
+              this.quitFailed = true;
             })
             .catch(() => {
               this.serverQuitting = false;

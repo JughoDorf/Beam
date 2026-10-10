@@ -17,6 +17,8 @@ body > .container, body > main.container { padding-bottom: 3rem; }
 .beam-auth { min-height: 100vh; display: grid; place-items: center; padding: 2rem 1rem; }
 .beam-auth .card { width: 100%; max-width: 450px; padding: 2rem !important; }
 .beam-auth header h1 { font-size: 1.65rem; }
+.beam-auth-head { display: flex; align-items: center; gap: .85rem; }
+.beam-auth .beam-auth-head h1 { font-size: 1.45rem; font-weight: 700; letter-spacing: -.02em; }
 .config-page { margin-bottom: 1rem; }
 .form-control::placeholder { opacity: .6; }
 .table-responsive { border: 1px solid var(--color-border); border-radius: var(--radius-lg); }
@@ -28,4 +30,56 @@ body > .container, body > main.container { padding-bottom: 3rem; }
   .beam-hero img { width: 48px; height: 48px; }
   .beam-hero h1 { font-size: 1.7rem; }
   .config-nav { width: 100%; }
+}
+/* Beam web UI polish (server 2.1.3): one page header, sticky save bar, tidy checkboxes, phone layouts. */
+.beam-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 1.5rem; margin: 2rem 0 1.5rem; }
+.beam-page-head h1 { margin: 0 0 .35rem; font-size: clamp(1.75rem, 1.35rem + 1.3vw, 2.25rem); font-weight: 750; letter-spacing: -.03em; }
+.beam-page-head p { margin: 0; max-width: 72ch; color: var(--color-text-muted); }
+.beam-page-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; }
+.btn > .fas, .btn > .fa { font-size: .9em; }
+.badge.beam-soft { color: var(--color-text-muted); background: var(--color-bg-subtle); border: 1px solid var(--color-border); font-weight: 600; }
+
+/* Checkbox: label, then description; the default value is a quiet note at the end. */
+.beam-check .form-check-label { font-weight: 500; }
+.beam-check .form-text { margin-top: .2rem; }
+.beam-default-note { display: inline-block; margin-left: .35rem; padding: 0 .45rem; font-size: .75rem; line-height: 1.5; white-space: nowrap;
+  color: var(--color-text-subtle, var(--color-text-muted)); background: var(--color-bg-subtle); border-radius: 999px; }
+.beam-check .form-text:empty, .beam-check .form-text .beam-default-note:only-child { margin-left: 0; }
+
+/* Configuration: the save bar stays in reach while long tabs scroll. */
+.beam-savebar { position: sticky; bottom: 1rem; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: .75rem 1rem; margin-top: 1.5rem; padding: .75rem 1rem; border: 1px solid var(--color-border); border-radius: var(--radius-lg);
+  background: var(--color-surface); background: color-mix(in srgb, var(--color-surface) 90%, transparent);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: var(--shadow-lg); }
+.beam-savebar-status { color: var(--color-text-muted); font-size: .9rem; }
+.beam-savebar-status.ok { color: var(--color-success); }
+.beam-savebar-status.error { color: var(--color-danger); }
+
+/* Diagnostics: actions as an even grid, logs readable in both themes. */
+.beam-actions .card { height: 100%; }
+.beam-actions h2 { font-size: 1.15rem; font-weight: 650; margin-bottom: .5rem; }
+.beam-actions p { color: var(--color-text-muted); }
+.beam-logs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.beam-logs-head .form-control { max-width: 320px; }
+.troubleshooting-logs { font-size: .8rem !important; line-height: 1.55; padding: .9rem 1rem; color: var(--color-text-base);
+  background: var(--color-bg-subtle); border: 1px solid var(--color-border); border-radius: var(--radius-md); min-height: 320px !important; }
+
+@media (max-width: 768px) {
+  .beam-page-head { margin: 1.25rem 0 1rem; }
+  .config-nav-list { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; padding-bottom: .25rem; }
+  .config-nav-list::-webkit-scrollbar { display: none; }
+  .config-nav-list .nav-link { white-space: nowrap; width: auto; }
+  .config-page { padding: 1.25rem; }
+  .beam-savebar { bottom: .5rem; }
+  .beam-savebar .btn { flex: 1 1 auto; }
+  .beam-logs-head .form-control { max-width: none; }
+  /* Users: one card per account instead of a sideways-scrolling table. */
+  .beam-stack thead { display: none; }
+  .beam-stack, .beam-stack tbody, .beam-stack tr, .beam-stack td { display: block; width: 100%; }
+  .beam-stack tr { padding: .75rem 1rem; border-bottom: 1px solid var(--color-border); }
+  .beam-stack tr:last-child { border-bottom: 0; }
+  .beam-stack td { padding: .15rem 0 !important; border: 0 !important; white-space: normal !important; background: transparent !important; box-shadow: none !important; }
+  .beam-stack td[data-label]::before { content: attr(data-label) ": "; color: var(--color-text-muted); }
+  .beam-stack td.text-end { text-align: left !important; padding-top: .6rem !important; }
 }

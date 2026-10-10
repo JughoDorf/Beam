@@ -35,8 +35,10 @@ const props = defineProps({
 // Add the mandatory class values
 const extendedClassStr = (() => {
   let values = props.class.split(" ");
-  if (!values.includes("form-check")) {
-    values.push("form-check");
+  for (const name of ["form-check", "beam-check"]) {
+    if (!values.includes(name)) {
+      values.push(name);
+    }
   }
   return values.join(" ");
 })();
@@ -100,27 +102,24 @@ const parsedDefaultPropValue = (() => {
 const labelField = props.label ?? `${props.localePrefix}.${props.id}`;
 const descField = props.desc ?? `${props.localePrefix}.${props.id}_desc`;
 const showDesc = props.desc !== "" || Object.entries(slots).length > 0;
-const showDefValue = parsedDefaultPropValue !== null;
+// Compact checkboxes (desc="", e.g. inside command tables) stay a single line.
+const showDefValue = parsedDefaultPropValue !== null && props.desc !== "";
 const defValue = parsedDefaultPropValue ? "_common.enabled_def_cbox" : "_common.disabled_def_cbox";
 </script>
 
 <template>
   <div :class="extendedClassStr">
-    <label :for="props.id" :class="`form-check-label${showDesc ? ' mb-2' : ''}`">
-      {{ $t(labelField) }}
-      <div class="mt-0 form-text" v-if="showDefValue">
-        {{ $t(defValue) }}
-      </div>
-    </label>
     <input type="checkbox"
            class="form-check-input"
            :id="props.id"
            v-model="model"
            :true-value="checkboxValues.truthy"
            :false-value="checkboxValues.falsy" />
-    <div class="form-text" v-if="showDesc">
-      {{ $t(descField) }}
-      <slot></slot>
+    <label :for="props.id" class="form-check-label">{{ $t(labelField) }}</label>
+    <!-- Beam: description right under the label; the default value is a quiet note at its end. -->
+    <div class="form-text" v-if="showDesc || showDefValue">
+      <template v-if="showDesc">{{ $t(descField) }} <slot></slot></template>
+      <span class="beam-default-note" v-if="showDefValue">{{ $t(defValue) }}</span>
     </div>
   </div>
 </template>

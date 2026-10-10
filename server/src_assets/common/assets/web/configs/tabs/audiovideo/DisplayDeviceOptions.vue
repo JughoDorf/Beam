@@ -204,14 +204,14 @@ function addRemappingEntry() {
                                :placeholder="'119.95'" />
                       </td>
                       <td>
-                        <button class="btn btn-danger" @click="config.dd_mode_remapping[getRemappingType()].splice(idx, 1)">
+                        <button class="btn btn-outline-danger" title="Удалить" aria-label="Удалить" @click="config.dd_mode_remapping[getRemappingType()].splice(idx, 1)">
                           <i class="fas fa-trash"></i>
                         </button>
                       </td>
                     </tr>
                   </tbody>
                 </table>
-                <button class="ms-0 mt-2 btn btn-success" style="margin: 0 auto" @click="addRemappingEntry()">
+                <button class="ms-0 mt-2 btn btn-outline-primary" @click="addRemappingEntry()">
                   &plus; {{ $t('config.dd_mode_remapping_add') }}
                 </button>
               </div>

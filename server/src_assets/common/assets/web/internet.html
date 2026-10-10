@@ -4,10 +4,9 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <main class="container pb-5">
-    <div class="beam-hero d-flex align-items-center gap-3 my-4">
-      <div class="beam-feature-icon"><globe :size="28" aria-hidden="true"></globe></div>
-      <div><h1 class="mb-1">Подключение через интернет</h1><p class="text-body-secondary mb-0">Создайте сеть и подключите свои устройства</p></div>
-    </div>
+    <header class="beam-page-head">
+      <div><h1>Интернет</h1><p>Подключение к этому компьютеру из другой сети: сеть Beam через EasyTier или прямой доступ через роутер.</p></div>
+    </header>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="!loaded" class="card card-body">{{ error ? 'Настройки недоступны' : 'Получаем настройки…' }}
       <button v-if="error" class="btn btn-outline-primary align-self-start mt-2" @click="load">Повторить</button></div>
@@ -101,10 +100,9 @@ import { createApp } from 'vue'
 import { initApp } from './init'
 import Navbar from './Navbar.vue'
 import EasyTier from './EasyTier.vue'
-import { Globe } from '@lucide/vue'
 import { connectionAddress } from './internet-address'
 const app = createApp({
-  components: { Navbar, Globe, EasyTier },
+  components: { Navbar, EasyTier },
   data: () => ({ settings: { upnp: false, address_family: 'ipv4' }, running: {}, ports: [], router: {},
     loaded: false, busy: false, probing: false, saved: false, restartRequired: false, error: '', host: '', copied: false }),
   created() { this.load() },

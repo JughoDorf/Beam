@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="auto">
+<html lang="ru" data-bs-theme="auto">
 
 <head>
   <%- header %>
@@ -9,11 +9,9 @@
   <main role="main" class="beam-auth">
     <div class="d-flex justify-content-center w-100">
       <div class="card p-2">
-        <header>
-          <h1 class="mb-0">
-            <img src="/images/logo-beam-45.png" height="45" alt="">
-            {{ $t('welcome.greeting') }}
-          </h1>
+        <header class="beam-auth-head">
+          <img src="/images/logo-beam-45.png" width="45" height="45" alt="">
+          <div><h1 class="mb-0">{{ $t('welcome.greeting') }}</h1><div class="text-body-secondary small">Вход в панель сервера</div></div>
         </header>
         <form @submit.prevent="login" class="mt-4">
           <div class="mb-2">
@@ -114,13 +112,13 @@
             }
           } else {
             if (res.status === 401) {
-              throw new Error('Please check your username and password')
+              throw new Error('проверьте имя пользователя и пароль')
             } else {
-              throw new Error(`Server returned ${res.status}`);
+              throw new Error(`сервер ответил кодом ${res.status}`);
             }
           }
         }).catch((e) => {
-          this.error = `Login failed: ${e.message}`;
+          this.error = `Не удалось войти: ${e.message}`;
         });
       },
     },

@@ -19,7 +19,7 @@ SetCompressorDictSize 32
 RequestExecutionLevel admin
 
 !ifndef VERSION
-  !define VERSION "2.1.2"
+  !define VERSION "2.1.3"
 !endif
 !ifndef STAGE
   !error "STAGE must point at the staging folder"
@@ -293,7 +293,10 @@ Function .onInit
   ; Respect an explicit /D override; recognize portable/restored modules as well.
   !insertmacro RestoreBeamEasyTierSelection "$INSTDIR\Server"
 
+  Call ApplySetupOptions
 FunctionEnd
+
+!include "setup_options.nsh"
 
 Function .onSelChange
   ${IfNot} ${SectionIsSelected} ${SecServer}

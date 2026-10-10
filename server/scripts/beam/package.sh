@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage and build independent Beam 2.0 server and client installers.
+# Stage and build the independent Beam server and client installers and the combined BeamSetup.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 VERSION="${VERSION:-$(sed -n 's/^project(Beam VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)}"
@@ -46,3 +46,12 @@ for component in Server Client; do
   makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$component_version" -DSTAGE="$(cygpath -w "$STAGE")" -DOUTFILE="$(cygpath -w "$OUT")" "$installer"
   echo "INSTALLER OK: $OUT"
 done
+# One wizard for everything: BeamSetup carries the two installers above, byte for byte, and runs
+# them silently with the chosen options, so both stay available and behave the same separately.
+BUNDLE_VERSION="${BUNDLE_VERSION:-$(printf '%s\n%s\n' "$VERSION" "$CLIENT_VERSION" | sort -V | tail -1)}"
+SETUP="$(pwd)/$BUILD/BeamSetup-$BUNDLE_VERSION.exe"
+makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$BUNDLE_VERSION" -DSERVER_VERSION="$VERSION" -DCLIENT_VERSION="$CLIENT_VERSION" \
+  -DSERVER_SETUP="$(cygpath -w "$(pwd)/$BUILD/BeamServerSetup-$VERSION.exe")" \
+  -DCLIENT_SETUP="$(cygpath -w "$(pwd)/$BUILD/BeamClientSetup-$CLIENT_VERSION.exe")" \
+  -DICON="$(cygpath -w "$(pwd)/beam.ico")" -DOUTFILE="$(cygpath -w "$SETUP")" scripts/beam/installer/beam-setup.nsi
+echo "INSTALLER OK: $SETUP"

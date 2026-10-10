@@ -1576,13 +1576,13 @@ namespace confighttp {
       if (input_tree.contains("beam_audio_exclude_app")) {
         const auto &value = input_tree.at("beam_audio_exclude_app");
         if (!value.is_string() || !beam::audio_exclusion::valid(value.get<std::string>()))
-          throw std::invalid_argument("Audio exclusion requires one executable filename, e.g. Discord.exe");
+          throw std::invalid_argument("Укажите только имя файла программы, например Discord.exe");
         if (!value.get<std::string>().empty()) {
 #ifdef _WIN32
           if (!platf::process_audio::supported())
-            throw std::invalid_argument("Application audio exclusion requires Windows build 20348 or later");
+            throw std::invalid_argument("Исключение звука приложения требует Windows сборки 20348 или новее (Windows 11)");
 #else
-          throw std::invalid_argument("Application audio exclusion is only available on Windows");
+          throw std::invalid_argument("Исключение звука приложения доступно только в Windows");
 #endif
         }
       }

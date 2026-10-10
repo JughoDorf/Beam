@@ -17,14 +17,20 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <div class="container">
-    <h1 class="my-4">{{ $t('config.configuration') }}</h1>
+    <header class="beam-page-head">
+      <div><h1>{{ $t('config.configuration') }}</h1>
+        <p>Качество потока, звук, сеть и ввод. Изменения начинают действовать после сохранения и перезапуска сервера.</p></div>
+    </header>
+    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
+    <div v-else-if="!config" class="text-body-secondary" role="status">Загрузка настроек…</div>
     <div class="form" v-if="config">
       <!-- Header -->
       <div class="config-layout">
-      <aside class="config-nav"><ul class="nav config-nav-list">
+      <aside class="config-nav"><ul class="nav config-nav-list" aria-label="Разделы настроек">
         <li class="nav-item" v-for="tab in tabs" :key="tab.id">
-          <a class="nav-link" :class="{'active': tab.id === currentTab}" href="#"
-            @click.prevent="currentTab = tab.id">{{tab.name}}</a>
+          <a class="nav-link" :class="{'active': tab.id === currentTab}" :href="'#' + tab.id"
+            :aria-current="tab.id === currentTab ? 'page' : undefined"
+            @click.prevent="selectTab(tab.id)">{{tab.name}}</a>
         </li>
       </ul></aside>
       <div class="config-content">
@@ -83,16 +89,19 @@
       </div></div>
     </div>
 
-    <!-- Save and Apply buttons -->
-    <div class="alert alert-success my-4" v-if="saved && !restarted">
-      <b>{{ $t('_common.success') }}</b> {{ $t('config.apply_note') }}
-    </div>
-    <div class="alert alert-success my-4" v-if="restarted">
-      <b>{{ $t('_common.success') }}</b> {{ $t('config.restart_note') }}
-    </div>
-    <div class="mb-3 buttons">
-      <button class="btn btn-primary" @click="save">{{ $t('_common.save') }}</button>
-      <button class="btn btn-success mx-2" @click="apply" v-if="saved && !restarted">{{ $t('_common.apply') }}</button>
+    <!-- Beam: save bar stays visible while long tabs scroll -->
+    <div class="beam-savebar" v-if="config" role="region" aria-label="Сохранение настроек">
+      <div class="beam-savebar-status" :class="{ ok: saved || restarted, error: !!saveError }" role="status" aria-live="polite">
+        <template v-if="saveError">Не удалось сохранить: {{ saveError }}</template>
+        <template v-else-if="restarted">{{ $t('config.restart_note') }}</template>
+        <template v-else-if="saved">Сохранено. {{ $t('config.apply_note') }}</template>
+        <template v-else-if="dirty">Есть несохранённые изменения</template>
+        <template v-else>Изменений нет</template>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-primary" @click="save" :disabled="busy || (!dirty && !saveError)">{{ $t('_common.save') }}</button>
+        <button class="btn btn-success" @click="apply" :disabled="busy" v-if="saved && !restarted">{{ $t('_common.apply') }}</button>
+      </div>
     </div>
   </div>
 </body>
@@ -130,6 +139,12 @@
         platform: "",
         saved: false,
         restarted: false,
+        dirty: false,
+        busy: false,
+        tracking: false,
+        baseline: "",
+        saveError: "",
+        loadError: "",
         config: null,
         currentTab: location.hash.slice(1) || "general",
         vdisplayStatus: "1",
@@ -258,7 +273,7 @@
           },
           {
             id: "nv",
-            name: "NVIDIA NVENC Encoder",
+            name: "NVIDIA NVENC",
             options: {
               "nvenc_preset": 1,
               "nvenc_twopass": "quarter_res",
@@ -273,7 +288,7 @@
           },
           {
             id: "qsv",
-            name: "Intel QuickSync Encoder",
+            name: "Intel Quick Sync",
             options: {
               "qsv_preset": "medium",
               "qsv_coder": "auto",
@@ -282,7 +297,7 @@
           },
           {
             id: "amd",
-            name: "AMD AMF Encoder",
+            name: "AMD AMF",
             options: {
               "amd_usage": "ultralowlatency",
               "amd_rc": "vbr_latency",
@@ -295,7 +310,7 @@
           },
           {
             id: "vt",
-            name: "VideoToolbox Encoder",
+            name: "VideoToolbox",
             options: {
               "vt_coder": "auto",
               "vt_software": "auto",
@@ -304,14 +319,14 @@
           },
           {
             id: "vaapi",
-            name: "VA-API Encoder",
+            name: "VA-API",
             options: {
               "vaapi_strict_rc_buffer": "disabled",
             },
           },
           {
             id: "sw",
-            name: "Программный кодировщик",
+            name: "Программное кодирование",
             options: {
               "sw_preset": "superfast",
               "sw_tune": "zerolatency",
@@ -407,9 +422,34 @@
             this.server_cmd = this.config.server_cmd;
           }
 
-        });
+          // Beam: compare with the state as rendered (components may normalise values on mount).
+          setTimeout(() => { this.baseline = this.snapshot(); this.tracking = true }, 0);
+        })
+        .catch(() => { this.loadError = "Не удалось загрузить настройки. Обновите страницу или войдите заново." });
+      window.addEventListener("beforeunload", (event) => {
+        if (this.dirty) { event.preventDefault(); event.returnValue = "" }
+      });
+    },
+    watch: {
+      config: { deep: true, handler() { this.markDirty() } },
+      global_prep_cmd: { deep: true, handler() { this.markDirty() } },
+      global_state_cmd: { deep: true, handler() { this.markDirty() } },
+      server_cmd: { deep: true, handler() { this.markDirty() } },
     },
     methods: {
+      snapshot() {
+        return JSON.stringify([this.config, this.global_prep_cmd, this.global_state_cmd, this.server_cmd]);
+      },
+      markDirty() {
+        if (!this.tracking) return;
+        this.dirty = this.snapshot() !== this.baseline;
+        // A new edit after saving needs saving again (and hides "Apply" until then).
+        if (this.dirty) { this.saveError = ""; this.saved = false }
+      },
+      selectTab(id) {
+        this.currentTab = id;
+        history.replaceState(null, "", "#" + id);
+      },
       forceUpdate() {
         this.$forceUpdate()
       },
@@ -430,6 +470,8 @@
       save() {
         this.saved = false;
         this.restarted = false;
+        this.saveError = "";
+        this.busy = true;
 
         // create a temp copy of this.config to use for the post request
         let config = this.serialize();
@@ -457,15 +499,21 @@
           },
           method: 'POST',
           body: JSON.stringify(config),
-        }).then((r) => {
+        }).then(async (r) => {
           if (r.status === 200) {
             this.saved = true
+            this.baseline = this.snapshot()
+            this.dirty = false
             return this.saved
           }
-          else {
-            return false
-          }
-        });
+          // Beam: show why the server refused instead of failing silently.
+          const body = await r.json().catch(() => ({}))
+          this.saveError = body.error || ("код " + r.status)
+          return false
+        }).catch(() => {
+          this.saveError = "сервер недоступен"
+          return false
+        }).finally(() => { this.busy = false });
       },
       apply() {
         this.saved = this.restarted = false;
