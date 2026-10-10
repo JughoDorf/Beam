@@ -11,6 +11,9 @@ import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
 
 ApplicationWindow {
+    // The hidden PiP launcher must never become a second taskbar entry,
+    // including transient dialogs before the SDL preview attaches.
+    flags: beamPipHelper ? Qt.Tool : Qt.Window
     property bool pollingActive: false
 
     // Set by SettingsView to force the back operation to pop all

@@ -1402,7 +1402,7 @@ void Session::beamOpenDisplayWindow(int appId, bool pip)
     }
     if (pip) m_BeamPip->setProcessId(static_cast<uint32_t>(pid));
     beamHideBar(!pip);
-    beamShowMessage(pip ? "BeamPiP: нажмите для обмена · тяните за рамку · угол меняет размер"
+    beamShowMessage(pip ? "BeamPiP: нажмите для обмена · перетащите к углу · размер — за уголки"
                        : "Открываю второй экран · звук в новом окне выключен", 6000);
 }
 

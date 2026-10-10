@@ -51,9 +51,15 @@ struct BeamPipWindow::Impl {
     HTHUMBNAIL thumbnail = nullptr;
     RECT thumbnailRect{};
     bool thumbnailVisible = false;
-    int header = 32, border = 4, grip = 16, dpi = 96;
+    int caption = 28, border = 2, grip = 16, dpi = 96, margin = 16, radius = 12;
     int gesture = 0;
+    bool hovered = false, snapping = false;
+    DWORD snapStarted = 0;
+    int regionW = 0, regionH = 0;
     POINT origin{}, down{};
+    BeamPipGeometry::Corner dockCorner = BeamPipGeometry::Corner::TopRight;
+    BeamPipGeometry::Corner resizeCorner = BeamPipGeometry::Corner::BottomRight;
+    BeamPipGeometry::Box gestureBox{}, snapFrom{};
     BeamPipGeometry::Box box{};
     HFONT font = nullptr;
 
@@ -81,17 +87,36 @@ struct BeamPipWindow::Impl {
     {
         if (IsIconic(main)) return; // Preserve the preview bounds while minimized.
         RECT area{}; GetClientRect(main, &area);
-        box = BeamPipGeometry::constrain(box, area.right, area.bottom);
+        box = BeamPipGeometry::fit(box, area.right, area.bottom, caption);
+        if (!gesture) {
+            const auto target = BeamPipGeometry::dock(box, dockCorner, area.right, area.bottom, caption, margin);
+            if (snapping) {
+                const DWORD elapsed = GetTickCount()-snapStarted;
+                if (elapsed >= 160) { snapping = false; box = target; }
+                else {
+                    const double t = elapsed/160.0, eased = 1.0-(1.0-t)*(1.0-t)*(1.0-t);
+                    box.x = snapFrom.x+static_cast<int>((target.x-snapFrom.x)*eased);
+                    box.y = snapFrom.y+static_cast<int>((target.y-snapFrom.y)*eased);
+                    box = BeamPipGeometry::fit(box, area.right, area.bottom, caption);
+                }
+            } else box = target;
+        }
         RECT rect{}; GetWindowRect(pane, &rect);
         POINT position{box.x, box.y}; ClientToScreen(main, &position);
         if (rect.left != position.x || rect.top != position.y || rect.right-rect.left != box.w || rect.bottom-rect.top != box.h)
             SetWindowPos(pane, nullptr, position.x, position.y, box.w, box.h, SWP_NOACTIVATE | SWP_NOZORDER);
+        if (regionW != box.w || regionH != box.h) {
+            // A native region clips both the pane and its GPU-composited video.
+            HRGN region = CreateRoundRectRgn(0, 0, box.w+1, box.h+1, radius*2, radius*2);
+            if (region && !SetWindowRgn(pane, region, TRUE)) DeleteObject(region);
+            regionW = box.w; regionH = box.h;
+            InvalidateRect(pane, nullptr, FALSE);
+        }
         if (thumbnail) {
-            RECT destination{border, header, box.w-border, box.h-grip};
+            RECT destination{border, border, box.w-border, std::max(border+1, box.h-caption)};
             SIZE source{};
             if (SUCCEEDED(DwmQueryThumbnailSourceSize(thumbnail, &source)) && source.cx > 0 && source.cy > 0) {
-                // Keep the video aspect ratio when the user changes the frame's
-                // shape; the compositor adds margins instead of stretching it.
+                // Scale only the compositor destination, never the decoder surface.
                 const int availableW = destination.right-destination.left;
                 const int availableH = destination.bottom-destination.top;
                 const int width = std::min<int>(availableW, availableH*source.cx/source.cy);
@@ -111,10 +136,29 @@ struct BeamPipWindow::Impl {
     void updateDpi()
     {
         dpi = GetDpiForWindow(main);
-        header = 32*dpi/96; border = std::max(3, 4*dpi/96); grip = 16*dpi/96;
+        caption = 28*dpi/96; border = std::max(1, 2*dpi/96); grip = 16*dpi/96;
+        margin = 16*dpi/96; radius = 12*dpi/96;
+        regionW = regionH = 0;
         if (font) DeleteObject(font);
         font = CreateFontW(-13*dpi/96, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    }
+    int buttonAt(int x, int y) const
+    {
+        if (!captionButtons() || y < box.h-caption || y >= box.h || x >= box.w-grip) return 0;
+        if (x >= box.w-grip-caption) return 2; // Close.
+        if (x >= box.w-grip-caption*2) return 1; // Detach.
+        return 0;
+    }
+    bool captionButtons() const { return hovered && box.w >= caption*2+grip*2+40*dpi/96; }
+    void finishGesture(bool chooseCorner)
+    {
+        if (!gesture) return;
+        RECT area{}; GetClientRect(main, &area);
+        if (chooseCorner && moved) dockCorner = BeamPipGeometry::nearest(box, area.right, area.bottom);
+        snapFrom = box; snapStarted = GetTickCount(); snapping = true;
+        gesture = 0;
+        if (GetCapture() == pane) ReleaseCapture();
     }
     void releaseJob()
     {
@@ -162,43 +206,67 @@ struct BeamPipWindow::Impl {
         case WM_PAINT: {
             PAINTSTRUCT paint{}; HDC dc = BeginPaint(hwnd, &paint);
             RECT r{}; GetClientRect(hwnd, &r);
-            HBRUSH brush = CreateSolidBrush(RGB(29, 38, 54)); FillRect(dc, &r, brush); DeleteObject(brush);
+            HBRUSH brush = CreateSolidBrush(RGB(23, 27, 35)); FillRect(dc, &r, brush); DeleteObject(brush);
             SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(233, 240, 252));
             HGDIOBJ oldFont = SelectObject(dc, self->font);
-            RECT text{10, 0, std::max(10L, r.right - self->header * 2), self->header};
-            DrawTextW(dc, L"BeamPiP · нажмите для обмена", -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            HPEN pen = CreatePen(PS_SOLID, 2, RGB(210, 225, 245)); HGDIOBJ oldPen = SelectObject(dc, pen);
-            int c = r.right - self->header / 2, y = self->header / 2, d = self->header / 6;
-            MoveToEx(dc, c-d, y-d, nullptr); LineTo(dc, c+d, y+d);
-            MoveToEx(dc, c+d, y-d, nullptr); LineTo(dc, c-d, y+d);
-            c -= self->header;
-            MoveToEx(dc, c-d, y+d, nullptr); LineTo(dc, c+d, y-d); LineTo(dc, c-d, y-d);
-            MoveToEx(dc, c+d, y-d, nullptr); LineTo(dc, c+d, y+d);
-            for (int i = 1; i <= 3; ++i) {
-                MoveToEx(dc, r.right-4-i*4, r.bottom-4, nullptr); LineTo(dc, r.right-4, r.bottom-4-i*4);
+            const int cy = r.bottom-self->caption/2, unit = std::max(1, self->dpi/96);
+            HPEN pen = CreatePen(PS_SOLID, std::max(1, 2*self->dpi/96), RGB(210, 225, 245));
+            HGDIOBJ oldPen = SelectObject(dc, pen), oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            const int iconX = self->grip;
+            Rectangle(dc, iconX, cy-5*unit, iconX+12*unit, cy+3*unit);
+            MoveToEx(dc, iconX+6*unit, cy+3*unit, nullptr); LineTo(dc, iconX+6*unit, cy+6*unit);
+            MoveToEx(dc, iconX+3*unit, cy+6*unit, nullptr); LineTo(dc, iconX+9*unit, cy+6*unit);
+            RECT text{iconX+18*unit, r.bottom-self->caption,
+                      std::max(iconX+18*unit, self->box.w-self->grip-(self->captionButtons() ? self->caption*2 : 0)), r.bottom};
+            DrawTextW(dc, L"BeamPiP", -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            if (self->captionButtons()) {
+                int c = r.right-self->grip-self->caption/2, d = self->caption/6;
+                MoveToEx(dc, c-d, cy-d, nullptr); LineTo(dc, c+d, cy+d);
+                MoveToEx(dc, c+d, cy-d, nullptr); LineTo(dc, c-d, cy+d);
+                c -= self->caption;
+                MoveToEx(dc, c-d, cy+d, nullptr); LineTo(dc, c+d, cy-d); LineTo(dc, c-d, cy-d);
+                MoveToEx(dc, c+d, cy-d, nullptr); LineTo(dc, c+d, cy+d);
+                // Small corner strokes advertise all four resize handles.
+                for (int corner = 0; corner < 4; ++corner) {
+                    const auto which = static_cast<BeamPipGeometry::Corner>(corner);
+                    const int x = BeamPipGeometry::left(which) ? 5*unit : r.right-5*unit;
+                    const int y = BeamPipGeometry::top(which) ? 5*unit : r.bottom-5*unit;
+                    const int sx = BeamPipGeometry::left(which) ? 1 : -1;
+                    const int sy = BeamPipGeometry::top(which) ? 1 : -1;
+                    MoveToEx(dc, x, y+5*unit*sy, nullptr); LineTo(dc, x, y); LineTo(dc, x+5*unit*sx, y);
+                }
             }
-            SelectObject(dc, oldPen); DeleteObject(pen); SelectObject(dc, oldFont);
+            SelectObject(dc, oldBrush); SelectObject(dc, oldPen); DeleteObject(pen); SelectObject(dc, oldFont);
             if (!read(self->shared->ready)) {
-                RECT body{8, self->header, r.right-8, r.bottom-8};
+                RECT body{8, 8, r.right-8, std::max(9L, r.bottom-self->caption)};
                 DrawTextW(dc, L"Подключение…", -1, &body, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
             EndPaint(hwnd, &paint); return 0;
         }
         case WM_LBUTTONDOWN: {
             const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
-            if (y < self->header && x >= self->box.w - self->header) {
+            const int corner = BeamPipGeometry::cornerAt(x, y, self->box.w, self->box.h, self->grip);
+            const int button = corner < 0 ? self->buttonAt(x, y) : 0;
+            if (button == 2) {
                 InterlockedExchange(&self->shared->closeRequest, 1); return 0;
             }
-            if (y < self->header && x >= self->box.w - self->header * 2) {
+            if (button == 1) {
                 InterlockedExchange(&self->shared->detachRequest, 1); return 0;
             }
-            self->gesture = x >= self->box.w-self->grip || y >= self->box.h-self->grip ? 2 : y < self->header ? 1 : 3;
+            self->snapping = false;
+            self->gesture = corner >= 0 ? 2 : 3;
+            if (corner >= 0) self->resizeCorner = static_cast<BeamPipGeometry::Corner>(corner);
+            self->gestureBox = self->box;
             self->moved = false;
             self->down = {x, y}; ClientToScreen(hwnd, &self->down);
             self->origin = {self->box.x, self->box.y};
             SetCapture(hwnd); return 0;
         }
         case WM_MOUSEMOVE:
+            if (!self->hovered) {
+                self->hovered = true; InvalidateRect(hwnd, nullptr, FALSE);
+                TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0}; TrackMouseEvent(&tracking);
+            }
             if (self->gesture) {
                 POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ClientToScreen(hwnd, &point);
                 RECT area{}; GetClientRect(self->main, &area);
@@ -208,24 +276,29 @@ struct BeamPipWindow::Impl {
                     self->box.x = self->origin.x + point.x - self->down.x;
                     self->box.y = self->origin.y + point.y - self->down.y;
                 } else {
-                    self->box = BeamPipGeometry::resize(self->box, point.x-self->down.x, point.y-self->down.y, area.right, area.bottom);
-                    self->down = point;
+                    self->box = BeamPipGeometry::resizeCorner(self->gestureBox, self->resizeCorner,
+                        point.x-self->down.x, point.y-self->down.y, area.right, area.bottom, self->caption);
                 }
-                self->box = BeamPipGeometry::constrain(self->box, area.right, area.bottom);
+                self->box = BeamPipGeometry::fit(self->box, area.right, area.bottom, self->caption);
                 self->place(); InvalidateRect(hwnd, nullptr, FALSE);
             }
+            return 0;
+        case WM_MOUSELEAVE:
+            if (!self->gesture) { self->hovered = false; InvalidateRect(hwnd, nullptr, FALSE); }
             return 0;
         case WM_LBUTTONUP:
             if (self->gesture == 3 && !self->moved) {
                 InterlockedExchange(&self->shared->swap, 1); InterlockedExchange(&self->shared->focus, 1);
             }
-            self->gesture = 0; ReleaseCapture(); return 0;
-        case WM_CAPTURECHANGED: self->gesture = 0; return 0;
+            self->finishGesture(self->gesture != 2); return 0;
+        case WM_CAPTURECHANGED: self->finishGesture(self->gesture != 2); return 0;
         case WM_SETCURSOR:
             if (LOWORD(lp) == HTCLIENT) {
                 POINT point{}; GetCursorPos(&point); ScreenToClient(hwnd, &point);
-                SetCursor(LoadCursorW(nullptr, point.x >= self->box.w-self->grip || point.y >= self->box.h-self->grip
-                                             ? IDC_SIZENWSE : IDC_SIZEALL)); return TRUE;
+                const int corner = BeamPipGeometry::cornerAt(point.x, point.y, self->box.w, self->box.h, self->grip);
+                const wchar_t* cursor = corner < 0 ? (self->buttonAt(point.x, point.y) ? IDC_HAND : IDC_SIZEALL)
+                    : (corner == 0 || corner == 3 ? IDC_SIZENWSE : IDC_SIZENESW);
+                SetCursor(LoadCursorW(nullptr, cursor)); return TRUE;
             }
             break;
         }
@@ -310,7 +383,8 @@ std::unique_ptr<BeamPipWindow> BeamPipWindow::attach(SDL_Window* sdl, const std:
     // 1/255 behind ordinary windows; it never intercepts input or activation.
     SetLayeredWindowAttributes(impl->child, 0, 1, LWA_ALPHA);
     POINT sourceOrigin{}; ClientToScreen(impl->main, &sourceOrigin);
-    SetWindowPos(impl->child, nullptr, sourceOrigin.x, sourceOrigin.y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+    SetWindowPos(impl->child, nullptr, sourceOrigin.x, sourceOrigin.y, 0, 0,
+                 SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "0");
     SDL_ShowWindow(sdl);
     SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "1");
@@ -364,6 +438,9 @@ BeamPipWindow::Update BeamPipWindow::poll()
         const LONG serial = read(m->shared->moveSerial);
         if (serial != m->lastMove) {
             m->box.x = read(m->shared->moveX); m->box.y = read(m->shared->moveY); m->lastMove = serial;
+            RECT area{}; GetClientRect(m->main, &area);
+            m->dockCorner = BeamPipGeometry::nearest(m->box, area.right, area.bottom);
+            m->snapFrom = m->box; m->snapStarted = GetTickCount(); m->snapping = true;
         }
         if (ready() && !m->thumbnail) {
             if (FAILED(DwmRegisterThumbnail(m->pane, m->childWindow(), &m->thumbnail))) {
@@ -378,6 +455,7 @@ BeamPipWindow::Update BeamPipWindow::poll()
         m->place();
         // The owned top-level pane follows the main window's Z order automatically.
         const bool visible = m->requestedVisible && IsWindowVisible(m->main) && !IsIconic(m->main);
+        if (!visible && m->gesture) m->finishGesture(m->gesture != 2);
         if ((IsWindowVisible(m->pane) != FALSE) != visible) ShowWindow(m->pane, visible ? SW_SHOWNA : SW_HIDE);
         if (visible) {
             // SDL can raise its owner above a NOACTIVATE owned popup during a
@@ -401,6 +479,7 @@ BeamPipWindow::Update BeamPipWindow::poll()
         POINT cursor{}; GetCursorPos(&cursor); ScreenToClient(m->main, &cursor);
         const bool hovered = m->gesture || (visible && cursor.x >= m->box.x && cursor.y >= m->box.y &&
             cursor.x < m->box.x+m->box.w && cursor.y < m->box.y+m->box.h);
+        if (m->hovered != hovered) { m->hovered = hovered; InvalidateRect(m->pane, nullptr, FALSE); }
         const int targetAlpha = hovered ? 255 : 184;
         const int nextAlpha = m->alpha + std::clamp(targetAlpha-m->alpha, -12, 12);
         if (nextAlpha != m->alpha) {

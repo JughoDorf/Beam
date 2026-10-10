@@ -54,6 +54,9 @@ int main()
     owner->setVisible(true); assert(GetWindowLongPtrW(pane, GWL_STYLE) & WS_VISIBLE);
     assert(!(GetWindowLongPtrW(native(video), GWL_STYLE) & WS_CHILD));
     assert(GetWindowLongPtrW(native(video), GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+    assert(GetWindowLongPtrW(native(video), GWL_EXSTYLE) & WS_EX_TOOLWINDOW);
+    assert(!(GetWindowLongPtrW(native(video), GWL_EXSTYLE) & WS_EX_APPWINDOW));
+    assert(GetWindowLongPtrW(pane, GWL_EXSTYLE) & WS_EX_TOOLWINDOW);
     RECT sourceBounds{}; GetWindowRect(native(video), &sourceBounds);
     // Prove that the live compositor surface is actually visible, including alpha.
     auto mainRenderer = SDL_CreateRenderer(main, -1, SDL_RENDERER_SOFTWARE); assert(mainRenderer);
@@ -88,17 +91,42 @@ int main()
     serial = owner->switchScreen(3); u = child->poll(); assert(u.commandApp == 3);
     child->acknowledge(serial, true); assert(owner->poll().ackSuccess);
 
-    // Header dragging and corner resizing use only messages to owned hidden HWNDs.
-    RECT before{}; GetWindowRect(pane, &before);
-    SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 12));
-    SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(10, 52));
-    SendMessageW(pane, WM_LBUTTONUP, 0, MAKELPARAM(10, 52));
-    RECT after{}; GetWindowRect(pane, &after); assert(after.left == before.left-20 && after.top == before.top+40);
-    RECT client{}; GetClientRect(pane, &client);
-    SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(client.right-2, client.bottom-2));
-    SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(client.right+38, client.bottom+28));
-    SendMessageW(pane, WM_LBUTTONUP, 0, 0);
-    GetClientRect(pane, &after); assert(after.right > client.right && after.bottom > client.bottom);
+    // Dragging docks to all four owner corners; a rounded native region clips video too.
+    HRGN region = CreateRectRgn(0, 0, 0, 0); assert(GetWindowRgn(pane, region) != ERROR);
+    RECT bounds{}; GetClientRect(pane, &bounds);
+    assert(!PtInRegion(region, 0, 0) && PtInRegion(region, bounds.right/2, bounds.bottom/2)); DeleteObject(region);
+    RECT before{}, after{}, client{};
+    const int scale = GetDpiForWindow(native(main));
+    const int margin = 16*scale/96, caption = 28*scale/96, grip = 16*scale/96;
+    auto settle = [&]() { for (int i = 0; i < 45; ++i) { pump(); owner->poll(); child->poll(); SDL_Delay(5); } };
+    for (int corner = 0; corner < 4; ++corner) {
+        GetWindowRect(pane, &before); POINT position{before.left, before.top}; ScreenToClient(native(main), &position);
+        const bool left = corner == 0 || corner == 2, top = corner < 2;
+        const int desiredX = left ? margin : 900-(before.right-before.left)-margin;
+        const int desiredY = top ? margin : 600-(before.bottom-before.top)-margin;
+        SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(30, 40));
+        SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(30+desiredX-position.x, 40+desiredY-position.y));
+        SendMessageW(pane, WM_LBUTTONUP, 0, 0); settle();
+        GetWindowRect(pane, &after); POINT docked{after.left, after.top}; ScreenToClient(native(main), &docked);
+        assert(docked.x == desiredX && docked.y == desiredY);
+        before = after;
+        GetClientRect(pane, &client);
+        const int x = left ? 5 : client.right-5, y = top ? 5 : client.bottom-5;
+        // Pull each corner inward; the opposite corner stays fixed throughout the gesture.
+        SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+        SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x+(left ? 24 : -24), y+(top ? 14 : -14)));
+        GetWindowRect(pane, &after);
+        assert(after.right-after.left < before.right-before.left);
+        assert((left ? after.right : after.left) == (left ? before.right : before.left));
+        assert((top ? after.bottom : after.top) == (top ? before.bottom : before.top));
+        SendMessageW(pane, WM_LBUTTONUP, 0, 0); settle();
+    }
+    // An edge away from its corners moves/docks instead of resizing.
+    GetClientRect(pane, &client);
+    SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(client.right-5, client.bottom/2));
+    SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(client.right+25, client.bottom/2-40));
+    GetClientRect(pane, &after); assert(after.right == client.right && after.bottom == client.bottom);
+    SendMessageW(pane, WM_LBUTTONUP, 0, 0); settle();
     // Continuous gesture stress: never resize another process from this window proc.
     for (int i = 0; i < 300; ++i) {
         GetClientRect(pane, &client);
@@ -113,11 +141,13 @@ int main()
     BYTE opacity = 0; DWORD flags = 0;
     assert(GetLayeredWindowAttributes(pane, nullptr, &opacity, &flags));
     assert(opacity >= 184 && opacity <= 255 && (flags & LWA_ALPHA));
+    SDL_ShowWindow(main); pump(); owner->poll();
     GetClientRect(pane, &client);
     SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(client.right-2, client.bottom-2));
     for (int i = 0; i < 8; ++i) { owner->poll(); child->poll(); }
     assert(GetLayeredWindowAttributes(pane, nullptr, &opacity, &flags) && opacity == 255);
     SendMessageW(pane, WM_LBUTTONUP, 0, 0);
+    owner->setVisible(false);
     for (int i = 0; i < 8; ++i) { owner->poll(); child->poll(); }
     assert(GetLayeredWindowAttributes(pane, nullptr, &opacity, &flags) && opacity == 184);
     owner->setVisible(false); child->poll(); assert(!IsWindowVisible(pane));
@@ -133,7 +163,13 @@ int main()
     e.type = SDL_CONTROLLERBUTTONDOWN; assert(child->handleEvent(e));
     e.type = SDL_WINDOWEVENT; assert(!child->handleEvent(e));
 
-    owner->detach(); assert(child->poll().detached); assert(!GetParent(native(video)));
+    // Hover-only caption buttons are reachable and do not turn into swap/resize gestures.
+    GetClientRect(pane, &client);
+    const int detachX = client.right-grip-caption-caption/2, buttonY = client.bottom-caption/2;
+    SendMessageW(pane, WM_MOUSEMOVE, 0, MAKELPARAM(detachX, buttonY));
+    SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(detachX, buttonY));
+    assert(!owner->poll().swap);
+    assert(child->poll().detached); assert(!GetParent(native(video)));
     assert(!(GetWindowLongPtrW(native(video), GWL_STYLE) & WS_CHILD)); assert(owner->poll().detached);
     const auto restoredStyle = GetWindowLongPtrW(native(video), GWL_STYLE);
     std::cout << "Detached native style: " << std::hex << restoredStyle << std::dec << std::endl;
@@ -152,5 +188,5 @@ int main()
     child = BeamPipWindow::attach(video, token); assert(child);
     owner->close(); assert(child->poll().ended); child.reset(); owner.reset();
     SDL_DestroyWindow(video); SDL_DestroyWindow(main); SDL_Quit();
-    std::cout << "PiP native UI: independent popup, opacity, IPC, click, drag, resize stress, detach and close PASS\n";
+    std::cout << "PiP native UI: rounded popup, opacity, IPC, four docks/corner handles, edge movement, resize stress, caption controls, detach and close PASS\n";
 }

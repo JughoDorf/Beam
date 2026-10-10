@@ -12,6 +12,18 @@ HWND native(SDL_Window* window) {
     SDL_SysWMinfo info{}; SDL_VERSION(&info.version); assert(SDL_GetWindowWMInfo(window,&info)); return info.info.win.window;
 }
 bool launcherShown = false;
+int taskbarWindows(DWORD processId) {
+    struct Windows { DWORD pid; int count; } windows{processId,0};
+    EnumWindows([](HWND hwnd,LPARAM data)->BOOL {
+        auto* windows=reinterpret_cast<Windows*>(data);DWORD pid=0;GetWindowThreadProcessId(hwnd,&pid);
+        if(pid!=windows->pid || !IsWindowVisible(hwnd)) return TRUE;
+        const auto flags=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+        if((flags&WS_EX_APPWINDOW) || (!(flags&(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE)) && !GetWindow(hwnd,GW_OWNER)))
+            ++windows->count;
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&windows));
+    return windows.count;
+}
 void CALLBACK shown(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG, DWORD, DWORD) {
     if (object != OBJID_WINDOW) return;
     wchar_t title[128]{}; GetWindowTextW(hwnd, title, 128);
@@ -59,6 +71,9 @@ int wmain(int argc, wchar_t** argv) {
     HWND child=search.hwnd;assert(child && !(GetWindowLongPtrW(child,GWL_STYLE)&WS_CHILD));
     if(HWND parent=GetParent(child)) { DWORD pid=0;GetWindowThreadProcessId(parent,&pid);assert(pid==pi.dwProcessId); }
     assert(GetWindowLongPtrW(child,GWL_EXSTYLE)&WS_EX_NOACTIVATE);
+    assert(taskbarWindows(pi.dwProcessId)==0);
+    assert(GetWindowLongPtrW(pane,GWL_EXSTYLE)&WS_EX_TOOLWINDOW);
+    std::cout<<"LIVE preview helper and pane have no taskbar windows"<<std::endl;
     DWORD pid=0;GetWindowThreadProcessId(child,&pid);assert(pid==pi.dwProcessId);
     assert(GetParent(pane)==native(main));
     int app=_wtoi(argv[5]);
@@ -74,17 +89,32 @@ int wmain(int argc, wchar_t** argv) {
     std::cout<<"LIVE video-body click delivered locally"<<std::endl;
     // Native frame gestures are sent only to the owned pane. No SendInput/global keyboard/mouse.
     RECT r{};GetClientRect(pane,&r);
-    SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(30,12));
-    SendMessageW(pane,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(10,42));SendMessageW(pane,WM_LBUTTONUP,0,0);
+    const int dpi=GetDpiForWindow(native(main)), margin=16*dpi/96;
+    for(int corner=0;corner<4;++corner) {
+        RECT before{};GetWindowRect(pane,&before);POINT position{before.left,before.top};ScreenToClient(native(main),&position);
+        const int x=(corner==0||corner==2) ? margin : 900-(before.right-before.left)-margin;
+        const int y=corner<2 ? margin : 600-(before.bottom-before.top)-margin;
+        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(30,40));
+        SendMessageW(pane,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(30+x-position.x,40+y-position.y));
+        SendMessageW(pane,WM_LBUTTONUP,0,0);
+        for(int i=0;i<30;++i){pump();assert(!owner->poll().ended);}
+        GetWindowRect(pane,&before);position={before.left,before.top};ScreenToClient(native(main),&position);
+        assert(position.x==x&&position.y==y);
+    }
+    std::cout<<"LIVE video pane docked to all four owner corners"<<std::endl;
     for(int j=0;j<150;++j) {
         GetClientRect(pane,&r);
         auto started=GetTickCount();
-        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(r.right-2,r.bottom-2));
-        SendMessageW(pane,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(r.right+(j%2?-20:20),r.bottom+(j%2?-12:12)));
+        const int corner=j%4, direction=(j/4)%2 ? -1 : 1;
+        const bool left=corner==0||corner==2, top=corner<2;
+        const int x=left ? 5 : r.right-5, y=top ? 5 : r.bottom-5;
+        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
+        SendMessageW(pane,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x+(left?-12:12)*direction,y+(top?-8:8)*direction));
         SendMessageW(pane,WM_LBUTTONUP,0,0);
         // WndProc must remain independent of another process's DXGI operations.
         assert(GetTickCount()-started<1000);
         pump();assert(!owner->poll().ended);
+        assert(taskbarWindows(pi.dwProcessId)==0);
     }
     for(int i=0;i<800;++i){pump();assert(!owner->poll().ended);}
     DWORD_PTR response=0;
@@ -92,12 +122,15 @@ int wmain(int argc, wchar_t** argv) {
     BYTE alpha=0;DWORD flags=0;
     assert(GetLayeredWindowAttributes(pane,nullptr,&alpha,&flags) && alpha>=184);
     RECT sourceAfter{}; GetWindowRect(child, &sourceAfter); assert(EqualRect(&fixedSource, &sourceAfter));
-    std::cout<<"LIVE 150 real-video resize gestures preserved responsive helper stream, opacity="<<int(alpha)<<std::endl;
+    std::cout<<"LIVE 150 real-video gestures across all four resize corners preserved responsive helper stream, opacity="<<int(alpha)<<std::endl;
     if (!SDL_getenv("BEAM_PIP_TEST_NO_DESKTOP_SAMPLE")) {
     // Check the visible compositor output, not just successful decoding. The
     // fixture desktop must contain ordinary visible content (not a black frame).
     SetWindowPos(native(main), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
     SDL_SetWindowAlwaysOnTop(main, SDL_TRUE);
+    // The real primary stream is another topmost fixture window. Activate this
+    // owned test frame so its bottom-corner pane is not covered by that stream.
+    SDL_RaiseWindow(main);
     std::cout<<"LIVE raised fixture"<<std::endl;
     // Keep the explicitly supplied fixture pattern visible in the captured
     // desktop; otherwise the test's own blank window can cover the whole image.
@@ -115,7 +148,7 @@ int wmain(int argc, wchar_t** argv) {
     if (WindowFromPoint(POINT{origin.x+pixels.right/2,origin.y+10})!=pane) {
         HWND hit=WindowFromPoint(POINT{origin.x+pixels.right/2,origin.y+10});DWORD hitPid=0;
         GetWindowThreadProcessId(hit,&hitPid);
-        std::cout<<"LIVE header occluded: hit PID="<<hitPid<<" main="<<native(main)<<" pane="<<pane
+        std::cout<<"LIVE preview occluded: hit PID="<<hitPid<<" controller PID="<<GetCurrentProcessId()<<" main="<<native(main)<<" pane="<<pane
                  <<" hit="<<hit<<" main exstyle="<<std::hex<<GetWindowLongPtrW(native(main),GWL_EXSTYLE)
                  <<" pane exstyle="<<GetWindowLongPtrW(pane,GWL_EXSTYLE)<<std::dec<<std::endl;
     }
@@ -163,13 +196,20 @@ int wmain(int argc, wchar_t** argv) {
     for(int i=0;i<1500;++i){pump();auto u=owner->poll();if(u.ackSerial==serial){assert(u.ackSuccess);ack=true;break;}}
     assert(ack);std::cout<<"LIVE screen command still works after resize stress"<<std::endl;
     const std::wstring mode=argv[6];
+    GetClientRect(pane,&r);
+    const int caption=28*dpi/96, grip=16*dpi/96, buttonY=r.bottom-caption/2;
     if(mode==L"detach") {
-        owner->detach();bool done=false;
+        const int x=r.right-grip-caption-caption/2;
+        SendMessageW(pane,WM_MOUSEMOVE,0,MAKELPARAM(x,buttonY));
+        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,buttonY));
+        bool done=false;
         for(int i=0;i<1000;++i){pump();if(owner->poll().detached){done=true;break;}} assert(done);
         assert(!(GetWindowLongPtrW(child,GWL_STYLE)&WS_CHILD));
         BYTE opacity=255;DWORD attributes=0;
         if(GetLayeredWindowAttributes(child,nullptr,&opacity,&attributes)) assert(opacity==255);
         assert(IsWindowVisible(child));owner.reset();assert(WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT);
+        assert(taskbarWindows(pi.dwProcessId)==1);
+        std::cout<<"LIVE detached stream has one ordinary taskbar window"<<std::endl;
         std::cout<<"LIVE detached stream survives parent pane destruction"<<std::endl;
         assert(!(GetWindowLongPtrW(child,GWL_EXSTYLE)&(WS_EX_TRANSPARENT|WS_EX_NOACTIVATE)));
         RECT original{}, moved{};GetWindowRect(child,&original);
@@ -181,7 +221,10 @@ int wmain(int argc, wchar_t** argv) {
         std::cout<<"LIVE detached renderer remains responsive"<<std::endl;
         PostMessageW(child,WM_CLOSE,0,0);
     } else if(mode==L"close") {
-        owner->close();for(int i=0;i<400;++i){pump();if(owner->poll().ended)break;}owner.reset();
+        const int x=r.right-grip-caption/2;
+        SendMessageW(pane,WM_MOUSEMOVE,0,MAKELPARAM(x,buttonY));
+        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,buttonY));
+        for(int i=0;i<400;++i){pump();if(owner->poll().ended)break;}owner.reset();
     } else {assert(mode==L"owner-exit");owner.reset();}
     assert(WaitForSingleObject(pi.hProcess,10000)==WAIT_OBJECT_0);CloseHandle(pi.hProcess);
     std::cout<<"LIVE helper exited, mode="<<(mode==L"close" ? "close" : mode==L"detach" ? "detach" : "owner-exit")<<std::endl;
