@@ -93,9 +93,11 @@ int wmain(int argc, wchar_t** argv) {
     assert(GetLayeredWindowAttributes(pane,nullptr,&alpha,&flags) && alpha>=184);
     RECT sourceAfter{}; GetWindowRect(child, &sourceAfter); assert(EqualRect(&fixedSource, &sourceAfter));
     std::cout<<"LIVE 150 real-video resize gestures preserved responsive helper stream, opacity="<<int(alpha)<<std::endl;
+    if (!SDL_getenv("BEAM_PIP_TEST_NO_DESKTOP_SAMPLE")) {
     // Check the visible compositor output, not just successful decoding. The
     // fixture desktop must contain ordinary visible content (not a black frame).
     SetWindowPos(native(main), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+    SDL_SetWindowAlwaysOnTop(main, SDL_TRUE);
     std::cout<<"LIVE raised fixture"<<std::endl;
     // Keep the explicitly supplied fixture pattern visible in the captured
     // desktop; otherwise the test's own blank window can cover the whole image.
@@ -110,6 +112,13 @@ int wmain(int argc, wchar_t** argv) {
     std::cout<<"LIVE pattern remains visible"<<std::endl;
     for(int i=0;i<100;++i){pump();owner->poll();}
     RECT pixels{};GetClientRect(pane,&pixels);POINT origin{};ClientToScreen(pane,&origin);
+    if (WindowFromPoint(POINT{origin.x+pixels.right/2,origin.y+10})!=pane) {
+        HWND hit=WindowFromPoint(POINT{origin.x+pixels.right/2,origin.y+10});DWORD hitPid=0;
+        GetWindowThreadProcessId(hit,&hitPid);
+        std::cout<<"LIVE header occluded: hit PID="<<hitPid<<" main="<<native(main)<<" pane="<<pane
+                 <<" hit="<<hit<<" main exstyle="<<std::hex<<GetWindowLongPtrW(native(main),GWL_EXSTYLE)
+                 <<" pane exstyle="<<GetWindowLongPtrW(pane,GWL_EXSTYLE)<<std::dec<<std::endl;
+    }
     assert(WindowFromPoint(POINT{origin.x+pixels.right/2,origin.y+10})==pane);
     std::cout<<"LIVE sample viewport="<<pixels.right<<","<<pixels.bottom<<" origin="<<origin.x<<","<<origin.y<<std::endl;
     HDC desktop=GetDC(nullptr);assert(desktop);int low=255,high=0;
@@ -145,7 +154,9 @@ int wmain(int argc, wchar_t** argv) {
     std::cout<<"LIVE thumbnail sample range="<<low<<".."<<high<<std::endl;
     assert(high-low>12);
     SetWindowPos(native(main), HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+    SDL_SetWindowAlwaysOnTop(main, SDL_FALSE);
     std::cout<<"LIVE hardware-decoded video visible in DWM thumbnail, contrast="<<high-low<<std::endl;
+    } else std::cout<<"LIVE desktop sample skipped: covered desktop; hardware stream/lifecycle still tested"<<std::endl;
     owner->setVisible(false);for(int i=0;i<30;++i){pump();owner->poll();}
     assert(!IsWindowVisible(pane));owner->setVisible(true);
     serial=owner->switchScreen(app);ack=false;
@@ -160,7 +171,12 @@ int wmain(int argc, wchar_t** argv) {
         if(GetLayeredWindowAttributes(child,nullptr,&opacity,&attributes)) assert(opacity==255);
         assert(IsWindowVisible(child));owner.reset();assert(WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT);
         std::cout<<"LIVE detached stream survives parent pane destruction"<<std::endl;
+        assert(!(GetWindowLongPtrW(child,GWL_EXSTYLE)&(WS_EX_TRANSPARENT|WS_EX_NOACTIVATE)));
+        RECT original{}, moved{};GetWindowRect(child,&original);
+        assert(SetWindowPos(child,nullptr,original.left+35,original.top+25,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE));
         for(int i=0;i<200;++i) pump();
+        GetWindowRect(child,&moved);assert(moved.left==original.left+35&&moved.top==original.top+25);
+        std::cout<<"LIVE detached window moves freely and retains its position"<<std::endl;
         assert(SendMessageTimeoutW(child,WM_NULL,0,0,SMTO_ABORTIFHUNG,2000,&response));
         std::cout<<"LIVE detached renderer remains responsive"<<std::endl;
         PostMessageW(child,WM_CLOSE,0,0);

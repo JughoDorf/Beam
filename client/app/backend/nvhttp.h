@@ -193,6 +193,7 @@ public:
     void
     beamSwitchDisplay(int appId);
     void setBeamChannel(const QString& channel) { m_BeamChannel = channel; }
+    void setBeamParentChannel(const QString& channel) { m_BeamParentChannel = channel; }
     void setCancelableRequests(bool enabled) { m_CancelableRequests = enabled; }
 
     // Beam: turn control on or off for this client's streams
@@ -246,5 +247,6 @@ private:
     bool m_TrustOnFirstUse = false;
     bool m_CancelableRequests = false;
     QString m_BeamChannel;
+    QString m_BeamParentChannel;
     QSslCertificate m_LastPeerCert;
 };

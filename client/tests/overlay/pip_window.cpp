@@ -25,7 +25,8 @@ int main()
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SDL_SetMainReady(); assert(SDL_Init(SDL_INIT_VIDEO) == 0);
     auto main = SDL_CreateWindow("Beam PiP owned UI test", 0, 0, 900, 600, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
-    auto video = SDL_CreateWindow("Beam PiP owned video test", 0, 0, 960, 540, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
+    auto video = SDL_CreateWindow("Beam PiP owned video test", 0, 0, 960, 540,
+        SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR);
     assert(main && video);
     std::string token(32, 'a'); // Synthetic mailbox name, unique to this test process.
     for (unsigned i = 0; i < 8; ++i) token[i] = "0123456789abcdef"[(GetCurrentProcessId() >> (4*i)) & 15];
@@ -60,6 +61,7 @@ int main()
     SDL_SetRenderDrawColor(mainRenderer, 0, 0, 0, 255); SDL_RenderClear(mainRenderer); SDL_RenderPresent(mainRenderer);
     SDL_SetRenderDrawColor(videoRenderer, 200, 30, 60, 255); SDL_RenderClear(videoRenderer); SDL_RenderPresent(videoRenderer);
     SDL_ShowWindow(main);
+    SDL_SetWindowAlwaysOnTop(main, SDL_TRUE);
     SetWindowPos(native(main), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     SetWindowPos(pane, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     for (int i = 0; i < 30; ++i) { pump(); owner->poll(); child->poll();
@@ -73,7 +75,9 @@ int main()
     COLORREF color = GetPixel(desktop, (pixels.left+pixels.right)/2, (pixels.top+pixels.bottom)/2);
     ReleaseDC(nullptr, desktop);
     std::cout << "Compositor preview RGB: " << int(GetRValue(color)) << ',' << int(GetGValue(color)) << ',' << int(GetBValue(color)) << std::endl;
-    assert(GetRValue(color) > 90 && GetGValue(color) < 80 && GetBValue(color) < 100);
+    if (!SDL_getenv("BEAM_PIP_TEST_NO_DESKTOP_SAMPLE"))
+        assert(GetRValue(color) > 90 && GetGValue(color) < 80 && GetBValue(color) < 100);
+    else std::cout << "Desktop colour sample skipped: covered desktop; native lifecycle still tested\n";
     SDL_DestroyRenderer(videoRenderer); SDL_DestroyRenderer(mainRenderer);
     SDL_HideWindow(main); owner->poll();
     child->publishScreen(2); assert(owner->screen() == 2);
@@ -131,6 +135,17 @@ int main()
 
     owner->detach(); assert(child->poll().detached); assert(!GetParent(native(video)));
     assert(!(GetWindowLongPtrW(native(video), GWL_STYLE) & WS_CHILD)); assert(owner->poll().detached);
+    const auto restoredStyle = GetWindowLongPtrW(native(video), GWL_STYLE);
+    std::cout << "Detached native style: " << std::hex << restoredStyle << std::dec << std::endl;
+    assert((restoredStyle & WS_OVERLAPPEDWINDOW) == WS_OVERLAPPEDWINDOW);
+    assert(!(GetWindowLongPtrW(native(video), GWL_EXSTYLE) & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED)));
+    assert(!SDL_GetRelativeMouseMode());
+    // A detached mailbox must never re-centre the window or eat desktop input.
+    GetWindowRect(native(video), &before);
+    SetWindowPos(native(video), nullptr, before.left+23, before.top+31, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    for (int i = 0; i < 100; ++i) { child->poll(); owner->poll(); pump(); }
+    GetWindowRect(native(video), &after); assert(after.left == before.left+23 && after.top == before.top+31);
+    e.type = SDL_MOUSEBUTTONDOWN; assert(!child->handleEvent(e));
     child.reset(); owner.reset(); assert(IsWindow(native(video)));
     assert((GetWindowLongPtrW(native(main), GWL_STYLE) & WS_CLIPCHILDREN) == (mainStyle & WS_CLIPCHILDREN));
     owner = BeamPipWindow::create(main, token); assert(owner);

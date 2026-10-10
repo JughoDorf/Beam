@@ -1019,6 +1019,10 @@ int main(int argc, char *argv[])
                 preferences->quitAppAfter = false;
                 preferences->enableMdns = false;
                 preferences->beamPip = false;
+                // The second desktop window must leave the local cursor free
+                // to reach its caption, resize borders and the main window.
+                preferences->absoluteMouseMode = true;
+                preferences->captureSysKeysMode = StreamingPreferences::CSK_OFF;
             }
             QString host    = streamParser.getHost();
             QString appName = streamParser.getAppName();

@@ -40,6 +40,7 @@ namespace rtsp_stream {
     std::string beam_user;  ///< Account assigned by password login or Moonlight PIN pairing.
     bool beam_moonlight = false;
     std::string beam_channel;
+    bool beam_auxiliary = false;  ///< Validated additional window of an active authenticated session.
     std::shared_ptr<beam::screens::capture_target_t> beam_target;
     std::string unique_id;
     crypto::PERM perm;

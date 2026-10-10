@@ -147,8 +147,8 @@ namespace beam::users {
       return !silent && (assigned_user || (pin_client ? moonlight : beam));
     }
 
-    constexpr bool allows(bool disconnect, bool pin_client, bool silent, bool assigned_user) const {
-      return allows_client(pin_client, silent, assigned_user) && (assigned_user || (disconnect ? disconnected : connected));
+    constexpr bool allows(bool disconnect, bool pin_client, bool silent, bool assigned_user, bool auxiliary = false) const {
+      return !auxiliary && allows_client(pin_client, silent, assigned_user) && (assigned_user || (disconnect ? disconnected : connected));
     }
   };
 

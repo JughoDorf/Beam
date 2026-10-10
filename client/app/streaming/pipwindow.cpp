@@ -126,11 +126,15 @@ struct BeamPipWindow::Impl {
     void restoreChild()
     {
         // This executes in the child process, so SDL receives normal resize events.
+        if (detached) return;
+        SDL_CaptureMouse(SDL_FALSE);
+        SDL_SetRelativeMouseMode(SDL_FALSE);
         SetWindowLongPtrW(child, GWL_STYLE, style);
         SetWindowLongPtrW(child, GWL_EXSTYLE, exStyle);
         SetWindowPos(child, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                      SWP_NOACTIVATE | SWP_FRAMECHANGED);
         SDL_SetWindowBordered(sdl, SDL_TRUE);
+        SDL_SetWindowResizable(sdl, SDL_TRUE);
         SDL_SetWindowSize(sdl, 900, 600);
         SDL_SetWindowPosition(sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
         SDL_ShowWindow(sdl);
@@ -138,6 +142,9 @@ struct BeamPipWindow::Impl {
         // came from hidden startup. Restore visibility and normal taskbar ownership.
         SetWindowLongPtrW(child, GWLP_HWNDPARENT, 0);
         SetWindowLongPtrW(child, GWL_EXSTYLE, exStyle);
+        SetWindowLongPtrW(child, GWL_STYLE, style | WS_VISIBLE);
+        SetWindowPos(child, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
         ShowWindow(child, SW_SHOWNORMAL);
         detached = true;
         InterlockedExchange(&shared->detached, 1);
@@ -292,7 +299,8 @@ std::unique_ptr<BeamPipWindow> BeamPipWindow::attach(SDL_Window* sdl, const std:
     impl->ownerProcess = OpenProcess(SYNCHRONIZE, FALSE, mainPid);
     if (!impl->ownerProcess) return nullptr;
     impl->style = (GetWindowLongPtrW(impl->child, GWL_STYLE) & ~(WS_CHILD | WS_POPUP | WS_MAXIMIZE | WS_MINIMIZE)) | WS_OVERLAPPEDWINDOW;
-    impl->exStyle = (GetWindowLongPtrW(impl->child, GWL_EXSTYLE) & ~(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) | WS_EX_APPWINDOW;
+    impl->exStyle = (GetWindowLongPtrW(impl->child, GWL_EXSTYLE) &
+        ~(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_TOPMOST)) | WS_EX_APPWINDOW;
     // Keep the source viewport fixed. DWM scales its live surface in the owner
     // process; corner dragging never calls DXGI ResizeBuffers on the helper.
     SetWindowLongPtrW(impl->child, GWL_EXSTYLE,
@@ -335,6 +343,7 @@ void BeamPipWindow::setProcessId(uint32_t pid)
 BeamPipWindow::Update BeamPipWindow::poll()
 {
     Update result;
+    if (m->detached) { result.detached = true; return result; }
     if (m->owner) {
         if (read(m->shared->detached)) {
             m->detached = true; m->releaseJob(); result.detached = true; return result;
@@ -417,7 +426,7 @@ BeamPipWindow::Update BeamPipWindow::poll()
 
 bool BeamPipWindow::handleEvent(const SDL_Event& event)
 {
-    if (m->owner) return false;
+    if (m->owner || m->detached) return false;
     if (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST || event.window.event == SDL_WINDOWEVENT_HIDDEN) && m->pressed) {
         m->pressed = false; SDL_CaptureMouse(SDL_FALSE);
     }

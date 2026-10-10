@@ -423,6 +423,7 @@ namespace stream {
     std::string beam_user;
     bool beam_moonlight = false;
     std::string beam_channel;
+    bool beam_auxiliary = false;
     bool beam_notification_silent = false;
     std::atomic<crypto::PERM> permission {crypto::PERM::_no};  ///< Effective session rights shared with HTTP handlers.
     std::atomic<bool> beam_view_only {false};  ///< Client-requested view-only restriction.
@@ -2044,7 +2045,11 @@ namespace stream {
       const auto user = beam::users::find(session.beam_user);
       // Re-read silent mode so changes during a session apply to its disconnect too.
       const bool silent = user ? user->silent : (!session.beam_user.empty() || session.beam_notification_silent);
-      if (beam::users::notifications().allows(disconnected, session.beam_moonlight, silent, user.has_value())) {
+      if (session.beam_auxiliary) {
+        BOOST_LOG(debug) << "Beam: auxiliary window "sv << (disconnected ? "disconnected" : "connected")
+                         << "; notification suppressed"sv;
+      }
+      if (beam::users::notifications().allows(disconnected, session.beam_moonlight, silent, user.has_value(), session.beam_auxiliary)) {
         if (disconnected) system_tray::update_tray_client_disconnected(session.connection_label);
         else system_tray::update_tray_client_connected(session.connection_label);
       }
@@ -2294,6 +2299,7 @@ namespace stream {
       session->beam_user = launch_session.beam_user;
       session->beam_moonlight = launch_session.beam_moonlight;
       session->beam_channel = launch_session.beam_channel;
+      session->beam_auxiliary = launch_session.beam_auxiliary;
       if (const auto user = beam::users::find(session->beam_user)) session->beam_notification_silent = user->silent;
       session->beam_view_only.store(launch_session.beam_view_only);
       session->permission.store(beam::access::effective_permissions(launch_session.perm, launch_session.beam_view_only));

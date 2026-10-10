@@ -293,6 +293,8 @@ private:
     bool m_AudioDisabled;
     bool m_AudioMuted;
     std::atomic<bool> m_BeamAudioMuted {false};
+    bool m_BeamAuxiliaryWindow = false;
+    QString m_BeamParentChannel;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;
     bool m_UnexpectedTermination;

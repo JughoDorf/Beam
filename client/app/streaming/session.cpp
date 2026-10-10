@@ -709,9 +709,12 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
     m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
     m_BeamStretch = m_Preferences->beamStretch;
     beamSetTarget(app);
-    if (qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1) {
+    m_BeamAuxiliaryWindow = qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1 ||
+                           !qEnvironmentVariableIsEmpty("BEAM_PIP_TOKEN");
+    if (m_BeamAuxiliaryWindow) {
         m_BeamAudioMuted.store(true);
         m_BeamDisconnectOnly = true;
+        m_BeamParentChannel = qEnvironmentVariable("BEAM_PARENT_CHANNEL");
     }
     m_BeamPipMode.arm(m_Preferences->beamPip, BeamPipWindow::supported(),
                       qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1);
@@ -746,7 +749,10 @@ void Session::beamSetTarget(const NvApp& display)
     bool independent;
     { QReadLocker lock(&m_Computer->lock); independent = m_Computer->beamIndependentDisplays; }
     if (independent && !display.beamVirtual) {
-        if (m_BeamChannel.isEmpty()) m_BeamChannel = QUuid::createUuid().toRfc4122().toHex();
+        if (m_BeamChannel.isEmpty()) {
+            m_BeamChannel = QUuid::createUuid().toRfc4122().toHex();
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: independent display channel %s", qPrintable(m_BeamChannel));
+        }
         m_BeamDisconnectOnly = true;
     } else m_BeamChannel.clear();
 }
@@ -1277,7 +1283,8 @@ void Session::beamRenderBar(bool force)
         } else if (m_BeamMenu == BeamMenu::Media) {
             add(BeamBar::ActionFullscreen, (SDL_GetWindowFlags(m_Window) & m_FullScreenFlag)
                 ? "Перейти в окно" : "На весь экран");
-            add(BeamBar::ActionAudio, m_BeamAudioMuted.load() ? "Включить звук" : "Выключить звук");
+            add(BeamBar::ActionAudio, m_BeamAuxiliaryWindow ? "Звук в основном окне" :
+                (m_BeamAudioMuted.load() ? "Включить звук" : "Выключить звук"), false, !m_BeamAuxiliaryWindow);
         }
     }
 
@@ -1326,7 +1333,8 @@ void Session::beamBarActivate(int index)
             !m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug));
         beamRenderBar(); return;
     case BeamBar::ActionAudio:
-        m_BeamAudioMuted.store(!m_BeamAudioMuted.load()); beamRenderBar(); return;
+        if (!m_BeamAuxiliaryWindow) m_BeamAudioMuted.store(!m_BeamAudioMuted.load());
+        beamRenderBar(); return;
     case BeamBar::ActionFullscreen:
         beamHideBar(); toggleFullscreen(); return;
     case BeamBar::ActionHide:
@@ -1357,6 +1365,7 @@ void Session::beamOpenDisplayWindow(int appId, bool pip)
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.remove("BEAM_PIP_TOKEN"); // A detached PiP must not pass its old mailbox to a new window.
     environment.insert("BEAM_AUXILIARY_WINDOW", "1");
+    environment.insert("BEAM_PARENT_CHANNEL", m_BeamParentChannel.isEmpty() ? m_BeamChannel : m_BeamParentChannel);
     QString host;
     { QReadLocker lock(&m_Computer->lock); host = m_Computer->uuid; }
     environment.insert("BEAM_AUXILIARY_HOST", host);
@@ -1807,6 +1816,14 @@ bool Session::initialize(QQuickWindow* qtWindow)
     m_AudioCallbacks.cleanup = arCleanup;
     m_AudioCallbacks.decodeAndPlaySample = arDecodeAndPlaySample;
     m_AudioCallbacks.capabilities = getAudioRendererCapabilities(m_StreamConfig.audioConfiguration);
+    if (m_BeamAuxiliaryWindow) {
+        // Keep the original network protocol, but never open a second playback
+        // endpoint or Opus decoder. This role survives PiP detach and restream.
+        m_AudioCallbacks.init = [](int, const POPUS_MULTISTREAM_CONFIGURATION, void*, int) -> int { return 0; };
+        m_AudioCallbacks.cleanup = []() {};
+        m_AudioCallbacks.decodeAndPlaySample = [](char*, int) {};
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: auxiliary audio disabled; playback stays in the main window");
+    }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "Audio channel count: %d",
@@ -2298,7 +2315,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     const std::string audioKey = audioEndpoint.empty() ? std::string() :
         BeamDecoderCache::audioKey(audioEndpoint, m_StreamConfig.audioConfiguration);
     BeamDecoderProbe audioProbe;
-    bool audioTestPassed = !audioKey.empty() && m_BeamDecoderCache->find(audioKey, audioProbe);
+    bool audioTestPassed = m_BeamAuxiliaryWindow || (!audioKey.empty() && m_BeamDecoderCache->find(audioKey, audioProbe));
     if (!audioTestPassed) {
         audioTestPassed = testAudio(m_StreamConfig.audioConfiguration);
         if (audioTestPassed && !audioKey.empty()) {
@@ -2739,6 +2756,7 @@ bool Session::startConnectionAsync()
     try {
         NvHTTP http(m_Computer);
         http.setBeamChannel(m_BeamChannel);
+        http.setBeamParentChannel(m_BeamParentChannel);
         http.startApp(m_Computer->isBeamServer || m_Computer->currentGameId == 0 ? "launch" : "resume",
                       m_Computer->isNvidiaServerSoftware,
                       m_App.id, &m_StreamConfig,

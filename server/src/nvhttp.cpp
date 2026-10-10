@@ -1792,6 +1792,20 @@ namespace nvhttp {
     auto named_cert_p = get_verified_cert(request);
     const std::string channel {get_arg(args, "beamchannel", "")};
     const bool independent = !channel.empty();
+    const std::string parent_channel {get_arg(args, "beamparent", "")};
+    bool auxiliary = false;
+    if (!parent_channel.empty()) {
+      // A client flag alone cannot suppress notifications. Require a running
+      // channel belonging to the same authenticated device certificate.
+      const auto parent = rtsp_stream::find_channel_session(named_cert_p->uuid, parent_channel);
+      if (!independent || !beam::screens::valid_channel(parent_channel) || parent_channel == channel ||
+          !parent || stream::session::state(*parent) != stream::session::state_e::RUNNING) {
+        tree.put("root.<xmlattr>.status_code", 409);
+        tree.put("root.<xmlattr>.status_message", "Основной сеанс этого устройства уже закрыт; подключитесь заново");
+        return;
+      }
+      auxiliary = true;
+    }
     if (independent && (!beam::screens::valid_channel(channel) || !video::beam_independent_displays_supported())) {
       tree.put("root.<xmlattr>.status_code", 409);
       tree.put("root.<xmlattr>.status_message", "Сервер не поддерживает независимые экраны");
@@ -1942,6 +1956,7 @@ namespace nvhttp {
       launch_session->virtual_display = beam_display->is_virtual;
       if (independent) {
         launch_session->beam_channel = channel;
+        launch_session->beam_auxiliary = auxiliary;
         launch_session->beam_target = std::make_shared<beam::screens::capture_target_t>(beam_display->capture_name);
       } else {
         video::beam_request_display(beam_display->is_virtual ? std::string {} : beam_display->capture_name);
