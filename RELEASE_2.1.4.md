@@ -28,13 +28,12 @@ ordinary and detached window movement; 450 real-video resize gestures across
 close, detach and owner-exit; primary survival; source baseline checks for 59 media
 files, seven encoder option sets and the original transport.
 
-Only one physical monitor is available in this fixture. Selection/exchange of two
-distinct physical monitors still requires hardware acceptance. A screenshot picker
-covered the desktop during the final lifecycle run, so desktop pixel comparisons
-were explicitly skipped with BEAM_PIP_TEST_NO_DESKTOP_SAMPLE=1; native events,
-hardware decoding, DWM attachment and audio checks still ran. Default test mode
-continues requiring desktop pixel checks. One earlier native test passed its pixel
-check before the picker became active.
+After the screenshot picker was closed, the complete lifecycle suite passed in
+default strict mode, including desktop pixel readback of hardware-decoded video
+in all three DWM preview lifecycles. The native window suite also passed its
+compositor pixel check. Only one physical monitor is available in this fixture;
+selection/exchange of two distinct physical monitors still requires hardware
+acceptance. These are functional stress checks, not a matched latency benchmark.
 
 Installers are local test artifacts. Website downloads remain client 2.1.3,
 server 2.1.0; Android and EasyTier module versions are unchanged.
