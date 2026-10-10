@@ -40,3 +40,7 @@ Also check a forbidden/disconnected monitor and a new session immediately after
 closing. `display switch acknowledgement` measures the HTTP confirmation; it does
 not measure the first displayed frame or input-to-photon latency. Video capture,
 encoding, transport, decoding and pacing remain governed by the existing baseline.
+
+* `decoder_cache.cpp`: remembered decoder/audio probe policy (fingerprint invalidation,
+  no stored failures, damaged entries, bounded storage, audio endpoint keys). Plain
+  `cl /std:c++17 /EHsc /W4`, also run in CI.

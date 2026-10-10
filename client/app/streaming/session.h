@@ -16,6 +16,7 @@
 #include "beamoverlayinput.h"
 #include "beamoverlaydrag.h"
 #include "beamscreenswitch.h"
+#include "beamdecodercache.h"
 #include "backend/nvhttp.h"
 #include "beambar.h"
 #include "beamclipboardsync.h"
@@ -206,10 +207,16 @@ private:
         Hardware
     };
 
-    static
+    // Beam: not static, it consults this session's remembered decoder probes
     DecoderAvailability getDecoderAvailability(SDL_Window* window,
                                                StreamingPreferences::VideoDecoderSelection vds,
                                                int videoFormat, int width, int height, int frameRate);
+
+    // Beam: drop remembered probes when the stream decoder disagrees with them
+    void beamVerifyDecoderCache(bool created);
+
+    // Beam: hidden test window, created on the first probe the cache cannot answer
+    SDL_Window* beamProbeWindow();
 
     static
     bool chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
@@ -344,6 +351,13 @@ private:
     enum class BeamMenu { Root, Displays, Windows, Pip, Control, Media };
     BeamMenu m_BeamMenu = BeamMenu::Root;
     std::unique_ptr<BeamPipWindow> m_BeamPip;
+    // Remembered test-decoder results (null when disabled); verified once against the stream decoder
+    std::unique_ptr<BeamDecoderCache> m_BeamDecoderCache;
+    bool m_BeamDecoderCacheUsed = false;
+    bool m_BeamDecoderExpectedHardware = false;
+    bool m_BeamDecoderVerified = false;
+    SDL_Window* m_BeamProbeWindow = nullptr;
+    bool m_BeamProbeWindowFailed = false;
     QString m_BeamPipToken;
     bool m_BeamPipAttachAttempted = false;
     BeamPipSwap m_BeamPipSwap;

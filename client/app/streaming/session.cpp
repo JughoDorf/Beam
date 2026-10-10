@@ -1,4 +1,5 @@
 #include "session.h"
+#include "beamdecodercachestore.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "backend/richpresencemanager.h"
@@ -531,6 +532,18 @@ Session::getDecoderAvailability(SDL_Window* window,
                                 StreamingPreferences::VideoDecoderSelection vds,
                                 int videoFormat, int width, int height, int frameRate)
 {
+    // Beam: the same system and parameters already produced a working test decoder
+    const std::string cacheKey = BeamDecoderCache::key("availability", vds, StreamingPreferences::RS_PROBE_ONLY,
+                                                       videoFormat, width, height, frameRate);
+    BeamDecoderProbe cached;
+    if (m_BeamDecoderCache && m_BeamDecoderCache->find(cacheKey, cached)) {
+        m_BeamDecoderCacheUsed = true;
+        return cached.availability == 2 ? DecoderAvailability::Hardware : DecoderAvailability::Software;
+    }
+    if (window == nullptr && (window = beamProbeWindow()) == nullptr) {
+        return DecoderAvailability::None;
+    }
+
     IVideoDecoder* decoder;
 
     if (!chooseDecoder(vds,
@@ -544,29 +557,60 @@ Session::getDecoderAvailability(SDL_Window* window,
 
     delete decoder;
 
+    if (m_BeamDecoderCache) {
+        BeamDecoderProbe probe;
+        probe.availability = hw ? 2 : 1;
+        m_BeamDecoderCache->store(cacheKey, probe);
+    }
+
     return hw ? DecoderAvailability::Hardware : DecoderAvailability::Software;
 }
 
 bool Session::populateDecoderProperties(SDL_Window* window)
 {
-    IVideoDecoder* decoder;
-
-    // NB: We pass the real renderer selection rather than RS_PROBE_ONLY
-    // here because this is operating on the real streaming window, and
-    // instantiating Metal or AVSBDL renderers can interfere with MoltenVK's
-    // attempt to change the window's colorspace, causing washed out colors.
-    if (!chooseDecoder(m_Preferences->videoDecoderSelection,
-                       m_Preferences->rendererSelection,
-                       window,
-                       m_SupportedVideoFormats.first(),
-                       m_StreamConfig.width,
-                       m_StreamConfig.height,
-                       m_StreamConfig.fps,
-                       false, false, true, decoder)) {
-        return false;
+    // Beam: properties of this exact decoder configuration may already be known
+    const std::string cacheKey = BeamDecoderCache::key("properties", m_Preferences->videoDecoderSelection,
+                                                       m_Preferences->rendererSelection, m_SupportedVideoFormats.first(),
+                                                       m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps);
+    BeamDecoderProbe probe;
+    if (m_BeamDecoderCache && m_BeamDecoderCache->find(cacheKey, probe)) {
+        m_BeamDecoderCacheUsed = true;
     }
+    else {
+        IVideoDecoder* decoder;
+        if (window == nullptr && (window = beamProbeWindow()) == nullptr) {
+            return false;
+        }
 
-    m_VideoCallbacks.capabilities = decoder->getDecoderCapabilities();
+        // NB: We pass the real renderer selection rather than RS_PROBE_ONLY
+        // here because this is operating on the real streaming window, and
+        // instantiating Metal or AVSBDL renderers can interfere with MoltenVK's
+        // attempt to change the window's colorspace, causing washed out colors.
+        if (!chooseDecoder(m_Preferences->videoDecoderSelection,
+                           m_Preferences->rendererSelection,
+                           window,
+                           m_SupportedVideoFormats.first(),
+                           m_StreamConfig.width,
+                           m_StreamConfig.height,
+                           m_StreamConfig.fps,
+                           false, false, true, decoder)) {
+            return false;
+        }
+
+        probe.availability = decoder->isHardwareAccelerated() ? 2 : 1;
+        probe.capabilities = decoder->getDecoderCapabilities();
+        probe.colorspace = decoder->getDecoderColorspace();
+        probe.colorRange = decoder->getDecoderColorRange();
+        probe.alwaysFullScreen = decoder->isAlwaysFullScreen();
+        delete decoder;
+
+        if (m_BeamDecoderCache) {
+            m_BeamDecoderCache->store(cacheKey, probe);
+        }
+    }
+    m_BeamDecoderExpectedHardware = probe.availability == 2;
+
+    m_VideoCallbacks.capabilities = probe.capabilities;
     if (m_VideoCallbacks.capabilities & CAPABILITY_PULL_RENDERER) {
         // It is an error to pass a push callback when in pull mode
         m_VideoCallbacks.submitDecodeUnit = nullptr;
@@ -581,7 +625,7 @@ bool Session::populateDecoderProperties(SDL_Window* window)
                     m_StreamConfig.colorSpace);
     }
     else {
-        m_StreamConfig.colorSpace = decoder->getDecoderColorspace();
+        m_StreamConfig.colorSpace = probe.colorspace;
     }
 
     if (Utils::getEnvironmentVariableOverride("COLOR_RANGE_OVERRIDE", &m_StreamConfig.colorRange)) {
@@ -590,16 +634,44 @@ bool Session::populateDecoderProperties(SDL_Window* window)
                     m_StreamConfig.colorRange);
     }
     else {
-        m_StreamConfig.colorRange = decoder->getDecoderColorRange();
+        m_StreamConfig.colorRange = probe.colorRange;
     }
 
-    if (decoder->isAlwaysFullScreen()) {
+    if (probe.alwaysFullScreen) {
         m_IsFullScreen = true;
     }
 
-    delete decoder;
-
     return true;
+}
+
+SDL_Window* Session::beamProbeWindow()
+{
+    if (m_BeamProbeWindow == nullptr && !m_BeamProbeWindowFailed) {
+        m_BeamProbeWindow = StreamUtils::createTestWindow();
+        if (m_BeamProbeWindow == nullptr) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Failed to create window for hardware decode test: %s",
+                         SDL_GetError());
+            m_BeamProbeWindowFailed = true;
+        }
+    }
+    return m_BeamProbeWindow;
+}
+
+void Session::beamVerifyDecoderCache(bool created)
+{
+    if (!m_BeamDecoderCache || !m_BeamDecoderCacheUsed || m_BeamDecoderVerified) {
+        return;
+    }
+    m_BeamDecoderVerified = true;
+    if (created && m_VideoDecoder != nullptr && m_VideoDecoder->isHardwareAccelerated() == m_BeamDecoderExpectedHardware) {
+        return;
+    }
+    // A driver or GPU change the fingerprint did not reveal: probe everything next time.
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "Beam: remembered decoder probes do not match the stream decoder; they are cleared");
+    m_BeamDecoderCache->clear();
+    BeamDecoderCacheStore::save(*m_BeamDecoderCache);
 }
 
 Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *preferences)
@@ -1606,6 +1678,9 @@ bool Session::initialize(QQuickWindow* qtWindow)
     QElapsedTimer preparationTimer;
     preparationTimer.start();
     m_QtWindow = qtWindow;
+    // Beam: test decoders already proven on this exact system need not be created again
+    m_BeamDecoderCache = BeamDecoderCacheStore::load();
+    m_BeamDecoderCacheUsed = m_BeamDecoderVerified = false;
 
 #ifdef Q_OS_DARWIN
     if (qEnvironmentVariableIntValue("I_WANT_BUGGY_FULLSCREEN") == 0) {
@@ -1669,13 +1744,20 @@ bool Session::initialize(QQuickWindow* qtWindow)
     getWindowDimensions(x, y, width, height);
 
     // Create a hidden window to use for decoder initialization tests
-    SDL_Window* testWindow = StreamUtils::createTestWindow();
-    if (!testWindow) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "Failed to create window for hardware decode test: %s",
-                     SDL_GetError());
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
-        return false;
+    // Beam: with remembered probes the hidden test window is created on the first miss only
+    SDL_Window* testWindow = nullptr;
+    if (m_BeamDecoderCache) {
+        SDL_StopTextInput(); // as createTestWindow() does before any window exists
+    }
+    else {
+        testWindow = StreamUtils::createTestWindow();
+        if (!testWindow) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Failed to create window for hardware decode test: %s",
+                         SDL_GetError());
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            return false;
+        }
     }
 
     qInfo() << "Server GPU:" << m_Computer->gpuModel;
@@ -1955,13 +2037,30 @@ bool Session::initialize(QQuickWindow* qtWindow)
         ret = populateDecoderProperties(testWindow);
     }
 
-    SDL_DestroyWindow(testWindow);
+    if (testWindow != nullptr) {
+        SDL_DestroyWindow(testWindow);
+    }
+    if (m_BeamProbeWindow != nullptr) {
+        SDL_DestroyWindow(m_BeamProbeWindow);
+        m_BeamProbeWindow = nullptr;
+    }
+    if (m_BeamProbeWindowFailed) {
+        // Same outcome as a failed upfront test window: no decoder can be probed.
+        m_BeamProbeWindowFailed = false;
+        ret = false;
+    }
+
+    if (m_BeamDecoderCache && ret) {
+        BeamDecoderCacheStore::save(*m_BeamDecoderCache);
+    }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Beam: preparation %lld ms (codec selection %lld, validation %lld, decoder properties/cleanup %lld), success %d",
+                "Beam: preparation %lld ms (codec selection %lld, validation %lld, decoder properties/cleanup %lld), success %d, remembered probes %d/%d",
                 (long long)preparationTimer.elapsed(), (long long)validationStart,
                 (long long)(validationEnd - validationStart),
-                (long long)(preparationTimer.elapsed() - validationEnd), ret);
+                (long long)(preparationTimer.elapsed() - validationEnd), ret,
+                m_BeamDecoderCache ? m_BeamDecoderCache->hits() : 0,
+                m_BeamDecoderCache ? m_BeamDecoderCache->hits() + m_BeamDecoderCache->misses() : 0);
 
     if (!ret) {
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -2194,7 +2293,19 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     }
 
     // Test if audio works at the specified audio configuration
-    bool audioTestPassed = testAudio(m_StreamConfig.audioConfiguration);
+    // (Beam: unless this playback endpoint and format already passed it; failures are tested every time)
+    const std::string audioEndpoint = m_BeamDecoderCache ? BeamDecoderCacheStore::defaultAudioEndpoint() : std::string();
+    const std::string audioKey = audioEndpoint.empty() ? std::string() :
+        BeamDecoderCache::audioKey(audioEndpoint, m_StreamConfig.audioConfiguration);
+    BeamDecoderProbe audioProbe;
+    bool audioTestPassed = !audioKey.empty() && m_BeamDecoderCache->find(audioKey, audioProbe);
+    if (!audioTestPassed) {
+        audioTestPassed = testAudio(m_StreamConfig.audioConfiguration);
+        if (audioTestPassed && !audioKey.empty()) {
+            audioProbe.availability = 2;
+            m_BeamDecoderCache->store(audioKey, audioProbe);
+        }
+    }
 
     // Gracefully degrade to stereo if surround sound doesn't work
     if (!audioTestPassed && CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(m_StreamConfig.audioConfiguration) > 2) {
@@ -3377,12 +3488,14 @@ void Session::exec()
                                    enableVsync && m_Preferences->framePacing,
                                    false,
                                    s_ActiveSession->m_VideoDecoder)) {
+                    beamVerifyDecoderCache(false);
                     SDL_UnlockMutex(m_DecoderLock);
                     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                                  "Failed to recreate decoder after reset");
                     emit displayLaunchError(tr("Unable to initialize video decoder. Please check your streaming settings and try again."));
                     goto DispatchDeferredCleanup;
                 }
+                beamVerifyDecoderCache(true);
 
                 // As of SDL 2.0.12, SDL_RecreateWindow() doesn't carry over mouse capture
                 // or mouse hiding state to the new window. By capturing after the decoder

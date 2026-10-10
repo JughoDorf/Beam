@@ -200,6 +200,7 @@ SOURCES += \
     streaming/session.cpp \
     streaming/beambar.cpp \
     streaming/pipwindow.cpp \
+    streaming/beamdecodercachestore.cpp \
     streaming/audio/audio.cpp \
     streaming/audio/renderers/sdlaud.cpp \
     gui/computermodel.cpp \
@@ -241,6 +242,8 @@ HEADERS += \
     streaming/session.h \
     streaming/beambar.h \
     streaming/pipwindow.h \
+    streaming/beamdecodercache.h \
+    streaming/beamdecodercachestore.h \
     streaming/pipgeometry.h \
     streaming/pipswap.h \
     streaming/pipmode.h \
