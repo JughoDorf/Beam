@@ -166,6 +166,7 @@ public:
     Q_PROPERTY(bool beamViewOnly MEMBER beamViewOnly NOTIFY beamViewOnlyChanged)
     Q_PROPERTY(bool beamOverlayButton MEMBER beamOverlayButton NOTIFY beamOverlayButtonChanged)
     Q_PROPERTY(bool beamStretch MEMBER beamStretch NOTIFY beamStretchChanged)
+    Q_PROPERTY(bool beamPip MEMBER beamPip NOTIFY beamPipChanged)
     Q_PROPERTY(bool beamClipboard MEMBER beamClipboard NOTIFY beamClipboardChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
@@ -208,6 +209,7 @@ public:
     bool keepAwake;
     bool beamOverlayButton;
     bool beamStretch;
+    bool beamPip;
     bool beamViewOnly; // Beam: watch without sending any input
     bool beamClipboard; // Beam: text copied here can be pasted on the host and back
     int packetSize;
@@ -262,6 +264,7 @@ signals:
     void beamViewOnlyChanged();
     void beamOverlayButtonChanged();
     void beamStretchChanged();
+    void beamPipChanged();
     void beamClipboardChanged();
     void languageChanged();
     void rendererSelectionChanged();

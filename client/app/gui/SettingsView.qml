@@ -1618,6 +1618,12 @@ Item {
                     }
                     Label { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Кнопка перемещается мышью. Меню доступно через Ctrl+Alt+Shift+B даже при скрытой кнопке. Настройка применяется при следующем подключении.") }
                     SettingsCheckBox {
+                        objectName: "beamPipCheck"
+                        text: "BeamPiP"; checked: StreamingPreferences.beamPip
+                        onToggled: StreamingPreferences.beamPip = checked
+                    }
+                    Label { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Открывать второй доступный физический монитор в миниатюре при подключении. Нажатие меняет экраны местами; миниатюру можно перемещать и менять её размер. В сеансе режим включается и выключается через меню Beam.") }
+                    SettingsCheckBox {
                         text: qsTr("Растянуть на весь экран"); checked: StreamingPreferences.beamStretch
                         onToggled: StreamingPreferences.beamStretch = checked
                     }

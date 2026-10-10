@@ -44,6 +44,18 @@ jobs:
           if errorlevel 1 exit /b 1
           clipboard.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc /W4 client\tests\overlay\pip_geometry.cpp /Fe:pip-geometry.exe
+          if errorlevel 1 exit /b 1
+          pip-geometry.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc /W4 client\tests\overlay\pip_swap.cpp /Fe:pip-swap.exe
+          if errorlevel 1 exit /b 1
+          pip-swap.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc /W4 client\tests\overlay\pip_mode.cpp /Fe:pip-mode.exe
+          if errorlevel 1 exit /b 1
+          pip-mode.exe
+          if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++20 /EHsc /Iserver server\tests\network\internet.cc /Fe:internet-policy.exe
           if errorlevel 1 exit /b 1
           internet-policy.exe

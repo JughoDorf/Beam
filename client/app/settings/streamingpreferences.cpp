@@ -55,6 +55,7 @@
 #define SER_BEAMVIEWONLY "beamviewonly"
 #define SER_BEAMOVERLAYBUTTON "beamoverlaybutton"
 #define SER_BEAMSTRETCH "beamstretch"
+#define SER_BEAMPIP "beampip"
 #define SER_BEAMCLIPBOARD "beamclipboard"
 #define SER_LANGUAGE "language"
 #define SER_BEAMMODE "beammode"
@@ -237,6 +238,7 @@ void StreamingPreferences::reload()
     beamViewOnly = settings.value(SER_BEAMVIEWONLY, false).toBool();
     beamOverlayButton = settings.value(SER_BEAMOVERLAYBUTTON, true).toBool();
     beamStretch = settings.value(SER_BEAMSTRETCH, false).toBool();
+    beamPip = settings.value(SER_BEAMPIP, false).toBool();
     beamClipboard = modeValue(SER_BEAMCLIPBOARD, true, false).toBool();
     enableHdr = modeValue(SER_HDR, false, false).toBool();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(modeValue(SER_CAPTURESYSKEYS,
@@ -458,6 +460,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_BEAMVIEWONLY, beamViewOnly);
     settings.setValue(SER_BEAMOVERLAYBUTTON, beamOverlayButton);
     settings.setValue(SER_BEAMSTRETCH, beamStretch);
+    settings.setValue(SER_BEAMPIP, beamPip);
     settings.remove("beamnetworkmode"); // Obsolete optimization profile; never used by transport.
     settings.setValue(modeKey(SER_BEAMCLIPBOARD), beamClipboard);
 }

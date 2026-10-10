@@ -19,6 +19,9 @@
 #include "backend/nvhttp.h"
 #include "beambar.h"
 #include "beamclipboardsync.h"
+#include "pipwindow.h"
+#include "pipswap.h"
+#include "pipmode.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -318,13 +321,16 @@ private:
     void beamHideBar(bool restoreCapture = true);
     void beamRenderBar(bool force = false);
     void beamBarActivate(int index);
-    void beamSwitchToApp(int appId, const QString& label);
+    void beamSwitchToApp(int appId, const QString& label, bool pipInternal = false);
     void beamStartDisplaySwitch(int appId, const QString& label);
     void beamDisplaySwitchFinished();
     void beamFinishDisplaySwitch();
     void beamStopDisplaySwitch();
     void beamRefreshCurrentDisplay();
-    void beamOpenDisplayWindow(int appId);
+    void beamOpenDisplayWindow(int appId, bool pip = false);
+    void beamPollPip();
+    void beamPipSwitchFinished(int appId, bool success);
+    void beamPipEnded();
     float beamUiScale();
     QVector<NvApp> beamDisplays();
 
@@ -336,6 +342,14 @@ private:
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
     bool m_BeamWindowMenu = false;
+    bool m_BeamPipMenu = false;
+    std::unique_ptr<BeamPipWindow> m_BeamPip;
+    QString m_BeamPipToken;
+    bool m_BeamPipAttachAttempted = false;
+    BeamPipSwap m_BeamPipSwap;
+    BeamPipMode m_BeamPipMode;
+    uint32_t m_BeamPipChildSerial = 0;
+    Uint32 m_BeamPipFullscreenFlag = 0;
     QString m_BeamChannel;
     bool m_BeamStretch = false; // Immutable while the renderer/input threads run.
     bool m_BeamLauncherHidden = false;

@@ -641,6 +641,15 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
         m_BeamAudioMuted.store(true);
         m_BeamDisconnectOnly = true;
     }
+    m_BeamPipMode.arm(m_Preferences->beamPip, BeamPipWindow::supported(),
+                      qEnvironmentVariableIntValue("BEAM_AUXILIARY_WINDOW") == 1);
+    m_BeamPipToken = qEnvironmentVariable("BEAM_PIP_TOKEN");
+    if (!m_BeamPipToken.isEmpty()) {
+        m_BeamViewOnly = true;
+        m_BeamLauncherHidden = true;
+        m_BeamAudioMuted.store(true);
+        m_BeamDisconnectOnly = true;
+    }
 }
 
 // Beam: every screen is streamed at the settings of the mode in use; the host creates
@@ -906,12 +915,13 @@ static void pushBeamDisplayChanged(int appId, uint32_t generation)
 
 void Session::setBeamViewOnly(bool viewOnly)
 {
-    m_BeamViewOnly = viewOnly;
+    m_BeamViewOnly = viewOnly || !m_BeamPipToken.isEmpty();
 }
 
 void Session::beamShowMessage(const QString& text, int durationMs)
 {
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: %s", text.toUtf8().constData());
+    if (!m_BeamPipToken.isEmpty()) return; // Keep small preview video clear of full session hints.
 
     // Beam messages are information, not the red connection warnings
     m_OverlayManager.setOverlayColor(Overlay::OverlayStatusUpdate, {0xF2, 0xF4, 0xF7, 0xFF});
@@ -953,8 +963,9 @@ void Session::beamSwitchDisplay(int number)
     beamShowMessage(QString("Экрана %1 нет").arg(number));
 }
 
-void Session::beamSwitchToApp(int appId, const QString& label)
+void Session::beamSwitchToApp(int appId, const QString& label, bool pipInternal)
 {
+    if (m_BeamPipSwap.busy() && !pipInternal) { beamShowMessage("Дождитесь обмена экранов"); return; }
     m_BeamPendingSwitchLabel = label;
     if (const int next = m_BeamScreenSwitch.request(appId, m_BeamDisplayAppId)) beamStartDisplaySwitch(next, label);
 }
@@ -1006,7 +1017,7 @@ void Session::beamStartDisplaySwitch(int appId, const QString& label)
             currentVirtual = app.beamVirtual;
         }
     }
-    if (target == nullptr) { beamShowMessage("Экран больше недоступен"); beamFinishDisplaySwitch(); return; }
+    if (target == nullptr) { beamShowMessage("Экран больше недоступен"); beamPipSwitchFinished(appId, false); beamFinishDisplaySwitch(); return; }
     m_BeamDisplaySwitchThread = new BeamDisplaySwitchThread(m_Computer, appId, m_BeamGeneration, label, m_BeamChannel,
                                                           target->beamVirtual || currentVirtual);
     m_BeamDisplaySwitchThread->start();
@@ -1031,8 +1042,11 @@ void Session::beamDisplaySwitchFinished()
         beamRenderBar(); beamShowMessage(task->label);
     } else beamShowMessage(task->error);
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: display switch acknowledgement %lld ms, success %d", (long long)task->elapsed, task->error.isEmpty());
+    const int completedApp = task->appId;
+    const bool success = task->error.isEmpty();
     delete task; m_BeamDisplaySwitchThread = nullptr;
     beamFinishDisplaySwitch();
+    beamPipSwitchFinished(completedApp, success);
 }
 
 void Session::beamFinishDisplaySwitch()
@@ -1090,6 +1104,7 @@ void Session::beamShowBar(bool pinned)
     m_InputHandler->setCaptureActive(false);
     SDL_ShowCursor(SDL_ENABLE);
     m_BeamBarShown = true;
+    if (m_BeamPip) m_BeamPip->setVisible(false); // Native video must not cover session controls.
     m_BeamBarHover = -1;
     m_BeamBarScrollRow = 0;
     beamRenderBar();
@@ -1099,7 +1114,9 @@ void Session::beamShowBar(bool pinned)
 void Session::beamHideBar(bool restoreCapture)
 {
     m_BeamBarShown = false;
+    if (m_BeamPip) m_BeamPip->setVisible(true);
     m_BeamWindowMenu = false;
+    m_BeamPipMenu = false;
     m_BeamBarHover = -1;
     if (m_BeamBarRestoreCapture) {
         m_BeamBarRestoreCapture = false;
@@ -1150,16 +1167,23 @@ void Session::beamRenderBar(bool force)
             if (!display.beamVirtual) ++physicalCount;
             const QString label = display.beamVirtual ? QString("Виртуальный экран")
                 : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
-            if (m_BeamWindowMenu) {
+            if (m_BeamWindowMenu || m_BeamPipMenu) {
                 if (display.beamVirtual || display.id == m_BeamDisplayAppId) continue;
-                add(BeamBar::ActionOpenWindow, label + " · отдельное окно");
+                add(m_BeamPipMenu ? BeamBar::ActionOpenPip : BeamBar::ActionOpenWindow,
+                    label + (m_BeamPipMenu ? " · BeamPiP" : " · отдельное окно"));
                 buttons.last().targetAppId = display.id;
             } else add(display.id, label, display.id == m_BeamDisplayAppId);
         }
-        if (m_BeamWindowMenu) {
+        if (m_BeamWindowMenu || m_BeamPipMenu) {
             add(BeamBar::ActionWindowMenu, "Назад к меню сеанса");
         } else if (!m_BeamChannel.isEmpty() && physicalCount > 1) {
+            if (BeamPipWindow::supported() && !m_BeamPip)
+                add(BeamBar::ActionPipMenu, "Включить BeamPiP…");
             add(BeamBar::ActionWindowMenu, "Другой экран в отдельном окне…");
+        }
+        if (m_BeamPip && m_BeamPip->isOwner()) {
+            add(BeamBar::ActionClosePip, "Выключить BeamPiP");
+            add(BeamBar::ActionDetachPip, "BeamPiP в отдельное окно", false, m_BeamPip->ready());
         }
         bool control;
         { QReadLocker lock(&m_Computer->lock); control = m_Computer->beamControl; }
@@ -1195,7 +1219,16 @@ void Session::beamBarActivate(int index)
     case BeamBar::ActionOpen: beamShowBar(true); return;
     case BeamBar::ActionClose: beamHideBar(); return;
     case BeamBar::ActionWindowMenu:
-        m_BeamWindowMenu = !m_BeamWindowMenu; m_BeamBarScrollRow = 0; beamRenderBar(); return;
+        m_BeamWindowMenu = !m_BeamWindowMenu && !m_BeamPipMenu; m_BeamPipMenu = false;
+        m_BeamBarScrollRow = 0; beamRenderBar(); return;
+    case BeamBar::ActionPipMenu:
+        m_BeamPipMenu = true; m_BeamWindowMenu = false; m_BeamBarScrollRow = 0; beamRenderBar(); return;
+    case BeamBar::ActionOpenPip:
+        beamOpenDisplayWindow(button.targetAppId, true); return;
+    case BeamBar::ActionClosePip:
+        if (m_BeamPip) m_BeamPip->close(); beamHideBar(); return;
+    case BeamBar::ActionDetachPip:
+        if (m_BeamPip && !m_BeamPipSwap.busy()) m_BeamPip->detach(); beamHideBar(); return;
     case BeamBar::ActionOpenWindow:
         beamOpenDisplayWindow(button.targetAppId); return;
     case BeamBar::ActionToggleMode: beamToggleViewOnly(); beamRenderBar(); return;
@@ -1221,9 +1254,10 @@ void Session::beamBarActivate(int index)
     }
 }
 
-void Session::beamOpenDisplayWindow(int appId)
+void Session::beamOpenDisplayWindow(int appId, bool pip)
 {
     if (m_BeamChannel.isEmpty()) { beamShowMessage("Обновите сервер для независимых окон"); return; }
+    if (pip && (m_BeamPip || !BeamPipWindow::supported())) return;
     const auto displays = beamDisplays();
     const auto it = std::find_if(displays.begin(), displays.end(), [appId](const NvApp& app) { return app.id == appId && !app.beamVirtual; });
     if (it == displays.end()) { beamShowMessage("Экран больше недоступен"); return; }
@@ -1231,24 +1265,135 @@ void Session::beamOpenDisplayWindow(int appId)
     worker.setProgram(QCoreApplication::applicationFilePath());
     worker.setWorkingDirectory(QDir::currentPath()); // Preserve the same portable profile, if used.
     auto environment = QProcessEnvironment::systemEnvironment();
+    environment.remove("BEAM_PIP_TOKEN"); // A detached PiP must not pass its old mailbox to a new window.
     environment.insert("BEAM_AUXILIARY_WINDOW", "1");
     QString host;
     { QReadLocker lock(&m_Computer->lock); host = m_Computer->uuid; }
     environment.insert("BEAM_AUXILIARY_HOST", host);
+    if (pip) {
+        // Native child panes require composited fullscreen, never exclusive scanout.
+        if (m_FullScreenFlag == SDL_WINDOW_FULLSCREEN) {
+            const bool fullscreen = SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN;
+            if (fullscreen) toggleFullscreen();
+            m_BeamPipFullscreenFlag = m_FullScreenFlag;
+            m_FullScreenFlag = SDL_WINDOW_FULLSCREEN_DESKTOP;
+            if (fullscreen) toggleFullscreen();
+        }
+        const QString token = QUuid::createUuid().toRfc4122().toHex();
+        m_BeamPip = BeamPipWindow::create(m_Window, token.toStdString());
+        if (!m_BeamPip) { beamPipEnded(); beamShowMessage("Не удалось создать мини-экран"); return; }
+        environment.insert("BEAM_PIP_TOKEN", token);
+    }
     worker.setProcessEnvironment(environment);
     QStringList args {"stream", host, it->name,
         "--display-mode", "windowed", "--no-quit-after", "--no-background-gamepad",
-        "--resolution", QString("%1x%2").arg(m_StreamConfig.width).arg(m_StreamConfig.height),
-        "--fps", QString::number(m_StreamConfig.fps), "--bitrate", QString::number(m_StreamConfig.bitrate)};
+        "--resolution", pip ? "960x540" : QString("%1x%2").arg(m_StreamConfig.width).arg(m_StreamConfig.height),
+        "--fps", QString::number(pip ? 30 : m_StreamConfig.fps),
+        "--bitrate", QString::number(pip ? 3000 : m_StreamConfig.bitrate)};
     args << (m_Preferences->enableVsync ? "--vsync" : "--no-vsync")
          << (m_Preferences->framePacing ? "--frame-pacing" : "--no-frame-pacing")
-         << (m_Preferences->enableHdr ? "--hdr" : "--no-hdr")
-         << (m_Preferences->enableYUV444 ? "--yuv444" : "--no-yuv444");
-    if (m_BeamViewOnly) args << "--view-only";
+         << (!pip && m_Preferences->enableHdr ? "--hdr" : "--no-hdr")
+         << (!pip && m_Preferences->enableYUV444 ? "--yuv444" : "--no-yuv444");
+    if (m_BeamViewOnly || pip) args << "--view-only";
     worker.setArguments(args);
-    if (!worker.startDetached()) { beamShowMessage("Не удалось открыть окно экрана"); return; }
-    beamHideBar();
-    beamShowMessage("Открываю второй экран · звук в новом окне выключен");
+    qint64 pid = 0;
+    if (!worker.startDetached(&pid)) {
+        if (pip) beamPipEnded();
+        beamShowMessage("Не удалось открыть окно экрана"); return;
+    }
+    if (pip) m_BeamPip->setProcessId(static_cast<uint32_t>(pid));
+    beamHideBar(!pip);
+    beamShowMessage(pip ? "BeamPiP: нажмите для обмена · тяните за рамку · угол меняет размер"
+                       : "Открываю второй экран · звук в новом окне выключен", 6000);
+}
+
+void Session::beamPipEnded()
+{
+    m_BeamPip.reset(); m_BeamPipSwap.cancel(); m_BeamPipChildSerial = 0;
+    if (m_BeamPipFullscreenFlag) {
+        const bool fullscreen = SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN;
+        if (fullscreen) toggleFullscreen();
+        m_FullScreenFlag = m_BeamPipFullscreenFlag; m_BeamPipFullscreenFlag = 0;
+        if (fullscreen) toggleFullscreen();
+    }
+    beamRenderBar();
+}
+
+void Session::beamPipSwitchFinished(int appId, bool success)
+{
+    if (!m_BeamPip) return;
+    if (!m_BeamPip->isOwner() && m_BeamPipChildSerial) {
+        m_BeamPip->publishScreen(m_BeamDisplayAppId);
+        m_BeamPip->acknowledge(m_BeamPipChildSerial, success);
+        m_BeamPipChildSerial = 0;
+    } else if (const int miniTarget = m_BeamPipSwap.mainFinished(appId, success)) {
+        m_BeamPipSwap.command(m_BeamPip->switchScreen(miniTarget));
+    }
+}
+
+void Session::beamPollPip()
+{
+    if (m_BeamPipMode.awaiting() && !m_BeamPip && m_BeamPipToken.isEmpty()) {
+        const auto displays = beamDisplays();
+        if (const int target = m_BeamPipMode.take(m_VideoDecoder && !m_BeamRestreamThread && !m_BeamScreenSwitch.busy(),
+                                                !m_BeamChannel.isEmpty(), m_App.beamVirtual, m_BeamDisplayAppId, displays))
+            beamOpenDisplayWindow(target, true);
+    }
+    if (!m_BeamPipToken.isEmpty() && !m_BeamPipAttachAttempted && m_VideoDecoder) {
+        m_BeamPipAttachAttempted = true;
+        m_BeamPip = BeamPipWindow::attach(m_Window, m_BeamPipToken.toStdString());
+        if (!m_BeamPip) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Beam PiP: parent unavailable or attach failed");
+            SDL_Event quit{}; quit.type = SDL_QUIT; SDL_PushEvent(&quit); return;
+        }
+    }
+    if (!m_BeamPip) return;
+    if (!m_BeamPip->isOwner()) m_BeamPip->publishScreen(m_BeamDisplayAppId);
+    const auto update = m_BeamPip->poll();
+    if (update.ended || update.detached) {
+        const bool child = !m_BeamPip->isOwner();
+        if (child && !update.detached) {
+            SDL_Event quit{}; quit.type = SDL_QUIT; SDL_PushEvent(&quit);
+        }
+        if (child && update.detached) {
+            m_BeamPipToken.clear(); m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
+        }
+        beamPipEnded(); return;
+    }
+    if (!m_BeamPip->isOwner()) {
+        if (update.commandSerial) {
+            bool allowed = false;
+            for (const auto& app : beamDisplays()) if (app.id == update.commandApp && !app.beamVirtual) allowed = true;
+            if (!allowed || m_BeamScreenSwitch.busy()) m_BeamPip->acknowledge(update.commandSerial, false);
+            else if (update.commandApp == m_BeamDisplayAppId) m_BeamPip->acknowledge(update.commandSerial, true);
+            else {
+                m_BeamPipChildSerial = update.commandSerial;
+                beamSwitchToApp(update.commandApp, "Мини-экран", true);
+            }
+        }
+        return;
+    }
+    const auto swapped = m_BeamPipSwap.miniFinished(update.ackSerial, update.ackSuccess);
+    if (swapped.completed) {
+        if (swapped.rollback) {
+            beamSwitchToApp(swapped.rollback, "Возврат основного экрана", true);
+            beamShowMessage("Не удалось обменять экраны: проверьте доступ к монитору");
+        } else beamShowMessage("Экраны поменялись местами");
+    } else if (m_BeamPipSwap.expired(SDL_GetTicks())) {
+        // A stalled helper must never lock the main session's controls indefinitely.
+        m_BeamPipSwap.cancel(); m_BeamPip->close();
+        beamShowMessage("Мини-экран не ответил; основной сеанс продолжает работу");
+    }
+    if (update.swap && !m_BeamPipSwap.busy() && m_BeamPip->ready() && !m_BeamScreenSwitch.busy() && !m_BeamRestreamThread) {
+        const int mini = m_BeamPip->screen();
+        bool mainAllowed = false, miniAllowed = false;
+        for (const auto& app : beamDisplays()) if (!app.beamVirtual) {
+            mainAllowed |= app.id == m_BeamDisplayAppId; miniAllowed |= app.id == mini;
+        }
+        if (mainAllowed && miniAllowed && m_BeamPipSwap.begin(m_BeamDisplayAppId, mini, SDL_GetTicks())) {
+            beamSwitchToApp(mini, "Основной экран", true);
+        }
+    }
 }
 
 bool Session::beamBarHandleEvent(const SDL_Event& event)
@@ -1400,6 +1545,7 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
 
 void Session::beamToggleViewOnly()
 {
+    if (m_BeamPip && !m_BeamPip->isOwner()) return;
     const bool viewOnly = !m_BeamViewOnly;
     if (!viewOnly && !m_Computer->beamControl) {
         beamShowMessage("У вас только просмотр: управление не разрешено");
@@ -2811,7 +2957,7 @@ void Session::exec()
     RichPresenceManager presence(*m_Preferences, m_App.name);
 
     // Toggle the stats overlay if requested by the user
-    m_OverlayManager.setOverlayState(Overlay::OverlayDebug, m_Preferences->showPerformanceOverlay);
+    m_OverlayManager.setOverlayState(Overlay::OverlayDebug, m_BeamPipToken.isEmpty() && m_Preferences->showPerformanceOverlay);
 
     {
         QSettings settings;
@@ -2838,6 +2984,7 @@ void Session::exec()
     SDL_Event event;
     for (;;) {
         beamPollClipboard();
+        beamPollPip();
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
@@ -2848,7 +2995,7 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, m_BeamClipboard.waitMs(SDL_GetTicks(), 1000))) {
+        if (!SDL_WaitEventTimeout(&event, m_BeamClipboard.waitMs(SDL_GetTicks(), m_BeamPip || !m_BeamPipToken.isEmpty() ? 16 : 1000))) {
             presence.runCallbacks();
             continue;
         }
@@ -2897,7 +3044,7 @@ void Session::exec()
         }
 
         // Beam: the screen switcher owns local mouse, keyboard and touch gestures while it is open
-        if (beamBarHandleEvent(event)) {
+        if ((m_BeamPip && m_BeamPip->handleEvent(event)) || beamBarHandleEvent(event)) {
             continue;
         }
 
@@ -3299,6 +3446,8 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    // Close only our embedded helper before destroying its native parent window.
+    m_BeamPip.reset();
     // Beam: a reconnect for another screen may still be running
     beamStopRestream();
     beamStopDisplaySwitch();

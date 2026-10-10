@@ -36,6 +36,10 @@ public:
         ActionDisconnect = -8,
         ActionWindowMenu = -9,
         ActionOpenWindow = -10,
+        ActionPipMenu = -11,
+        ActionOpenPip = -12,
+        ActionClosePip = -13,
+        ActionDetachPip = -14,
     };
 
     BeamBar();

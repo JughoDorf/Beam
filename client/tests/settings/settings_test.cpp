@@ -10,6 +10,7 @@
 #include <QFontDatabase>
 #include <QTranslator>
 #include <QMetaProperty>
+#include <QFile>
 #include <QTest>
 #include <cstdio>
 #include <cstdlib>
@@ -26,9 +27,11 @@ class Services : public QObject {
     Q_PROPERTY(bool hasDiscordIntegration READ yes CONSTANT)
     Q_PROPERTY(bool usesMaterial3Theme READ yes CONSTANT)
     Q_PROPERTY(QSize maximumResolution READ maximumResolution CONSTANT)
+    Q_PROPERTY(QString versionString READ versionString CONSTANT)
     Q_PROPERTY(QVariantMap state READ state CONSTANT)
 public:
     bool yes() const { return true; }
+    QString versionString() const { return "test"; }
     bool no() const { return false; }
     QSize maximumResolution() const { return QSize(7680, 4320); }
     QVariantMap state() const {
@@ -121,6 +124,7 @@ int main(int argc, char** argv) {
     QQmlApplicationEngine engine;
     auto prefs = StreamingPreferences::get(&engine);
     qmlRegisterSingletonInstance("StreamingPreferences", 1, 0, "StreamingPreferences", prefs);
+    require(!prefs->beamPip, "BeamPiP defaults off in a fresh profile");
     prefs->setBeamMode(StreamingPreferences::BM_FULL);
     prefs->fps = 120; prefs->width = 1920; prefs->height = 1080;
     prefs->bitrateKbps = 37000; prefs->autoAdjustBitrate = true;
@@ -202,6 +206,12 @@ int main(int argc, char** argv) {
     QTest::qWait(150);
     require(dialog->property("visible").toBool(), "EasyTier dialog opens");
     QMetaObject::invokeMethod(dialog, "close");
+    QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 3)); QTest::qWait(150);
+    click(window, window->findChild<QQuickItem*>("beamPipCheck"));
+    require(prefs->beamPip, "BeamPiP setting can be enabled");
+    prefs->save(); prefs->beamPip = false; prefs->reload();
+    require(prefs->beamPip && prefs->fps == 120 && prefs->bitrateKbps == 42000,
+            "BeamPiP persists without changing primary video settings");
     delete window;
     prefs->setBeamMode(StreamingPreferences::BM_WORK);
     prefs->width = 1366; prefs->height = 768; prefs->fps = 75; prefs->bitrateKbps = 23000;
@@ -220,6 +230,65 @@ int main(int argc, char** argv) {
     require(prefs->fps == 120 && prefs->bitrateKbps == 42000, "Full profile remains separate from Work");
     prefs->setBeamMode(StreamingPreferences::BM_WORK);
     require(prefs->fps == 75 && prefs->bitrateKbps == 23000, "Work profile persists separately");
+    require(prefs->beamPip, "BeamPiP remains available across stream profiles");
+    // Load the actual production header with harmless page stubs; no discovery or connections.
+    QFile mainFile(QString::fromLocal8Bit(argv[1]) + "/main.qml");
+    require(mainFile.open(QIODevice::ReadOnly), "production toolbar source exists");
+    const auto mainSource = QString::fromUtf8(mainFile.readAll());
+    const auto begin = mainSource.indexOf("    header: ToolBar {");
+    const auto end = mainSource.indexOf("\n    ErrorMessageDialog {", begin);
+    require(begin >= 0 && end > begin, "production header boundaries exist");
+    auto headerSource = mainSource.mid(begin, end-begin);
+    // Substitute only navigation predicates; the controls/layout/bindings remain production code.
+    headerSource.replace("stackView.currentItem instanceof PcView", "true");
+    headerSource.replace("stackView.currentItem instanceof AppView", "false");
+    headerSource.replace("stackView.currentItem instanceof SettingsView", "false");
+    const auto toolbarSource = QString(R"(
+        import QtQuick 2.15
+        import QtQuick.Controls 2.5
+        import QtQuick.Controls.Material 2.5
+        import QtQuick.Layouts 1.3
+        import StreamingPreferences 1.0
+        import AutoUpdateChecker 1.0
+        import SystemProperties 1.0
+        ApplicationWindow {
+            width: 900; height: 600; visible: true
+            Material.theme: Material.Dark
+            component PcView: Item { objectName: "Серверы" }
+            component AppView: Item {}
+            component SettingsView: Item {}
+            BeamStyle { id: beamStyle }
+            Label { id: tooltipTextLayoutHelper; visible: false }
+            Item { id: stackView; property int depth: 1; property Item currentItem: PcView {} }
+            function goBack() {}
+            function navigateTo(url, view) {}
+            %1
+        })").arg(headerSource).toUtf8();
+    engine.loadData(toolbarSource, QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1]) + "/toolbar_test.qml"));
+    QTest::qWait(150);
+    window = qobject_cast<QQuickWindow*>(engine.rootObjects().last());
+    auto flow = window->findChild<QQuickItem*>("beamModesFlow");
+    auto pipSwitch = window->findChild<QQuickItem*>("beamPipSwitch");
+    require(flow && pipSwitch, "production preconnection BeamPiP switch loads");
+    require(flow->isVisible() && flow->height() > 0, "preconnection controls are displayed");
+    for (const int width : {640, 760, 900, 1040, 1280}) {
+        window->resize(width,600); QTest::qWait(150);
+        QList<QRectF> occupied;
+        for (auto control : flow->childItems()) {
+            if (!control->isVisible()) continue;
+            const QRectF box(control->position(), control->size());
+            require(box.left() >= 0 && box.right() <= flow->width()+1 && box.bottom() <= flow->height()+1,
+                    "toolbar controls stay inside adaptive flow");
+            for (const auto& other : occupied)
+                require(!box.intersects(other), "preconnection controls do not overlap");
+            occupied.append(box);
+        }
+        require(window->grabWindow().save(QString("toolbar-%1.png").arg(width)), "toolbar screenshot saved");
+        std::printf("PASS production toolbar %d: BeamPiP visible, bounded and no overlap\n",width);
+    }
+    click(window,pipSwitch);
+    require(!prefs->beamPip,"preconnection BeamPiP can be disabled");
+    prefs->reload(); require(!prefs->beamPip,"preconnection BeamPiP change is saved");
     require(qmlErrors == 0, "no QML errors");
     std::puts("PASS preferences, user actions, persistence, lazy loading and EasyTier access");
 }

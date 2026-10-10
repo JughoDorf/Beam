@@ -1018,6 +1018,7 @@ int main(int argc, char *argv[])
                 preferences->backgroundGamepad = false;
                 preferences->quitAppAfter = false;
                 preferences->enableMdns = false;
+                preferences->beamPip = false;
             }
             QString host    = streamParser.getHost();
             QString appName = streamParser.getAppName();

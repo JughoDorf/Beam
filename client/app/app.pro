@@ -199,6 +199,7 @@ SOURCES += \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
     streaming/beambar.cpp \
+    streaming/pipwindow.cpp \
     streaming/audio/audio.cpp \
     streaming/audio/renderers/sdlaud.cpp \
     gui/computermodel.cpp \
@@ -239,6 +240,10 @@ HEADERS += \
     streaming/input/input.h \
     streaming/session.h \
     streaming/beambar.h \
+    streaming/pipwindow.h \
+    streaming/pipgeometry.h \
+    streaming/pipswap.h \
+    streaming/pipmode.h \
     streaming/beamclipboardsync.h \
     streaming/beamoverlayinput.h \
     streaming/beamoverlaydrag.h \

@@ -28,3 +28,8 @@ unsupported test display, disabled frame pacing and custom bitrate/FPS.
 It also exercises keyboard capture clicks, focus scrolling, a user bitrate
 change, persistence, separate Full/Work profiles and access to the EasyTier
 dialog. These tests do not measure video latency or WAN connectivity.
+
+BeamPiP checks cover the off default, settings and preconnection switches,
+persistence without changing the main video profile, and the production toolbar
+at widths 640/760/900/1040/1280. Only navigation predicates are stubbed in that
+toolbar fixture; its layout, labels and preference bindings come from main.qml.

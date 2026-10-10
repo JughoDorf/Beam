@@ -10,4 +10,5 @@ SOURCES += $$CLIENT/app/path.cpp
 HEADERS += $$CLIENT/app/backend/autoupdatechecker.h $$CLIENT/app/backend/beamupdatefeed.h
 HEADERS += $$CLIENT/app/settings/streamingpreferences.h
 LIBS += $$CLIENT/libs/windows/lib/x64/SDL2.lib
+RESOURCES += $$CLIENT/app/resources.qrc
 QMAKE_CXXFLAGS += -utf-8

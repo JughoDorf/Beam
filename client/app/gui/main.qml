@@ -255,7 +255,7 @@ ApplicationWindow {
         id: toolBar
         ToolTip.toolTip.contentWidth: Math.min(tooltipTextLayoutHelper.width, 400)
         property bool showModes: stackView.currentItem instanceof PcView || stackView.currentItem instanceof AppView
-        height: showModes ? 94 : 48
+        height: showModes ? 48 + modesFlow.height + 4 : 48
         background: Rectangle {
             color: beamStyle.toolbar
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: beamStyle.toolbarBorder }
@@ -321,13 +321,15 @@ ApplicationWindow {
                 Shortcut { sequences: [StandardKey.Preferences]; onActivated: settingsButton.clicked() }
             }
         }
-        RowLayout {
+        Flow {
+            id: modesFlow
+            objectName: "beamModesFlow"
             visible: toolBar.showModes
             anchors.left: parent.left; anchors.right: parent.right; anchors.top: navigationRow.bottom
-            anchors.leftMargin: 12; anchors.rightMargin: 12; height: 42; spacing: 8
+            anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
             Row {
                 id: beamModeSwitch
-                spacing: 0
+                height: 42; spacing: 0
                 Repeater {
                     model: [
                         { mode: StreamingPreferences.BM_FULL, text: qsTr("Полный захват") },
@@ -336,7 +338,7 @@ ApplicationWindow {
                     delegate: AbstractButton {
                         id: modeButton
                         property bool current: StreamingPreferences.beamMode === modelData.mode
-                        implicitHeight: 30; implicitWidth: modeLabel.implicitWidth + 20; hoverEnabled: true
+                        y: 6; implicitHeight: 30; implicitWidth: modeLabel.implicitWidth + 20; hoverEnabled: true
                         onClicked: StreamingPreferences.beamMode = modelData.mode
                         background: Rectangle {
                             radius: 6; color: modeButton.current ? beamStyle.accent : beamStyle.surface
@@ -354,6 +356,7 @@ ApplicationWindow {
             }
             Switch {
                 id: viewOnlyCheckBox
+                height: 42
                 text: toolBar.width < 760 ? qsTr("Просмотр") : qsTr("Только просмотр")
                 font.pixelSize: 12; checked: StreamingPreferences.beamViewOnly
                 onToggled: { StreamingPreferences.beamViewOnly = checked; StreamingPreferences.save() }
@@ -362,6 +365,7 @@ ApplicationWindow {
             }
             Switch {
                 id: stretchSwitch
+                height: 42
                 text: toolBar.width < 760 ? qsTr("Растянуть") : qsTr("Растянуть на весь экран")
                 font.pixelSize: 12
                 checked: StreamingPreferences.beamStretch
@@ -369,9 +373,18 @@ ApplicationWindow {
                 ToolTip.visible: hovered; ToolTip.delay: 600
                 ToolTip.text: qsTr("Изображение заполняет окно сеанса без чёрных полос. Пропорции могут измениться; применяется при следующем подключении.")
             }
-            Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
+            Switch {
+                id: beamPipSwitch
+                objectName: "beamPipSwitch"
+                height: 42; text: "BeamPiP"; font.pixelSize: 12
+                checked: StreamingPreferences.beamPip
+                onToggled: { StreamingPreferences.beamPip = checked; StreamingPreferences.save() }
+                ToolTip.visible: hovered; ToolTip.delay: 600
+                ToolTip.text: qsTr("При подключении к физическому экрану открыть второй монитор в миниатюре. Нужны два доступных физических монитора и новый сервер. Во время сеанса: меню Beam → BeamPiP.")
+            }
             Label {
-                visible: toolBar.width >= 850
+                height: 42; verticalAlignment: Text.AlignVCenter
+                visible: toolBar.width >= 1040
                 text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
                 color: beamStyle.accentText; font.pixelSize: 12
                 ToolTip.visible: modeInfoHover.hovered; ToolTip.delay: 600
