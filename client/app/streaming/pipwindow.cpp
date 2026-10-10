@@ -7,10 +7,11 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <dwmapi.h>
 #include <SDL_syswm.h>
 
 namespace {
-constexpr LONG Magic = 0x42505031; // BPP1. Layout is versioned, local to this build.
+constexpr LONG Magic = 0x42505033; // BPP3. Layout is versioned, local to this build.
 constexpr wchar_t PaneClass[] = L"BeamIndependentPipPane1";
 struct alignas(8) Mailbox {
     LONG magic;
@@ -21,6 +22,7 @@ struct alignas(8) Mailbox {
     volatile LONG swap, focus, detachRequest, detachCommand, closeRequest;
     volatile LONG commandApp, commandSerial, ackSerial, ackSuccess;
     volatile LONG moveX, moveY, moveSerial;
+    volatile LONG visible, alpha;
 };
 LONG read(volatile LONG& value) { return InterlockedCompareExchange(&value, 0, 0); }
 HWND window(SDL_Window* sdl)
@@ -41,10 +43,14 @@ struct BeamPipWindow::Impl {
     HANDLE mapping = nullptr, process = nullptr, ownerProcess = nullptr, job = nullptr;
     Mailbox* shared = nullptr;
     LONG_PTR style = 0, exStyle = 0;
-    bool addedClipChildren = false;
+    bool requestedVisible = true;
+    int alpha = 184;
     DWORD deadline = 0, started = GetTickCount();
     LONG lastMove = 0, lastCommand = 0;
-    HWND placedChild = nullptr;
+    bool paintedReady = false;
+    HTHUMBNAIL thumbnail = nullptr;
+    RECT thumbnailRect{};
+    bool thumbnailVisible = false;
     int header = 32, border = 4, grip = 16, dpi = 96;
     int gesture = 0;
     POINT origin{}, down{};
@@ -53,6 +59,7 @@ struct BeamPipWindow::Impl {
 
     ~Impl()
     {
+        if (thumbnail) DwmUnregisterThumbnail(thumbnail);
         if (owner && shared && !detached) InterlockedExchange(&shared->stopped, 1);
         // The job contains only the helper we launched, never other Beam windows.
         if (job) CloseHandle(job);
@@ -61,8 +68,6 @@ struct BeamPipWindow::Impl {
         if (process) CloseHandle(process);
         if (ownerProcess) CloseHandle(ownerProcess);
         if (owner && IsWindow(pane)) DestroyWindow(pane);
-        if (owner && addedClipChildren && IsWindow(main))
-            SetWindowLongPtrW(main, GWL_STYLE, GetWindowLongPtrW(main, GWL_STYLE) & ~WS_CLIPCHILDREN);
         if (font) DeleteObject(font);
         if (shared) UnmapViewOfFile(shared);
         if (mapping) CloseHandle(mapping);
@@ -74,15 +79,33 @@ struct BeamPipWindow::Impl {
     }
     void place()
     {
+        if (IsIconic(main)) return; // Preserve the preview bounds while minimized.
         RECT area{}; GetClientRect(main, &area);
         box = BeamPipGeometry::constrain(box, area.right, area.bottom);
-        SetWindowPos(pane, HWND_TOP, box.x, box.y, box.w, box.h, SWP_NOACTIVATE);
-        if (HWND video = childWindow(); IsWindow(video)) {
-            RECT r{}; GetWindowRect(video, &r); POINT p{r.left, r.top}; ScreenToClient(pane, &p);
-            const int w = std::max(1, box.w - 2*border), h = std::max(1, box.h-header-grip);
-            if (p.x != border || p.y != header || r.right-r.left != w || r.bottom-r.top != h)
-                SetWindowPos(video, HWND_TOP, border, header, w, h, SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-            placedChild = video;
+        RECT rect{}; GetWindowRect(pane, &rect);
+        POINT position{box.x, box.y}; ClientToScreen(main, &position);
+        if (rect.left != position.x || rect.top != position.y || rect.right-rect.left != box.w || rect.bottom-rect.top != box.h)
+            SetWindowPos(pane, nullptr, position.x, position.y, box.w, box.h, SWP_NOACTIVATE | SWP_NOZORDER);
+        if (thumbnail) {
+            RECT destination{border, header, box.w-border, box.h-grip};
+            SIZE source{};
+            if (SUCCEEDED(DwmQueryThumbnailSourceSize(thumbnail, &source)) && source.cx > 0 && source.cy > 0) {
+                // Keep the video aspect ratio when the user changes the frame's
+                // shape; the compositor adds margins instead of stretching it.
+                const int availableW = destination.right-destination.left;
+                const int availableH = destination.bottom-destination.top;
+                const int width = std::min<int>(availableW, availableH*source.cx/source.cy);
+                const int height = std::min<int>(availableH, availableW*source.cy/source.cx);
+                destination.left += (availableW-width)/2; destination.right = destination.left+width;
+                destination.top += (availableH-height)/2; destination.bottom = destination.top+height;
+            }
+            if (!EqualRect(&destination, &thumbnailRect)) {
+                DWM_THUMBNAIL_PROPERTIES props{};
+                props.dwFlags = DWM_TNP_RECTDESTINATION;
+                props.rcDestination = destination;
+                DwmUpdateThumbnailProperties(thumbnail, &props);
+                thumbnailRect = destination;
+            }
         }
     }
     void updateDpi()
@@ -103,14 +126,19 @@ struct BeamPipWindow::Impl {
     void restoreChild()
     {
         // This executes in the child process, so SDL receives normal resize events.
-        SetParent(child, nullptr);
         SetWindowLongPtrW(child, GWL_STYLE, style);
         SetWindowLongPtrW(child, GWL_EXSTYLE, exStyle);
         SetWindowPos(child, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
                      SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        SDL_SetWindowBordered(sdl, SDL_TRUE);
         SDL_SetWindowSize(sdl, 900, 600);
         SDL_SetWindowPosition(sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
         SDL_ShowWindow(sdl);
+        // SDL considers the source already shown, while its saved native style
+        // came from hidden startup. Restore visibility and normal taskbar ownership.
+        SetWindowLongPtrW(child, GWLP_HWNDPARENT, 0);
+        SetWindowLongPtrW(child, GWL_EXSTYLE, exStyle);
+        ShowWindow(child, SW_SHOWNORMAL);
         detached = true;
         InterlockedExchange(&shared->detached, 1);
     }
@@ -157,7 +185,8 @@ struct BeamPipWindow::Impl {
             if (y < self->header && x >= self->box.w - self->header * 2) {
                 InterlockedExchange(&self->shared->detachRequest, 1); return 0;
             }
-            self->gesture = x >= self->box.w-self->grip || y >= self->box.h-self->grip ? 2 : 1;
+            self->gesture = x >= self->box.w-self->grip || y >= self->box.h-self->grip ? 2 : y < self->header ? 1 : 3;
+            self->moved = false;
             self->down = {x, y}; ClientToScreen(hwnd, &self->down);
             self->origin = {self->box.x, self->box.y};
             SetCapture(hwnd); return 0;
@@ -166,7 +195,9 @@ struct BeamPipWindow::Impl {
             if (self->gesture) {
                 POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ClientToScreen(hwnd, &point);
                 RECT area{}; GetClientRect(self->main, &area);
-                if (self->gesture == 1) {
+                if (self->gesture != 2) {
+                    if (abs(point.x-self->down.x)+abs(point.y-self->down.y) >= 6) self->moved = true;
+                    if (self->gesture == 3 && !self->moved) return 0;
                     self->box.x = self->origin.x + point.x - self->down.x;
                     self->box.y = self->origin.y + point.y - self->down.y;
                 } else {
@@ -178,6 +209,9 @@ struct BeamPipWindow::Impl {
             }
             return 0;
         case WM_LBUTTONUP:
+            if (self->gesture == 3 && !self->moved) {
+                InterlockedExchange(&self->shared->swap, 1); InterlockedExchange(&self->shared->focus, 1);
+            }
             self->gesture = 0; ReleaseCapture(); return 0;
         case WM_CAPTURECHANGED: self->gesture = 0; return 0;
         case WM_SETCURSOR:
@@ -193,6 +227,24 @@ struct BeamPipWindow::Impl {
 };
 
 bool BeamPipWindow::supported() { return true; }
+bool BeamPipWindow::sourcePosition(const std::string& token, int& x, int& y)
+{
+    if (!validToken(token)) return false;
+    HANDLE mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, mappingName(token).c_str());
+    if (!mapping) return false;
+    auto shared = static_cast<const Mailbox*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(Mailbox)));
+    bool valid = false;
+    if (shared && shared->magic == Magic && !shared->stopped) {
+        HWND main = reinterpret_cast<HWND>(shared->main); DWORD pid = 0;
+        GetWindowThreadProcessId(main, &pid);
+        if (pid && pid == shared->ownerPid) {
+            POINT point{};
+            if (ClientToScreen(main, &point)) { x = point.x; y = point.y; valid = true; }
+        }
+    }
+    if (shared) UnmapViewOfFile(shared);
+    CloseHandle(mapping); return valid;
+}
 
 std::unique_ptr<BeamPipWindow> BeamPipWindow::create(SDL_Window* sdl, const std::string& token)
 {
@@ -211,13 +263,14 @@ std::unique_ptr<BeamPipWindow> BeamPipWindow::create(SDL_Window* sdl, const std:
     impl->updateDpi();
     RECT area{}; GetClientRect(impl->main, &area);
     impl->box = BeamPipGeometry::initial(area.right, area.bottom, scale);
-    impl->addedClipChildren = !(GetWindowLongPtrW(impl->main, GWL_STYLE) & WS_CLIPCHILDREN);
-    SetWindowLongPtrW(impl->main, GWL_STYLE, GetWindowLongPtrW(impl->main, GWL_STYLE) | WS_CLIPCHILDREN);
-    impl->pane = CreateWindowExW(0, PaneClass, L"Beam · мини-экран", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+    impl->pane = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, PaneClass, L"Beam · мини-экран", WS_POPUP,
         impl->box.x, impl->box.y, impl->box.w, impl->box.h, impl->main, nullptr, cls.hInstance, impl.get());
     if (!impl->pane) return nullptr;
     impl->shared->ownerPid = GetCurrentProcessId();
     impl->shared->main = reinterpret_cast<uint64_t>(impl->main); impl->shared->pane = reinterpret_cast<uint64_t>(impl->pane);
+    InterlockedExchange(&impl->shared->alpha, impl->alpha);
+    SetLayeredWindowAttributes(impl->pane, RGB(1, 2, 3), static_cast<BYTE>(impl->alpha), LWA_ALPHA);
+    impl->place();
     InterlockedExchange(&impl->shared->magic, Magic);
     return std::unique_ptr<BeamPipWindow>(new BeamPipWindow(std::move(impl)));
 }
@@ -225,6 +278,7 @@ std::unique_ptr<BeamPipWindow> BeamPipWindow::create(SDL_Window* sdl, const std:
 std::unique_ptr<BeamPipWindow> BeamPipWindow::attach(SDL_Window* sdl, const std::string& token)
 {
     if (!validToken(token) || !sdl) return nullptr;
+    if (SDL_GetWindowFlags(sdl) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED)) return nullptr;
     auto impl = std::make_unique<Impl>(); impl->sdl = sdl; impl->child = window(sdl);
     if (!impl->child) return nullptr;
     impl->mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, mappingName(token).c_str());
@@ -237,28 +291,31 @@ std::unique_ptr<BeamPipWindow> BeamPipWindow::attach(SDL_Window* sdl, const std:
     if (!mainPid || mainPid != impl->shared->ownerPid || panePid != mainPid || GetParent(impl->pane) != impl->main) return nullptr;
     impl->ownerProcess = OpenProcess(SYNCHRONIZE, FALSE, mainPid);
     if (!impl->ownerProcess) return nullptr;
-    SDL_RestoreWindow(sdl); // Do not inherit a maximized/minimized launcher into the child pane.
-    impl->style = GetWindowLongPtrW(impl->child, GWL_STYLE); impl->exStyle = GetWindowLongPtrW(impl->child, GWL_EXSTYLE);
-    SetWindowLongPtrW(impl->child, GWL_STYLE, (impl->style & ~(WS_OVERLAPPEDWINDOW | WS_POPUP | WS_MAXIMIZE | WS_MINIMIZE)) | WS_CHILD | WS_CLIPSIBLINGS);
-    SetWindowLongPtrW(impl->child, GWL_EXSTYLE, impl->exStyle & ~(WS_EX_APPWINDOW | WS_EX_TOPMOST));
-    SetLastError(0);
-    if (!SetParent(impl->child, impl->pane) && GetLastError()) {
-        SetWindowLongPtrW(impl->child, GWL_STYLE, impl->style);
-        SetWindowLongPtrW(impl->child, GWL_EXSTYLE, impl->exStyle); return nullptr;
-    }
+    impl->style = (GetWindowLongPtrW(impl->child, GWL_STYLE) & ~(WS_CHILD | WS_POPUP | WS_MAXIMIZE | WS_MINIMIZE)) | WS_OVERLAPPEDWINDOW;
+    impl->exStyle = (GetWindowLongPtrW(impl->child, GWL_EXSTYLE) & ~(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) | WS_EX_APPWINDOW;
+    // Keep the source viewport fixed. DWM scales its live surface in the owner
+    // process; corner dragging never calls DXGI ResizeBuffers on the helper.
+    SetWindowLongPtrW(impl->child, GWL_EXSTYLE,
+        (impl->exStyle & ~(WS_EX_APPWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED)) |
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+    // Zero alpha permits DWM to discard the flip-model surface. Keep it at
+    // 1/255 behind ordinary windows; it never intercepts input or activation.
+    SetLayeredWindowAttributes(impl->child, 0, 1, LWA_ALPHA);
+    POINT sourceOrigin{}; ClientToScreen(impl->main, &sourceOrigin);
+    SetWindowPos(impl->child, nullptr, sourceOrigin.x, sourceOrigin.y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER);
+    SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "0");
+    SDL_ShowWindow(sdl);
+    SDL_SetHint("SDL_WINDOW_ACTIVATE_WHEN_SHOWN", "1");
+    SetWindowPos(impl->child, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
     InterlockedExchange64(&impl->shared->child, reinterpret_cast<LONG64>(impl->child));
-    const int scale = GetDpiForWindow(impl->main) * 100 / 96;
-    const int border = std::max(3, 4*scale/100), header = 32*scale/100, grip = 16*scale/100;
-    RECT r{}; GetClientRect(impl->pane, &r);
-    SetWindowPos(impl->child, HWND_TOP, border, header, std::max(1L, r.right-2*border),
-                 std::max(1L, r.bottom-header-grip), SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     InterlockedExchange(&impl->shared->ready, 1);
-    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam PiP: video attached inside session");
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam PiP: fixed preview source ready for compositor scaling");
     return std::unique_ptr<BeamPipWindow>(new BeamPipWindow(std::move(impl)));
 }
 
 bool BeamPipWindow::isOwner() const { return m->owner; }
 bool BeamPipWindow::ready() const { return read(m->shared->ready) != 0; }
+bool BeamPipWindow::detachPending() const { return !m->owner && read(m->shared->detachCommand) != 0; }
 int BeamPipWindow::screen() const { return read(m->shared->screen); }
 void BeamPipWindow::publishScreen(int app) { if (!m->owner) InterlockedExchange(&m->shared->screen, app); }
 
@@ -288,8 +345,9 @@ BeamPipWindow::Update BeamPipWindow::poll()
         if (InterlockedExchange(&m->shared->closeRequest, 0)) close();
         if (m->closing) { result.ended = GetTickCount()-m->deadline < 0x80000000; return result; }
         if (InterlockedExchange(&m->shared->detachRequest, 0)) detach();
+        if (read(m->shared->detachCommand)) return result;
         if (GetDpiForWindow(m->main) != static_cast<UINT>(m->dpi)) {
-            m->updateDpi(); m->placedChild = nullptr; InvalidateRect(m->pane, nullptr, FALSE);
+            m->updateDpi(); InvalidateRect(m->pane, nullptr, FALSE);
         }
         result.swap = InterlockedExchange(&m->shared->swap, 0) != 0;
         result.focus = InterlockedExchange(&m->shared->focus, 0) != 0;
@@ -298,14 +356,50 @@ BeamPipWindow::Update BeamPipWindow::poll()
         if (serial != m->lastMove) {
             m->box.x = read(m->shared->moveX); m->box.y = read(m->shared->moveY); m->lastMove = serial;
         }
-        // Resize the viewport only when bounds changed; never touch the video texture.
-        RECT area{}, paneRect{}; GetClientRect(m->main, &area); GetWindowRect(m->pane, &paneRect);
-        POINT p{paneRect.left, paneRect.top}; ScreenToClient(m->main, &p);
-        auto constrained = BeamPipGeometry::constrain(m->box, area.right, area.bottom);
-        if (p.x != constrained.x || p.y != constrained.y || paneRect.right-paneRect.left != constrained.w ||
-            paneRect.bottom-paneRect.top != constrained.h || (ready() && m->placedChild != m->childWindow())) {
-            m->place();
+        if (ready() && !m->thumbnail) {
+            if (FAILED(DwmRegisterThumbnail(m->pane, m->childWindow(), &m->thumbnail))) {
+                close(); result.ended = true; return result;
+            }
+            DWM_THUMBNAIL_PROPERTIES props{};
+            props.dwFlags = DWM_TNP_SOURCECLIENTAREAONLY | DWM_TNP_OPACITY;
+            props.fSourceClientAreaOnly = TRUE; props.opacity = 255;
+            DwmUpdateThumbnailProperties(m->thumbnail, &props);
         }
+        // Follow main-window movement and visibility without resizing the source.
+        m->place();
+        // The owned top-level pane follows the main window's Z order automatically.
+        const bool visible = m->requestedVisible && IsWindowVisible(m->main) && !IsIconic(m->main);
+        if ((IsWindowVisible(m->pane) != FALSE) != visible) ShowWindow(m->pane, visible ? SW_SHOWNA : SW_HIDE);
+        if (visible) {
+            // SDL can raise its owner above a NOACTIVATE owned popup during a
+            // fullscreen/topmost transition. Keep the pane directly above the
+            // owner, while leaving unrelated foreground windows above both.
+            const bool mainTop = GetWindowLongPtrW(m->main, GWL_EXSTYLE) & WS_EX_TOPMOST;
+            if (!mainTop && (GetWindowLongPtrW(m->pane, GWL_EXSTYLE) & WS_EX_TOPMOST))
+                SetWindowPos(m->pane, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            HWND above = GetWindow(m->main, GW_HWNDPREV);
+            if (above != m->pane) {
+                if (!mainTop && above && (GetWindowLongPtrW(above, GWL_EXSTYLE) & WS_EX_TOPMOST)) above = nullptr;
+                SetWindowPos(m->pane, above ? above : mainTop ? HWND_TOPMOST : HWND_TOP,
+                             0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+        if (m->thumbnail && m->thumbnailVisible != visible) {
+            DWM_THUMBNAIL_PROPERTIES props{}; props.dwFlags = DWM_TNP_VISIBLE; props.fVisible = visible;
+            DwmUpdateThumbnailProperties(m->thumbnail, &props); m->thumbnailVisible = visible;
+        }
+        InterlockedExchange(&m->shared->visible, visible ? 1 : 0);
+        POINT cursor{}; GetCursorPos(&cursor); ScreenToClient(m->main, &cursor);
+        const bool hovered = m->gesture || (visible && cursor.x >= m->box.x && cursor.y >= m->box.y &&
+            cursor.x < m->box.x+m->box.w && cursor.y < m->box.y+m->box.h);
+        const int targetAlpha = hovered ? 255 : 184;
+        const int nextAlpha = m->alpha + std::clamp(targetAlpha-m->alpha, -12, 12);
+        if (nextAlpha != m->alpha) {
+            m->alpha = nextAlpha;
+            InterlockedExchange(&m->shared->alpha, nextAlpha);
+            SetLayeredWindowAttributes(m->pane, RGB(1, 2, 3), static_cast<BYTE>(nextAlpha), LWA_ALPHA);
+        }
+        if (ready() && !m->paintedReady) { m->paintedReady = true; InvalidateRect(m->pane, nullptr, FALSE); }
         result.ackSerial = read(m->shared->ackSerial); result.ackSuccess = read(m->shared->ackSuccess) != 0;
     } else {
         if (!IsWindow(m->pane) || !IsWindow(m->child) || read(m->shared->stopped) ||
@@ -324,7 +418,7 @@ BeamPipWindow::Update BeamPipWindow::poll()
 bool BeamPipWindow::handleEvent(const SDL_Event& event)
 {
     if (m->owner) return false;
-    if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST && m->pressed) {
+    if (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST || event.window.event == SDL_WINDOWEVENT_HIDDEN) && m->pressed) {
         m->pressed = false; SDL_CaptureMouse(SDL_FALSE);
     }
     if (event.type == SDL_MOUSEBUTTONDOWN && event.button.button == SDL_BUTTON_LEFT) {
@@ -371,26 +465,43 @@ void BeamPipWindow::close()
 {
     if (!m->owner || m->closing) return;
     m->closing = true; m->deadline = GetTickCount()+3000;
-    InterlockedExchange(&m->shared->stopped, 1); ShowWindow(m->pane, SW_HIDE);
+    InterlockedExchange(&m->shared->stopped, 1); InterlockedExchange(&m->shared->visible, 0); ShowWindow(m->pane, SW_HIDE);
     if (HWND child = m->childWindow(); IsWindow(child)) PostMessageW(child, WM_CLOSE, 0, 0);
+}
+void BeamPipWindow::requestSwap()
+{
+    if (m->owner && ready() && !m->closing) InterlockedExchange(&m->shared->swap, 1);
 }
 void BeamPipWindow::detach()
 {
     if (!m->owner || !ready() || m->closing) return;
+    // Release the compositor's source reference before the helper restores a
+    // resizable swapchain. Otherwise ResizeBuffers can wait on the thumbnail.
+    if (m->thumbnail) {
+        DwmUnregisterThumbnail(m->thumbnail); m->thumbnail = nullptr;
+        DwmFlush();
+    }
+    ShowWindow(m->pane, SW_HIDE);
     // Release job ownership before telling the child it can outlive this session.
     m->releaseJob(); InterlockedExchange(&m->shared->detachCommand, 1);
 }
 void BeamPipWindow::setVisible(bool visible)
 {
-    if (m->owner && !m->closing) ShowWindow(m->pane, visible ? SW_SHOWNA : SW_HIDE);
+    if (m->owner && !m->closing) {
+        m->requestedVisible = visible;
+        if ((IsWindowVisible(m->pane) != FALSE) != visible) ShowWindow(m->pane, visible ? SW_SHOWNA : SW_HIDE);
+        InterlockedExchange(&m->shared->visible, visible ? 1 : 0);
+    }
 }
 #else
 struct BeamPipWindow::Impl {};
 bool BeamPipWindow::supported() { return false; }
+bool BeamPipWindow::sourcePosition(const std::string&, int&, int&) { return false; }
 std::unique_ptr<BeamPipWindow> BeamPipWindow::create(SDL_Window*, const std::string&) { return nullptr; }
 std::unique_ptr<BeamPipWindow> BeamPipWindow::attach(SDL_Window*, const std::string&) { return nullptr; }
 bool BeamPipWindow::isOwner() const { return false; }
 bool BeamPipWindow::ready() const { return false; }
+bool BeamPipWindow::detachPending() const { return false; }
 int BeamPipWindow::screen() const { return 0; }
 void BeamPipWindow::publishScreen(int) {}
 void BeamPipWindow::setProcessId(uint32_t) {}
@@ -400,6 +511,7 @@ uint32_t BeamPipWindow::switchScreen(int) { return 0; }
 void BeamPipWindow::acknowledge(uint32_t, bool) {}
 void BeamPipWindow::close() {}
 void BeamPipWindow::detach() {}
+void BeamPipWindow::requestSwap() {}
 void BeamPipWindow::setVisible(bool) {}
 #endif
 

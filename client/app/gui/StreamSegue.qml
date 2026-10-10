@@ -61,6 +61,11 @@ Item {
 
     function sessionFinished(portTestResult)
     {
+        if (beamPipHelper) {
+            if (streamSegueErrorDialog.text) console.error(streamSegueErrorDialog.text)
+            Qt.quit()
+            return
+        }
         if (portTestResult !== 0 && portTestResult !== -1 && streamSegueErrorDialog.text) {
             streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Moonlight. Streaming over the Internet may not work while connected to this network.")
         }
@@ -177,6 +182,7 @@ Item {
             var yOffset = 0
             for (var i = 0; i < session.launchWarnings.length; i++) {
                 var text = session.launchWarnings[i]
+                if (beamPipHelper) { console.warn(text); continue }
                 console.warn(text)
 
                 // Show the tooltip for 3 seconds

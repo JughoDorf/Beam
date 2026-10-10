@@ -36,7 +36,9 @@ ApplicationWindow {
 
     Component.onCompleted: {
         // Show the window according to the user's preferences
-        if (SystemProperties.hasDesktopEnvironment) {
+        if (beamPipHelper) {
+            window.visible = false
+        } else if (SystemProperties.hasDesktopEnvironment) {
             if (StreamingPreferences.uiDisplayMode == StreamingPreferences.UI_MAXIMIZED) {
                 window.showMaximized()
             }
@@ -49,7 +51,7 @@ ApplicationWindow {
         } else {
             window.showFullScreen()
         }
-        updateCheckTimer.start()
+        if (!beamPipHelper) updateCheckTimer.start()
 
         // Display any modal dialogs for configuration warnings
         if (runConfigChecks) {

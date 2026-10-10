@@ -1115,8 +1115,7 @@ void Session::beamHideBar(bool restoreCapture)
 {
     m_BeamBarShown = false;
     if (m_BeamPip) m_BeamPip->setVisible(true);
-    m_BeamWindowMenu = false;
-    m_BeamPipMenu = false;
+    m_BeamMenu = BeamMenu::Root;
     m_BeamBarHover = -1;
     if (m_BeamBarRestoreCapture) {
         m_BeamBarRestoreCapture = false;
@@ -1159,44 +1158,57 @@ void Session::beamRenderBar(bool force)
         add(BeamBar::ActionOpen, "Beam  +");
     }
     else {
-        add(BeamBar::ActionClose, "Вернуться к экрану · Esc");
+        const bool root = m_BeamMenu == BeamMenu::Root;
+        add(root ? BeamBar::ActionClose : BeamBar::ActionMenuBack,
+            root ? "Вернуться к экрану · Esc" : "‹ Назад · Esc");
         const QVector<NvApp> displays = beamDisplays();
         int physicalCount = 0;
-        for (int i = 0; i < displays.size(); i++) {
-            const NvApp& display = displays.at(i);
-            if (!display.beamVirtual) ++physicalCount;
-            const QString label = display.beamVirtual ? QString("Виртуальный экран")
-                : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i + 1);
-            if (m_BeamWindowMenu || m_BeamPipMenu) {
-                if (display.beamVirtual || display.id == m_BeamDisplayAppId) continue;
-                add(m_BeamPipMenu ? BeamBar::ActionOpenPip : BeamBar::ActionOpenWindow,
-                    label + (m_BeamPipMenu ? " · BeamPiP" : " · отдельное окно"));
-                buttons.last().targetAppId = display.id;
-            } else add(display.id, label, display.id == m_BeamDisplayAppId);
+        for (const auto& display : displays) if (!display.beamVirtual) ++physicalCount;
+        const bool independent = !m_BeamChannel.isEmpty() && physicalCount > 1;
+        if (root) {
+            add(BeamBar::ActionDisplaysMenu, "Экраны ›");
+            add(BeamBar::ActionPipMenu, "BeamPiP ›", bool(m_BeamPip), BeamPipWindow::supported() && independent);
+            add(BeamBar::ActionControlMenu, "Управление ›");
+            add(BeamBar::ActionMediaMenu, "Изображение и звук ›");
+            add(BeamBar::ActionStats, "Статистика · FPS и задержка",
+                m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug));
+            add(BeamBar::ActionDisconnect, "Отключиться");
+        } else if (m_BeamMenu == BeamMenu::Displays || m_BeamMenu == BeamMenu::Windows || m_BeamMenu == BeamMenu::Pip) {
+            const bool pip = m_BeamMenu == BeamMenu::Pip;
+            if (pip && m_BeamPip) {
+                add(BeamBar::ActionSwapPip, "Обменять основной экран и миниатюру", false,
+                    m_BeamPip->ready() && !m_BeamPipSwap.busy());
+                add(BeamBar::ActionDetachPip, "Открыть миниатюру отдельным окном", false,
+                    m_BeamPip->ready() && !m_BeamPipSwap.busy());
+                add(BeamBar::ActionClosePip, "Выключить BeamPiP");
+            } else {
+                for (int i = 0; i < displays.size(); ++i) {
+                    const auto& display = displays[i];
+                    const QString label = display.beamVirtual ? QString("Виртуальный экран")
+                        : QString("Экран %1").arg(display.beamNumber > 0 ? display.beamNumber : i+1);
+                    if (m_BeamMenu == BeamMenu::Displays) add(display.id, label, display.id == m_BeamDisplayAppId);
+                    else if (!display.beamVirtual && display.id != m_BeamDisplayAppId) {
+                        add(pip ? BeamBar::ActionOpenPip : BeamBar::ActionOpenWindow,
+                            label + (pip ? " · миниатюра" : " · отдельное окно"));
+                        buttons.last().targetAppId = display.id;
+                    }
+                }
+            }
+            if (m_BeamMenu == BeamMenu::Displays && independent)
+                add(BeamBar::ActionWindowMenu, "Другой экран в отдельном окне ›");
+        } else if (m_BeamMenu == BeamMenu::Control) {
+            bool control;
+            { QReadLocker lock(&m_Computer->lock); control = m_Computer->beamControl; }
+            add(BeamBar::ActionToggleMode, !control ? "Только просмотр · право пользователя"
+                 : (m_BeamViewOnly ? "Включить управление" : "Только просмотр"), m_BeamViewOnly, control);
+            add(BeamBar::ActionHide, m_BeamLauncherHidden ? "Показывать кнопку Beam" : "Скрыть кнопку Beam");
+        } else if (m_BeamMenu == BeamMenu::Media) {
+            add(BeamBar::ActionFullscreen, (SDL_GetWindowFlags(m_Window) & m_FullScreenFlag)
+                ? "Перейти в окно" : "На весь экран");
+            add(BeamBar::ActionAudio, m_BeamAudioMuted.load() ? "Включить звук" : "Выключить звук");
         }
-        if (m_BeamWindowMenu || m_BeamPipMenu) {
-            add(BeamBar::ActionWindowMenu, "Назад к меню сеанса");
-        } else if (!m_BeamChannel.isEmpty() && physicalCount > 1) {
-            if (BeamPipWindow::supported() && !m_BeamPip)
-                add(BeamBar::ActionPipMenu, "Включить BeamPiP…");
-            add(BeamBar::ActionWindowMenu, "Другой экран в отдельном окне…");
-        }
-        if (m_BeamPip && m_BeamPip->isOwner()) {
-            add(BeamBar::ActionClosePip, "Выключить BeamPiP");
-            add(BeamBar::ActionDetachPip, "BeamPiP в отдельное окно", false, m_BeamPip->ready());
-        }
-        bool control;
-        { QReadLocker lock(&m_Computer->lock); control = m_Computer->beamControl; }
-        add(BeamBar::ActionToggleMode, !control ? "Только просмотр · право пользователя"
-             : (m_BeamViewOnly ? "Включить управление" : "Только просмотр"), m_BeamViewOnly, control);
-        add(BeamBar::ActionFullscreen, (SDL_GetWindowFlags(m_Window) & m_FullScreenFlag)
-             ? "Перейти в окно" : "На весь экран");
-        add(BeamBar::ActionStats, "Статистика · FPS и задержка",
-             m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug));
-        add(BeamBar::ActionAudio, m_BeamAudioMuted.load() ? "Включить звук" : "Выключить звук");
-        add(BeamBar::ActionHide, m_BeamLauncherHidden ? "Показывать кнопку Beam" : "Скрыть кнопку Beam");
-        add(BeamBar::ActionDisconnect, "Отключиться");
     }
+
     const QString subtitle = QString("%1 × %2 · запрос %3 FPS").arg(m_StreamConfig.width)
                                 .arg(m_StreamConfig.height).arg(m_StreamConfig.fps);
     SDL_Surface* surface = m_BeamBar->render(buttons, m_BeamBarHover, scale,
@@ -1218,11 +1230,16 @@ void Session::beamBarActivate(int index)
     switch (button.action) {
     case BeamBar::ActionOpen: beamShowBar(true); return;
     case BeamBar::ActionClose: beamHideBar(); return;
-    case BeamBar::ActionWindowMenu:
-        m_BeamWindowMenu = !m_BeamWindowMenu && !m_BeamPipMenu; m_BeamPipMenu = false;
-        m_BeamBarScrollRow = 0; beamRenderBar(); return;
-    case BeamBar::ActionPipMenu:
-        m_BeamPipMenu = true; m_BeamWindowMenu = false; m_BeamBarScrollRow = 0; beamRenderBar(); return;
+    case BeamBar::ActionMenuBack:
+        m_BeamMenu = m_BeamMenu == BeamMenu::Windows ? BeamMenu::Displays : BeamMenu::Root;
+        m_BeamBarHover = -1; m_BeamBarScrollRow = 0; beamRenderBar(); return;
+    case BeamBar::ActionDisplaysMenu: m_BeamMenu = BeamMenu::Displays; break;
+    case BeamBar::ActionWindowMenu: m_BeamMenu = BeamMenu::Windows; break;
+    case BeamBar::ActionPipMenu: m_BeamMenu = BeamMenu::Pip; break;
+    case BeamBar::ActionControlMenu: m_BeamMenu = BeamMenu::Control; break;
+    case BeamBar::ActionMediaMenu: m_BeamMenu = BeamMenu::Media; break;
+    case BeamBar::ActionSwapPip:
+        if (m_BeamPip) m_BeamPip->requestSwap(); beamHideBar(false); return;
     case BeamBar::ActionOpenPip:
         beamOpenDisplayWindow(button.targetAppId, true); return;
     case BeamBar::ActionClosePip:
@@ -1252,6 +1269,7 @@ void Session::beamBarActivate(int index)
     }
     default: beamHideBar(); beamSwitchToApp(button.action, button.label); return;
     }
+    m_BeamBarHover = -1; m_BeamBarScrollRow = 0; beamRenderBar();
 }
 
 void Session::beamOpenDisplayWindow(int appId, bool pip)
@@ -1271,7 +1289,7 @@ void Session::beamOpenDisplayWindow(int appId, bool pip)
     { QReadLocker lock(&m_Computer->lock); host = m_Computer->uuid; }
     environment.insert("BEAM_AUXILIARY_HOST", host);
     if (pip) {
-        // Native child panes require composited fullscreen, never exclusive scanout.
+        // Native preview windows require composited fullscreen, never exclusive scanout.
         if (m_FullScreenFlag == SDL_WINDOW_FULLSCREEN) {
             const bool fullscreen = SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN;
             if (fullscreen) toggleFullscreen();
@@ -1290,8 +1308,8 @@ void Session::beamOpenDisplayWindow(int appId, bool pip)
         "--resolution", pip ? "960x540" : QString("%1x%2").arg(m_StreamConfig.width).arg(m_StreamConfig.height),
         "--fps", QString::number(pip ? 30 : m_StreamConfig.fps),
         "--bitrate", QString::number(pip ? 3000 : m_StreamConfig.bitrate)};
-    args << (m_Preferences->enableVsync ? "--vsync" : "--no-vsync")
-         << (m_Preferences->framePacing ? "--frame-pacing" : "--no-frame-pacing")
+    args << (!pip && m_Preferences->enableVsync ? "--vsync" : "--no-vsync")
+         << (!pip && m_Preferences->framePacing ? "--frame-pacing" : "--no-frame-pacing")
          << (!pip && m_Preferences->enableHdr ? "--hdr" : "--no-hdr")
          << (!pip && m_Preferences->enableYUV444 ? "--yuv444" : "--no-yuv444");
     if (m_BeamViewOnly || pip) args << "--view-only";
@@ -1349,6 +1367,14 @@ void Session::beamPollPip()
     }
     if (!m_BeamPip) return;
     if (!m_BeamPip->isOwner()) m_BeamPip->publishScreen(m_BeamDisplayAppId);
+    const bool detachingPreview = m_BeamPip->detachPending();
+    if (detachingPreview) {
+        // Window style/size changes must not race a transparent-source Present.
+        // Stop only this helper's renderer before restoring its ordinary window.
+        SDL_LockMutex(m_DecoderLock);
+        delete m_VideoDecoder; m_VideoDecoder = nullptr;
+        SDL_UnlockMutex(m_DecoderLock);
+    }
     const auto update = m_BeamPip->poll();
     if (update.ended || update.detached) {
         const bool child = !m_BeamPip->isOwner();
@@ -1357,6 +1383,8 @@ void Session::beamPollPip()
         }
         if (child && update.detached) {
             m_BeamPipToken.clear(); m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
+            flushWindowEvents();
+            SDL_Event reset{}; reset.type = SDL_RENDER_DEVICE_RESET; SDL_PushEvent(&reset);
         }
         beamPipEnded(); return;
     }
@@ -1500,19 +1528,23 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
         if (event.type == SDL_KEYDOWN && !event.key.repeat) {
             const SDL_Scancode key = event.key.keysym.scancode;
             const SDL_Keymod mod = (SDL_Keymod)event.key.keysym.mod;
-            if (key == SDL_SCANCODE_ESCAPE || (key == SDL_SCANCODE_B &&
+            if (key == SDL_SCANCODE_ESCAPE && m_BeamMenu != BeamMenu::Root) {
+                m_BeamMenu = m_BeamMenu == BeamMenu::Windows ? BeamMenu::Displays : BeamMenu::Root;
+                m_BeamBarHover = -1; m_BeamBarScrollRow = 0; beamRenderBar();
+            }
+            else if (key == SDL_SCANCODE_ESCAPE || (key == SDL_SCANCODE_B &&
                 (mod & KMOD_CTRL) && (mod & KMOD_ALT) && (mod & KMOD_SHIFT))) {
                 beamHideBar();
             }
             else if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_9) {
                 const int number = key - SDL_SCANCODE_1 + 1;
-                if (m_BeamWindowMenu) {
+                if (m_BeamMenu == BeamMenu::Windows || (m_BeamMenu == BeamMenu::Pip && !m_BeamPip)) {
                     for (const auto &display : beamDisplays()) {
                         if (!display.beamVirtual && display.beamNumber == number && display.id != m_BeamDisplayAppId) {
-                            beamOpenDisplayWindow(display.id); break;
+                            beamOpenDisplayWindow(display.id, m_BeamMenu == BeamMenu::Pip); break;
                         }
                     }
-                } else { beamHideBar(); beamSwitchDisplay(number); }
+                } else if (m_BeamMenu == BeamMenu::Root || m_BeamMenu == BeamMenu::Displays) { beamHideBar(); beamSwitchDisplay(number); }
             }
             else if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE) beamBarActivate(m_BeamBarHover);
             else if (key == SDL_SCANCODE_DOWN || key == SDL_SCANCODE_UP || key == SDL_SCANCODE_TAB) {
@@ -2820,7 +2852,7 @@ void Session::exec()
 
     // If we're starting in windowed mode and the Moonlight GUI is maximized or
     // minimized, match that with the streaming window.
-    if (!m_IsFullScreen && m_QtWindow != nullptr) {
+    if (!m_IsFullScreen && m_QtWindow != nullptr && m_BeamPipToken.isEmpty()) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
         // Qt 5.10+ can propagate multiple states together
         if (m_QtWindow->windowStates() & Qt::WindowMaximized) {
@@ -2847,6 +2879,14 @@ void Session::exec()
 #else
     std::string windowName = QString(m_Computer->name + " - Beam").toStdString();
 #endif
+
+    if (!m_BeamPipToken.isEmpty()) {
+        // SDL's shown event initializes the decoder; inject it while this helper
+        // stays hidden, then the local mailbox reveals only the ready preview.
+        BeamPipWindow::sourcePosition(m_BeamPipToken.toStdString(), x, y);
+        width = m_StreamConfig.width; height = m_StreamConfig.height;
+        defaultWindowFlags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN | SDL_WINDOW_SKIP_TASKBAR;
+    }
 
     m_Window = SDL_CreateWindow(windowName.c_str(),
                                 x,
@@ -2979,6 +3019,11 @@ void Session::exec()
         return 0;
     }, (void*)(uintptr_t)m_BeamGeneration);
 
+    if (!m_BeamPipToken.isEmpty()) {
+        SDL_Event ready{}; ready.type = SDL_WINDOWEVENT;
+        ready.window.windowID = SDL_GetWindowID(m_Window); ready.window.event = SDL_WINDOWEVENT_SHOWN;
+        SDL_PushEvent(&ready);
+    }
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;

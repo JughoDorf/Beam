@@ -40,6 +40,11 @@ public:
         ActionOpenPip = -12,
         ActionClosePip = -13,
         ActionDetachPip = -14,
+        ActionMenuBack = -15,
+        ActionDisplaysMenu = -16,
+        ActionControlMenu = -17,
+        ActionMediaMenu = -18,
+        ActionSwapPip = -19,
     };
 
     BeamBar();

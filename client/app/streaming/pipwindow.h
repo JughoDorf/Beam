@@ -5,9 +5,9 @@
 #include <string>
 #include <cstdint>
 
-/** Native child pane and local control mailbox. Video stays in an independent
+/** Native preview pane and local control mailbox. Video stays in an independent
  * Moonlight process; no decoded-frame copies or transport changes are involved.
- * All methods are called on the SDL window thread. */
+ * Video windows have independent input queues. All methods are called on the SDL window thread. */
 class BeamPipWindow {
 public:
     struct Update {
@@ -17,12 +17,14 @@ public:
         bool ackSuccess = false;
     };
     static bool supported();
+    static bool sourcePosition(const std::string& token, int& x, int& y);
     static bool validToken(const std::string& token);
     static std::unique_ptr<BeamPipWindow> create(SDL_Window* main, const std::string& token);
     static std::unique_ptr<BeamPipWindow> attach(SDL_Window* child, const std::string& token);
     ~BeamPipWindow();
     bool isOwner() const;
     bool ready() const;
+    bool detachPending() const;
     int screen() const;
     void publishScreen(int app);
     void setProcessId(uint32_t pid);
@@ -32,6 +34,7 @@ public:
     void acknowledge(uint32_t serial, bool success);
     void close();
     void detach();
+    void requestSwap();
     void setVisible(bool visible);
 private:
     struct Impl;

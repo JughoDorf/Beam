@@ -2,6 +2,7 @@
 #include "../../app/streaming/pipwindow.h"
 #include <SDL_syswm.h>
 #include <windows.h>
+#include <dwmapi.h>
 #include <cassert>
 #include <iostream>
 
@@ -21,6 +22,7 @@ void click(BeamPipWindow& child)
 }
 int main()
 {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     SDL_SetMainReady(); assert(SDL_Init(SDL_INIT_VIDEO) == 0);
     auto main = SDL_CreateWindow("Beam PiP owned UI test", 0, 0, 900, 600, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
     auto video = SDL_CreateWindow("Beam PiP owned video test", 0, 0, 960, 540, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
@@ -28,17 +30,52 @@ int main()
     std::string token(32, 'a'); // Synthetic mailbox name, unique to this test process.
     for (unsigned i = 0; i < 8; ++i) token[i] = "0123456789abcdef"[(GetCurrentProcessId() >> (4*i)) & 15];
     assert(!BeamPipWindow::validToken("../bad"));
+    int sourceX = 0, sourceY = 0;
+    assert(!BeamPipWindow::sourcePosition(token, sourceX, sourceY));
     assert(!BeamPipWindow::attach(video, token));
     const auto mainStyle = GetWindowLongPtrW(native(main), GWL_STYLE);
     auto owner = BeamPipWindow::create(main, token); assert(owner && owner->isOwner() && !owner->ready());
+    assert(BeamPipWindow::sourcePosition(token, sourceX, sourceY));
     assert(!BeamPipWindow::create(main, token)); // Never attach to someone else's mapping.
     SDL_MaximizeWindow(video);
+    for (int i = 0; i < 20; ++i) { pump(); SDL_Delay(10); }
+    assert(!BeamPipWindow::attach(video, token)); // Fixed source requires the normal hidden window created by Session.
+    SDL_DestroyWindow(video);
+    video = SDL_CreateWindow("Beam PiP fixed source test", -30000, -30000, 960, 540, SDL_WINDOW_HIDDEN | SDL_WINDOW_BORDERLESS);
+    assert(video);
     auto child = BeamPipWindow::attach(video, token); assert(child && !child->isOwner() && owner->ready());
+    pump(); SDL_Delay(100); pump();
     assert(!(GetWindowLongPtrW(native(video), GWL_STYLE) & (WS_MAXIMIZE | WS_MINIMIZE)));
-    HWND pane = GetParent(native(video)); assert(pane && GetParent(pane) == native(main));
+    HWND pane = FindWindowW(L"BeamIndependentPipPane1", L"Beam · мини-экран");
+    assert(pane && GetParent(pane) == native(main));
+    assert(!GetParent(native(video))); // No foreign-process parent or attached input queues.
     owner->setVisible(false); assert(!(GetWindowLongPtrW(pane, GWL_STYLE) & WS_VISIBLE));
     owner->setVisible(true); assert(GetWindowLongPtrW(pane, GWL_STYLE) & WS_VISIBLE);
-    assert(GetWindowLongPtrW(native(video), GWL_STYLE) & WS_CHILD);
+    assert(!(GetWindowLongPtrW(native(video), GWL_STYLE) & WS_CHILD));
+    assert(GetWindowLongPtrW(native(video), GWL_EXSTYLE) & WS_EX_NOACTIVATE);
+    RECT sourceBounds{}; GetWindowRect(native(video), &sourceBounds);
+    // Prove that the live compositor surface is actually visible, including alpha.
+    auto mainRenderer = SDL_CreateRenderer(main, -1, SDL_RENDERER_SOFTWARE); assert(mainRenderer);
+    auto videoRenderer = SDL_CreateRenderer(video, -1, SDL_RENDERER_SOFTWARE); assert(videoRenderer);
+    SDL_SetRenderDrawColor(mainRenderer, 0, 0, 0, 255); SDL_RenderClear(mainRenderer); SDL_RenderPresent(mainRenderer);
+    SDL_SetRenderDrawColor(videoRenderer, 200, 30, 60, 255); SDL_RenderClear(videoRenderer); SDL_RenderPresent(videoRenderer);
+    SDL_ShowWindow(main);
+    SetWindowPos(native(main), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(pane, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    for (int i = 0; i < 30; ++i) { pump(); owner->poll(); child->poll();
+        SDL_RenderClear(mainRenderer); SDL_RenderPresent(mainRenderer);
+        SDL_RenderClear(videoRenderer); SDL_RenderPresent(videoRenderer);
+        DwmFlush(); SDL_Delay(10); }
+    std::cout << "Preview visible: " << IsWindowVisible(pane) << " foreground-owned: " << (GetForegroundWindow()==native(main)) << std::endl;
+    assert(IsWindowVisible(pane));
+    RECT pixels{}; GetWindowRect(pane, &pixels);
+    HDC desktop = GetDC(nullptr);
+    COLORREF color = GetPixel(desktop, (pixels.left+pixels.right)/2, (pixels.top+pixels.bottom)/2);
+    ReleaseDC(nullptr, desktop);
+    std::cout << "Compositor preview RGB: " << int(GetRValue(color)) << ',' << int(GetGValue(color)) << ',' << int(GetBValue(color)) << std::endl;
+    assert(GetRValue(color) > 90 && GetGValue(color) < 80 && GetBValue(color) < 100);
+    SDL_DestroyRenderer(videoRenderer); SDL_DestroyRenderer(mainRenderer);
+    SDL_HideWindow(main); owner->poll();
     child->publishScreen(2); assert(owner->screen() == 2);
     click(*child); auto u = owner->poll(); assert(u.swap && u.focus); assert(!owner->poll().swap);
     auto serial = owner->switchScreen(1); u = child->poll(); assert(u.commandApp == 1 && u.commandSerial == serial);
@@ -58,6 +95,28 @@ int main()
     SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(client.right+38, client.bottom+28));
     SendMessageW(pane, WM_LBUTTONUP, 0, 0);
     GetClientRect(pane, &after); assert(after.right > client.right && after.bottom > client.bottom);
+    // Continuous gesture stress: never resize another process from this window proc.
+    for (int i = 0; i < 300; ++i) {
+        GetClientRect(pane, &client);
+        SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(client.right-2, client.bottom-2));
+        SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(client.right+(i%2 ? -12 : 12), client.bottom+(i%2 ? -8 : 8)));
+        SendMessageW(pane, WM_LBUTTONUP, 0, 0);
+        owner->poll(); child->poll(); pump();
+    }
+    SDL_Delay(110); child->poll();
+    RECT body{}, frame{}; GetWindowRect(native(video), &body); GetWindowRect(pane, &frame);
+    assert(EqualRect(&body, &sourceBounds)); // Resize affects only compositor destination, never decoder viewport.
+    BYTE opacity = 0; DWORD flags = 0;
+    assert(GetLayeredWindowAttributes(pane, nullptr, &opacity, &flags));
+    assert(opacity >= 184 && opacity <= 255 && (flags & LWA_ALPHA));
+    GetClientRect(pane, &client);
+    SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(client.right-2, client.bottom-2));
+    for (int i = 0; i < 8; ++i) { owner->poll(); child->poll(); }
+    assert(GetLayeredWindowAttributes(pane, nullptr, &opacity, &flags) && opacity == 255);
+    SendMessageW(pane, WM_LBUTTONUP, 0, 0);
+    for (int i = 0; i < 8; ++i) { owner->poll(); child->poll(); }
+    assert(GetLayeredWindowAttributes(pane, nullptr, &opacity, &flags) && opacity == 184);
+    owner->setVisible(false); child->poll(); assert(!IsWindowVisible(pane));
     SDL_SetWindowSize(main, 320, 240); pump(); owner->poll();
     GetWindowRect(pane, &after); POINT p{after.left, after.top}; ScreenToClient(native(main), &p);
     assert(p.x >= 0 && p.y >= 0 && p.x+after.right-after.left <= 320 && p.y+after.bottom-after.top <= 240);
@@ -78,5 +137,5 @@ int main()
     child = BeamPipWindow::attach(video, token); assert(child);
     owner->close(); assert(child->poll().ended); child.reset(); owner.reset();
     SDL_DestroyWindow(video); SDL_DestroyWindow(main); SDL_Quit();
-    std::cout << "PiP native UI: embedding, IPC, click, drag, resize, detach and close PASS\n";
+    std::cout << "PiP native UI: independent popup, opacity, IPC, click, drag, resize stress, detach and close PASS\n";
 }

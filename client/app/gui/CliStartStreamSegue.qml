@@ -23,12 +23,14 @@ Item {
     }
 
     function onLaunchFailed(message) {
+        if (beamPipHelper) { console.error(message); Qt.quit(); return }
         errorDialog.text = message
         errorDialog.open()
         console.error(message)
     }
 
     function onAppQuitRequired(appName) {
+        if (beamPipHelper) { console.error("BeamPiP: host requires closing another app"); Qt.quit(); return }
         quitAppDialog.appName = appName
         quitAppDialog.open()
     }

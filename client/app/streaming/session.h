@@ -341,8 +341,8 @@ private:
     bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
-    bool m_BeamWindowMenu = false;
-    bool m_BeamPipMenu = false;
+    enum class BeamMenu { Root, Displays, Windows, Pip, Control, Media };
+    BeamMenu m_BeamMenu = BeamMenu::Root;
     std::unique_ptr<BeamPipWindow> m_BeamPip;
     QString m_BeamPipToken;
     bool m_BeamPipAttachAttempted = false;

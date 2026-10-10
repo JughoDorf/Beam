@@ -1057,6 +1057,7 @@ int main(int argc, char *argv[])
     }
 
     if (hasGUI) {
+        engine.rootContext()->setContextProperty("beamPipHelper", !qEnvironmentVariable("BEAM_PIP_TOKEN").isEmpty());
         engine.rootContext()->setContextProperty("initialView", initialView);
         engine.rootContext()->setContextProperty("runConfigChecks", commandLineParserResult == GlobalCommandLineParser::NormalStartRequested);
 
