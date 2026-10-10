@@ -386,7 +386,7 @@ ApplicationWindow {
             }
             Label {
                 height: 42; verticalAlignment: Text.AlignVCenter
-                visible: toolBar.width >= 1040
+                // Flow wraps this summary instead of hiding the selected stream settings.
                 text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
                 color: beamStyle.accentText; font.pixelSize: 12
                 ToolTip.visible: modeInfoHover.hovered; ToolTip.delay: 600
