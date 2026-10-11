@@ -6,22 +6,40 @@
 #include <QVector>
 
 #include "SDL_compat.h"
-#include <SDL_ttf.h>
 
 // Beam: session controls composited over the video, without another window.
-// It only draws the bar into an SDL surface and hit-tests it; Session decides
-// when it is shown and what the buttons do.
+// It only draws into SDL surfaces and hit-tests them; Session decides when they
+// are shown and what the buttons do.
+//
+// Closed, it is a small white launcher tile. Open, the tile stays where it is and
+// a dark menu opens beside it (icons, labels, shortcut hints, check marks); a row
+// with a submenu shows it as a second panel next to that row. Windows too small
+// for that fall back to one panel with a "back" row, which Session builds.
 class BeamBar
 {
 public:
+    enum Icon
+    {
+        IconNone, IconHide, IconShow, IconFullscreen, IconWindowed, IconSound, IconSoundOff,
+        IconScreens, IconScreen, IconVirtualScreen, IconPip, IconSwap, IconDetach, IconClose,
+        IconWindow, IconControl, IconViewOnly, IconStats, IconDisconnect, IconBack,
+    };
+
     struct Button
     {
         int targetAppId = 0;    // Optional monitor for a local window action.
         int action = 0;         // app ID of a display, or one of the Action* values
         QString label;
-        bool active = false;    // current display / current mode
+        QString shortcut;       // right-aligned hint, e.g. "Ctrl+Alt+Shift+X"
+        int icon = IconNone;
+        bool active = false;    // checked: current display / option on
         bool enabled = true;
-        SDL_Rect rect = {};     // filled by render(), relative to the bar
+        bool submenu = false;   // opens a side panel (chevron)
+        bool open = false;      // its side panel is shown now
+        bool danger = false;    // red, e.g. Disconnect
+        bool separator = false; // thin line above this row
+        int panel = 0;          // 0: menu, 1: side panel of the open row
+        SDL_Rect rect = {};     // filled by renderMenu(), relative to the surface
     };
 
     enum
@@ -50,30 +68,45 @@ public:
     BeamBar();
     ~BeamBar();
 
-    // Draws the bar at the given UI scale (1.0 = 96 DPI). Fills each button's rect.
-    // Returns an ARGB8888 surface the caller owns, or nullptr on failure.
-    /** Render a bounded menu or its compact launcher. Button rects are clipped to
-     * visible rows, so invisible/partially clipped entries cannot be activated. */
-    SDL_Surface* render(QVector<Button>& buttons, int hoverIndex, float scale,
-                        int maxWidth, int maxHeight, const QString& subtitle,
-                        bool expanded, int& scrollRow);
-    static int visibleRows(float scale, int maxHeight);
+    /** The closed launcher: a white rounded tile with the Beam logo, translucent until hovered.
+     * Needs no font. Returns an ARGB8888 surface the caller owns. */
+    SDL_Surface* renderLauncher(int size, bool hovered);
+
+    /** The open menu beside the launcher tile at @p button (window coordinates, @p buttonSize
+     * square). Fills each visible button's rect (relative to the returned surface; hidden or
+     * scrolled-out rows get an empty rect), @p origin (the surface position in the window) and
+     * @p tile (the launcher inside it, which closes the menu). @p scrollRow scrolls the menu
+     * panel when it is taller than the window. Returns an ARGB8888 surface the caller owns. */
+    SDL_Surface* renderMenu(QVector<Button>& buttons, int hoverIndex, float scale,
+                            int windowWidth, int windowHeight, SDL_Point button, int buttonSize,
+                            const QString& caption, const QString& hint, int& scrollRow,
+                            SDL_Point& origin, SDL_Rect& tile);
+
+    /** Whether a side panel with @p rows rows fits beside the menu in this window. */
+    static bool sidePanelFits(float scale, int windowWidth, int windowHeight, SDL_Point button,
+                              int buttonSize, int rows);
     static int launcherSize(float scale, int maxWidth, int maxHeight);
 
     /** A closed launcher depends only on its pixel size and hover opacity.
      * Its existing renderer texture can be kept when both are unchanged. */
     bool launcherUnchanged(int size, int hoverIndex) const;
 
-    // Index of the button at a point relative to the bar, or -1
+    // Index of the button at a point relative to the surface, or -1
     static int hitTest(const QVector<Button>& buttons, int x, int y);
 
 private:
-    TTF_Font* fontFor(float scale);
+    QString fontFamily();
+    void paintTile(QImage& image, const QRect& rect, int opacityPercent, bool shadow);
+    // Hover redraws reuse what does not change: the logo tile and the panels with their shadows.
+    const QImage& tileImage(int size);
+    const QImage& panelImage(int width, int height, int radius, int shadow, float scale);
 
-    QByteArray m_FontData;
-    TTF_Font* m_Font;
-    int m_FontSize;
+    QString m_FontFamily;
+    bool m_FontLoaded = false;
     QImage m_Icon;
+    QImage m_Tile;
+    struct Panel { int width, height, radius, shadow; float scale; QImage image; };
+    QVector<Panel> m_Panels;
     int m_LastLauncherSize = 0;
     bool m_LastLauncherHovered = false;
 };

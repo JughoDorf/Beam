@@ -8,6 +8,8 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <algorithm>
+#include <vector>
 #include <SDL_syswm.h>
 
 namespace {
@@ -62,9 +64,12 @@ struct BeamPipWindow::Impl {
     BeamPipGeometry::Box gestureBox{}, snapFrom{};
     BeamPipGeometry::Box box{};
     HFONT font = nullptr;
+    HWINEVENTHOOK hook = nullptr;
 
     ~Impl()
     {
+        if (hook) UnhookWinEvent(hook);
+        if (owner) { auto& list = followers(); list.erase(std::remove(list.begin(), list.end(), this), list.end()); }
         if (thumbnail) DwmUnregisterThumbnail(thumbnail);
         if (owner && shared && !detached) InterlockedExchange(&shared->stopped, 1);
         // The job contains only the helper we launched, never other Beam windows.
@@ -192,6 +197,18 @@ struct BeamPipWindow::Impl {
         ShowWindow(child, SW_SHOWNORMAL);
         detached = true;
         InterlockedExchange(&shared->detached, 1);
+    }
+    // Owners on this (UI) thread; WinEvent callbacks carry no context pointer.
+    static std::vector<Impl*>& followers() { static std::vector<Impl*> list; return list; }
+    // Windows reports every move and resize of the session window here, also while it runs
+    // the modal title-bar drag or frame-resize loop, when Session's event loop (and poll())
+    // is paused until the mouse is released. SDL replaces window subclasses, so this does
+    // not rely on the SDL window procedure.
+    static void CALLBACK ownerMoved(HWINEVENTHOOK, DWORD, HWND hwnd, LONG object, LONG child, DWORD, DWORD)
+    {
+        if (object != OBJID_WINDOW || child != CHILDID_SELF) return;
+        for (Impl* self : followers())
+            if (self->main == hwnd && !self->detached && !self->closing && IsWindow(self->pane)) self->place();
     }
     static LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
@@ -351,6 +368,10 @@ std::unique_ptr<BeamPipWindow> BeamPipWindow::create(SDL_Window* sdl, const std:
     InterlockedExchange(&impl->shared->alpha, impl->alpha);
     SetLayeredWindowAttributes(impl->pane, RGB(1, 2, 3), static_cast<BYTE>(impl->alpha), LWA_ALPHA);
     impl->place();
+    // Keep the preview on the session window during drags; poll() alone would lag until release.
+    Impl::followers().push_back(impl.get());
+    impl->hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, Impl::ownerMoved,
+                                 GetCurrentProcessId(), GetWindowThreadProcessId(impl->main, nullptr), WINEVENT_OUTOFCONTEXT);
     InterlockedExchange(&impl->shared->magic, Magic);
     return std::unique_ptr<BeamPipWindow>(new BeamPipWindow(std::move(impl)));
 }

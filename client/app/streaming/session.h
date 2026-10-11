@@ -5,6 +5,7 @@
 #include <QThread>
 
 #include <atomic>
+#include <climits>
 
 #include <Limelight.h>
 #include <opus_multistream.h>
@@ -330,6 +331,7 @@ private:
     void beamHideBar(bool restoreCapture = true);
     void beamRenderBar(bool force = false);
     void beamBarActivate(int index);
+    void beamHoverSubmenu(int index);
     void beamSwitchToApp(int appId, const QString& label, bool pipInternal = false);
     void beamStartDisplaySwitch(int appId, const QString& label);
     void beamDisplaySwitchFinished();
@@ -346,11 +348,15 @@ private:
     BeamBar* m_BeamBar;
     QVector<BeamBar::Button> m_BeamBarButtons;
     SDL_Rect m_BeamBarRect;
+    SDL_Rect m_BeamBarTile = {};    // the launcher tile inside the open menu (window coordinates)
+    bool m_BeamBarHoverOpens = false; // side panels fit: hovering a submenu row opens it
+    static constexpr int BeamBarFocusSide = INT_MIN; // focus the first row of the opened panel
+    int m_BeamBarFocusAction = 0;     // keyboard: row action to select after the next render
     bool m_BeamBarShown;
     bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
-    enum class BeamMenu { Root, Displays, Windows, Pip, Control, Media };
+    enum class BeamMenu { Root, Displays, Windows, Pip };
     BeamMenu m_BeamMenu = BeamMenu::Root;
     std::unique_ptr<BeamPipWindow> m_BeamPip;
     // Remembered test-decoder results (null when disabled); verified once against the stream decoder

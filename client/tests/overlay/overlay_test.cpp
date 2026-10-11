@@ -3,8 +3,8 @@
 #include "streaming/beamoverlayinput.h"
 #include "streaming/beamoverlaydrag.h"
 #include "streaming/video/overlaymanager.h"
-#include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImage>
 #include <QStandardPaths>
 #include <cstdio>
@@ -26,63 +26,116 @@ void require(bool ok, const char* message)
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
 }
 
+static bool overlaps(const SDL_Rect& a, const SDL_Rect& b)
+{
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+// The production menu in its Parsec-like layout: root rows, and a side panel of screens.
+static QVector<BeamBar::Button> menu(bool side)
+{
+    QVector<BeamBar::Button> buttons;
+    auto add = [&](int action, const char* label, int icon, int panel = 0) -> BeamBar::Button& {
+        BeamBar::Button b; b.action = action; b.label = QString::fromUtf8(label); b.icon = icon; b.panel = panel;
+        buttons.append(b); return buttons.last();
+    };
+    add(BeamBar::ActionHide, "Скрыть кнопку", BeamBar::IconHide);
+    add(BeamBar::ActionFullscreen, "На весь экран", BeamBar::IconFullscreen).shortcut = "Ctrl+Alt+Shift+X";
+    add(BeamBar::ActionAudio, "Звук [вкл]", BeamBar::IconSound);
+    auto& screens = add(BeamBar::ActionDisplaysMenu, "Экраны", BeamBar::IconScreens);
+    screens.submenu = true; screens.open = side;
+    auto& pip = add(BeamBar::ActionPipMenu, "BeamPiP", BeamBar::IconPip); pip.submenu = true; pip.enabled = false;
+    auto& view = add(BeamBar::ActionToggleMode, "Только просмотр", BeamBar::IconViewOnly);
+    view.active = true; view.shortcut = "Ctrl+Alt+Shift+O";
+    add(BeamBar::ActionStats, "Статистика", BeamBar::IconStats).shortcut = "Ctrl+Alt+Shift+S";
+    auto& off = add(BeamBar::ActionDisconnect, "Отключиться", BeamBar::IconDisconnect);
+    off.danger = true; off.separator = true;
+    if (side) {
+        auto& one = add(101, "Экран 1", BeamBar::IconScreen, 1); one.active = true; one.shortcut = "Ctrl+Alt+Shift+F1";
+        add(102, "Экран 2", BeamBar::IconScreen, 1).shortcut = "Ctrl+Alt+Shift+F2";
+        add(103, "Виртуальный экран", BeamBar::IconVirtualScreen, 1);
+        auto& window = add(BeamBar::ActionWindowMenu, "Открыть в отдельном окне", BeamBar::IconWindow, 1);
+        window.submenu = true; window.separator = true;
+    }
+    return buttons;
+}
+
 int main(int argc, char** argv)
 {
-    QCoreApplication app(argc, argv);
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
     BeamBar bar;
-    QVector<BeamBar::Button> buttons;
-    QStringList labels = {"Вернуться к экрану · Esc", "Экран 1", "Экран 2",
-        "Только просмотр · право пользователя", "На весь экран",
-        "Статистика · FPS и задержка", "Выключить звук", "Скрыть кнопку Beam", "Отключиться"};
-    for (int i=0; i<labels.size(); ++i) {
-        BeamBar::Button b; b.action=i; b.label=labels[i]; b.active=i==1; b.enabled=i!=3;
-        buttons.append(b);
-    }
-    for (const auto size : {QSize(900,600), QSize(640,480), QSize(320,220), QSize(64,64)}) {
-        for (float scale : {1.0f,1.5f,2.0f,3.0f}) {
-            bool reachedLast=false;
-            for (int offset=0; offset<buttons.size(); ++offset) {
-                int row=offset;
-                SDL_Surface* surface=bar.render(buttons,1,scale,size.width(),size.height(),
-                    "1280 × 720 · запрос 120 FPS",true,row);
-                require(surface!=nullptr,"menu renders with Cyrillic");
-                require(surface->w<=size.width() && surface->h<=size.height(),"menu fits window");
-                int bottom=0;
-                for (int i=0; i<buttons.size(); ++i) {
-                    const auto rect=buttons[i].rect;
-                    if (!rect.h) continue;
-                    require(rect.x>=0 && rect.y>=bottom && rect.x+rect.w<=surface->w && rect.y+rect.h<=surface->h,
-                        "visible targets do not overlap or exceed surface");
-                    require(BeamBar::hitTest(buttons,rect.x+rect.w/2,rect.y+rect.h/2)==i,"visible target is clickable");
-                    bottom=rect.y+rect.h;
-                    reachedLast |= i==buttons.size()-1;
+    int layouts = 0, sideLayouts = 0;
+    for (const auto size : {QSize(1280, 800), QSize(900, 600), QSize(640, 480), QSize(320, 220)}) {
+        for (float scale : {1.0f, 1.5f, 2.0f, 3.0f}) {
+            const int buttonSize = BeamBar::launcherSize(scale, size.width(), size.height());
+            for (const SDL_Point launcher : {SDL_Point{12, 12}, SDL_Point{size.width() - buttonSize - 12, size.height() - buttonSize - 12}}) {
+                for (bool wantSide : {false, true}) {
+                    const bool side = wantSide && BeamBar::sidePanelFits(scale, size.width(), size.height(), launcher, buttonSize, 4);
+                    auto buttons = menu(side);
+                    bool reachedLast = false;
+                    for (int offset = 0; offset < buttons.size(); ++offset) {
+                        int row = offset; SDL_Point origin{}; SDL_Rect tile{};
+                        SDL_Surface* surface = bar.renderMenu(buttons, 3, scale, size.width(), size.height(), launcher,
+                            buttonSize, "1280 × 720 · 120 FPS", "Ctrl+Alt+Shift+B", row, origin, tile);
+                        require(surface != nullptr, "menu renders with Cyrillic");
+                        require(origin.x >= 0 && origin.y >= 0 && origin.x + surface->w <= size.width() &&
+                                origin.y + surface->h <= size.height(), "menu fits window");
+                        // Only tiny windows may cover the launcher with the menu (then tile is empty).
+                        require(tile.w == 0 || (origin.x + tile.x == launcher.x && origin.y + tile.y == launcher.y &&
+                                tile.w == buttonSize && tile.h == buttonSize), "launcher tile stays where it was");
+                        require(tile.w || size != QSize(1280, 800) || scale > 2, "menu opens beside the launcher");
+                        for (int i = 0; i < buttons.size(); ++i) {
+                            const auto rect = buttons[i].rect;
+                            if (!rect.h) { require(!side || buttons[i].panel == 0, "side panel rows are all visible"); continue; }
+                            require(rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= surface->w && rect.y + rect.h <= surface->h,
+                                    "rows stay inside the surface");
+                            require(!tile.w || !overlaps(rect, tile), "rows never cover the launcher tile");
+                            for (int j = 0; j < i; ++j)
+                                if (buttons[j].rect.h) require(!overlaps(rect, buttons[j].rect), "rows do not overlap");
+                            require(BeamBar::hitTest(buttons, rect.x + rect.w / 2, rect.y + rect.h / 2) == i, "visible row is clickable");
+                            reachedLast |= buttons[i].action == BeamBar::ActionDisconnect;
+                        }
+                        if (tile.w) require(BeamBar::hitTest(buttons, tile.x + tile.w / 2, tile.y + tile.h / 2) == -1, "tile is not a menu row");
+                        if (side) {
+                            const auto& screens = buttons[3].rect;
+                            const auto& first = buttons[8].rect;
+                            require(first.x >= screens.x + screens.w || first.x + first.w <= screens.x, "side panel is beside the menu");
+                        }
+                        if (size == QSize(1280, 800) && scale == 1 && offset == 0) {
+                            QImage image((const uchar*)surface->pixels, surface->w, surface->h, surface->pitch, QImage::Format_ARGB32);
+                            const char* name = launcher.x == 12 ? (side ? "overlay-menu-side.png" : "overlay-menu.png")
+                                                                 : (side ? "overlay-menu-left-side.png" : "overlay-menu-left.png");
+                            require(image.save(name), "save real menu render");
+                        }
+                        if (size == QSize(1280, 800) && scale == 1.5f && offset == 0 && side && launcher.x == 12) {
+                            QImage image((const uchar*)surface->pixels, surface->w, surface->h, surface->pitch, QImage::Format_ARGB32);
+                            require(image.save("overlay-menu-side-150.png"), "save 150% menu render");
+                        }
+                        SDL_FreeSurface(surface);
+                        ++layouts; sideLayouts += side;
+                    }
+                    require(reachedLast, "disconnect remains reachable at every size and DPI");
                 }
-                require(BeamBar::hitTest(buttons,-1,0)==-1,"outside menu is not a button");
-                if (size==QSize(640,480) && scale==1 && offset==0) {
-                    QImage image((const uchar*)surface->pixels,surface->w,surface->h,surface->pitch,QImage::Format_ARGB32);
-                    require(image.save("overlay-menu.png"),"save real menu render");
-                }
-                SDL_FreeSurface(surface);
             }
-            require(reachedLast,"disconnect remains reachable at every size and DPI");
         }
     }
-    QVector<BeamBar::Button> launcher;
-    BeamBar::Button launch; launch.action=BeamBar::ActionOpen; launch.label="Beam  +"; launcher.append(launch);
-    int row=0;
-    SDL_Surface* surface=bar.render(launcher,-1,1,640,480,{},false,row);
-    require(surface && surface->w<120 && surface->h<60,"launcher stays compact");
-    require(surface->w==surface->h,"launcher is square");
-    require(surface->w==48,"launcher matches Android default size");
-    QImage image((const uchar*)surface->pixels,surface->w,surface->h,surface->pitch,QImage::Format_ARGB32);
-    int maxAlpha=0;
-    for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) maxAlpha=SDL_max(maxAlpha,qAlpha(image.pixel(x,y)));
-    require(maxAlpha>100 && maxAlpha<200,"Beam icon is visible and translucent");
-    const QRgb background=image.pixel(2,image.height()/2);
-    require(qRed(background)==24 && qGreen(background)==32 && qBlue(background)==48 && qAlpha(background)==140,
-        "padded square background matches Android at 55 percent opacity");
-    require(qAlpha(image.pixel(0,0))==0,"rounded square keeps transparent corners");
-    require(image.save("overlay-button.png"),"save launcher render");
+    require(sideLayouts > 0, "side panels are exercised");
+    require(!BeamBar::sidePanelFits(1, 320, 220, {12, 12}, 44, 4), "tiny windows fall back to one panel");
+
+    SDL_Surface* surface = bar.renderLauncher(48, false);
+    require(surface && surface->w == 48 && surface->h == 48, "launcher matches Android default size");
+    QImage image((const uchar*)surface->pixels, surface->w, surface->h, surface->pitch, QImage::Format_ARGB32);
+    const QRgb body = image.pixel(5, image.height() / 2);
+    require(qRed(body) > 240 && qGreen(body) > 240 && qBlue(body) > 240, "launcher is a white tile");
+    require(qAlpha(body) >= 195 && qAlpha(body) <= 210, "launcher is slightly translucent at rest");
+    require(qAlpha(image.pixel(0, 0)) == 0, "rounded tile keeps transparent corners");
+    require(bar.launcherUnchanged(48, -1) && !bar.launcherUnchanged(48, 0), "launcher cache follows hover");
+    require(image.save("overlay-button.png"), "save launcher render");
+    SDL_FreeSurface(surface);
+    surface = bar.renderLauncher(48, true);
+    QImage hovered((const uchar*)surface->pixels, surface->w, surface->h, surface->pitch, QImage::Format_ARGB32);
+    require(qAlpha(hovered.pixel(5, hovered.height() / 2)) == 255, "hovered launcher is opaque");
     SDL_FreeSurface(surface);
 
     BeamOverlayInput gate;
@@ -112,8 +165,6 @@ int main(int argc, char** argv)
     require(drag.position.x==596 && drag.position.y==0,"launcher remains within edges");
     drag.constrain(320,220,44);
     require(drag.position.x==276,"resize returns launcher within window");
-    drag.position={600,450};
-    auto pos=drag.menuPosition(640,480,340,434,44);
-    require(pos.x>=0 && pos.y>=0 && pos.x+340<=640 && pos.y+434<=480,"menu opens inside window near bottom/right");
-    std::puts("OVERLAY TESTS PASS: 16 size/DPI combinations; clipping, scrolling, hit targets; square/alpha; drag threshold, bounds, resize and menu placement; mouse/key/touch gesture ownership");
+    std::printf("OVERLAY TESTS PASS: %d menu layouts (%d with a side panel) at 4 sizes x 4 DPI, both sides of the launcher; "
+                "rows inside, clickable, no overlap, tile kept; launcher tile/alpha; drag and gesture ownership\n", layouts, sideLayouts);
 }

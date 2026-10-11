@@ -15,6 +15,11 @@ void pump()
 {
     SDL_Event e; while (SDL_PollEvent(&e)) {}
 }
+// Only the Win32 queue, the way Windows' own modal move/size loop pumps it: no SDL, no poll().
+void pumpNative()
+{
+    MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+}
 void click(BeamPipWindow& child)
 {
     SDL_Event e{}; e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = 30; e.button.y = 30;
@@ -154,6 +159,28 @@ int main()
     SDL_SetWindowSize(main, 320, 240); pump(); owner->poll();
     GetWindowRect(pane, &after); POINT p{after.left, after.top}; ScreenToClient(native(main), &p);
     assert(p.x >= 0 && p.y >= 0 && p.x+after.right-after.left <= 320 && p.y+after.bottom-after.top <= 240);
+    // The preview follows the session window without poll(): during a title-bar drag Windows
+    // runs its own modal loop that only dispatches Win32 messages, and Session's loop is paused.
+    SDL_SetWindowSize(main, 900, 600); pump(); settle();
+    RECT ownerStart{}, paneStart{}; GetWindowRect(native(main), &ownerStart); GetWindowRect(pane, &paneStart);
+    for (int step = 1; step <= 40; ++step) {
+        SetWindowPos(native(main), nullptr, ownerStart.left+step*9, ownerStart.top+step*6, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        pumpNative();
+        RECT ownerNow{}, paneNow{}; GetWindowRect(native(main), &ownerNow); GetWindowRect(pane, &paneNow);
+        assert(paneNow.left-ownerNow.left == paneStart.left-ownerStart.left);
+        assert(paneNow.top-ownerNow.top == paneStart.top-ownerStart.top);
+        assert(paneNow.right-paneNow.left == paneStart.right-paneStart.left);
+    }
+    // A frame resize keeps it docked inside the client area at once, too.
+    SetWindowPos(native(main), nullptr, 0, 0, 640, 420, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    pumpNative();
+    RECT inner{}; GetClientRect(native(main), &inner); GetWindowRect(pane, &after);
+    POINT q{after.left, after.top}; ScreenToClient(native(main), &q);
+    assert(q.x >= 0 && q.y >= 0 && q.x+after.right-after.left <= inner.right && q.y+after.bottom-after.top <= inner.bottom);
+    SDL_SetWindowPosition(main, ownerStart.left, ownerStart.top); SDL_SetWindowSize(main, 320, 240);
+    pump(); owner->poll();
+    std::cout << "PiP follows the session window during moves and frame resizes without poll()\n";
     // Touch-synthesized SDL mouse gestures work too; no gesture reaches remote input.
     SDL_Event e{}; e.type = SDL_MOUSEBUTTONDOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = 20; e.button.y = 20;
     child->handleEvent(e); e.type = SDL_MOUSEMOTION; e.motion.x = 80; e.motion.y = 70; child->handleEvent(e);

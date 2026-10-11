@@ -22,11 +22,9 @@ production `app/gui` directory and supports `QT_QPA_PLATFORM=offscreen`.
   Files and settings belong to a disposable portable directory; nothing is executed.
 * Settings: production QML at 900×600, 640×480 and 480×360, no overlap/overflow,
   preference preservation and separate Full/Work profiles.
-* `bar_performance.pro`: pass `BASELINE_DIR` with `baseline_beambar.cpp/.h`
-  obtained from commit `e068dbc9`, replacing the class name `BeamBar` with
-  `BeamBarBaseline` and the source include with `baseline_beambar.h`.
-  Compare every output pixel and hit region at 320 size/DPI/hover/scroll/menu
-  combinations, then alternate 80 full menu renders per implementation/DPI.
+* `bar_performance.pro`: the Parsec-style session menu (launcher tile, menu with a side
+  panel, icons and shortcut hints). Times 60 open-menu and launcher redraws per DPI
+  (100–300%) at 1920×1440 and requires each to stay well within a 60 Hz frame.
   Only the font provider is substituted; no window, network or remote input is
   created. This measures CPU menu rendering, not stream FPS or WAN latency.
   Also checks that the closed launcher loads no menu font and can retain its

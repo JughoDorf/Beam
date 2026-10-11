@@ -1,15 +1,14 @@
 #define SDL_MAIN_HANDLED
 #include "streaming/beambar.h"
-#include "baseline_beambar.h"
 #include "streaming/video/overlaymanager.h"
-#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
-#include <QStandardPaths>
+#include <QGuiApplication>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 
+// Responsiveness of the in-session Beam menu: the closed launcher never loads fonts and is
+// cached by size/hover; the open menu (with a side panel) renders well within a frame.
 static int fontReads = 0;
 QByteArray Overlay::OverlayManager::readUiFontData() {
     ++fontReads;
@@ -17,66 +16,57 @@ QByteArray Overlay::OverlayManager::readUiFontData() {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 static void require(bool ok, const char* reason) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", reason); std::exit(1); } }
-template<class Bar> static QVector<typename Bar::Button> buttons() {
-    QVector<typename Bar::Button> result;
-    for (const auto& label : QStringList{"Вернуться к экрану · Esc", "Экран 1", "Экран 2", "Экран 3", "Только просмотр",
-                                        "На весь экран", "Статистика · FPS и задержка", "Выключить звук", "Скрыть кнопку Beam", "Отключиться"}) {
-        typename Bar::Button button; button.label = label; button.active = result.size() == 2; button.enabled = result.size() != 4;
-        result.append(button);
+
+static QVector<BeamBar::Button> menu()
+{
+    QVector<BeamBar::Button> buttons;
+    const char* rows[] = {"Скрыть кнопку", "На весь экран", "Звук [вкл]", "Экраны", "BeamPiP", "Только просмотр", "Статистика", "Отключиться"};
+    for (int i = 0; i < 8; ++i) {
+        BeamBar::Button b; b.label = QString::fromUtf8(rows[i]); b.icon = BeamBar::IconHide + i; b.action = -100 - i;
+        b.submenu = i == 3 || i == 4; b.open = i == 3; b.shortcut = i % 2 ? "Ctrl+Alt+Shift+X" : QString();
+        b.danger = i == 7; b.separator = i == 7; b.active = i == 5;
+        buttons.append(b);
     }
-    return result;
+    for (int i = 0; i < 4; ++i) {
+        BeamBar::Button b; b.label = QString("Экран %1").arg(i + 1); b.icon = BeamBar::IconScreen; b.panel = 1; b.action = 10 + i;
+        b.shortcut = QString("Ctrl+Alt+Shift+F%1").arg(i + 1); b.active = i == 0;
+        buttons.append(b);
+    }
+    return buttons;
 }
+
 int main(int argc, char** argv) {
-    QCoreApplication app(argc, argv); BeamBar current;
-    require(fontReads == 0, "launcher construction does not load menu font");
-    auto launcher = buttons<BeamBar>();
-    int launcherRow = 0;
-    auto surface = current.render(launcher, -1, 1, 900, 600, "ignored", false, launcherRow);
-    require(surface && fontReads == 0 && current.launcherUnchanged(48, -1), "launcher is font-free and reusable");
-    require(current.launcherUnchanged(48, 9), "non-hover states share the same opacity");
-    require(!current.launcherUnchanged(48, 0) && !current.launcherUnchanged(72, -1), "hover and DPI change require update");
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
+    BeamBar bar;
+    require(fontReads == 0, "launcher construction does not load the menu font");
+    SDL_Surface* surface = bar.renderLauncher(48, false);
+    require(surface && fontReads == 0 && bar.launcherUnchanged(48, -1), "launcher is font-free and reusable");
+    require(bar.launcherUnchanged(48, 9), "non-hover states share the same opacity");
+    require(!bar.launcherUnchanged(48, 0) && !bar.launcherUnchanged(72, -1), "hover and DPI change require update");
     SDL_FreeSurface(surface);
-    surface = current.render(launcher, 0, 1, 900, 600, "ignored", false, launcherRow);
-    require(surface && current.launcherUnchanged(48, 0), "hover updates cached opacity");
+    auto buttons = menu();
+    int row = 0; SDL_Point origin{}; SDL_Rect tile{};
+    surface = bar.renderMenu(buttons, 3, 1, 1920, 1440, {12, 12}, 48, "1920 × 1080 · 120 FPS", "Ctrl+Alt+Shift+B", row, origin, tile);
+    require(surface && fontReads == 1 && !bar.launcherUnchanged(48, -1), "menu invalidates launcher and loads the font once");
     SDL_FreeSurface(surface);
-    surface = current.render(launcher, -1, 1, 900, 600, "menu", true, launcherRow);
-    require(surface && fontReads == 1 && !current.launcherUnchanged(48, 0), "menu invalidates launcher and loads font once");
-    SDL_FreeSurface(surface);
-    BeamBarBaseline baseline;
-    auto a = buttons<BeamBar>();
-    auto b = buttons<BeamBarBaseline>();
-    int cases = 0;
-    for (auto size : {QSize(320,220), QSize(640,480), QSize(1280,960), QSize(1920,1440)})
-        for (float scale : {0.5f,1.0f,1.5f,2.0f,3.0f})
-            for (int hover : {-1,2,4,9})
-                for (bool expanded : {false,true})
-                    for (int offset : {0,7}) {
-                        int rowA = offset, rowB = offset;
-                        auto old = baseline.render(b, hover, scale, size.width(), size.height(), "1920 × 1080 · запрос 120 FPS", expanded, rowB);
-                        auto now = current.render(a, hover, scale, size.width(), size.height(), "1920 × 1080 · запрос 120 FPS", expanded, rowA);
-                        require(old && now && rowA == rowB && old->w == now->w && old->h == now->h && old->pitch == now->pitch, "geometry matches baseline");
-                        require(std::memcmp(old->pixels, now->pixels, size_t(now->pitch) * now->h) == 0, "every rendered pixel matches baseline");
-                        for (int i = 0; i < a.size(); ++i) require(std::memcmp(&a[i].rect, &b[i].rect, sizeof(SDL_Rect)) == 0, "hit regions match baseline");
-                        SDL_FreeSurface(now); SDL_FreeSurface(old); ++cases;
-                    }
-    std::printf("PASS %d complete renders: pixels, alpha, corners, text, geometry and hit regions match baseline\n", cases);
-    for (float scale : {1.0f,1.5f,2.0f,3.0f}) {
-        qint64 oldNs = 0, newNs = 0;
-        for (int iteration = 0; iteration < 80; ++iteration) {
-            const auto drawOld = [&] {
-                int row = 0; QElapsedTimer timer; timer.start();
-                auto surface = baseline.render(b, iteration % a.size(), scale, 1920, 1440, "1920 × 1080 · запрос 120 FPS", true, row);
-                auto elapsed = timer.nsecsElapsed(); require(surface, "baseline renders"); SDL_FreeSurface(surface); return elapsed;
-            };
-            const auto drawNew = [&] {
-                int row = 0; QElapsedTimer timer; timer.start();
-                auto surface = current.render(a, iteration % a.size(), scale, 1920, 1440, "1920 × 1080 · запрос 120 FPS", true, row);
-                auto elapsed = timer.nsecsElapsed(); require(surface, "optimized renderer works"); SDL_FreeSurface(surface); return elapsed;
-            };
-            if (iteration % 2) { newNs += drawNew(); oldNs += drawOld(); }
-            else { oldNs += drawOld(); newNs += drawNew(); }
+    for (float scale : {1.0f, 1.5f, 2.0f, 3.0f}) {
+        qint64 menuNs = 0, launcherNs = 0;
+        const int launcher = BeamBar::launcherSize(scale, 1920, 1440);
+        for (int iteration = 0; iteration < 60; ++iteration) {
+            QElapsedTimer timer; timer.start();
+            surface = bar.renderMenu(buttons, iteration % buttons.size(), scale, 1920, 1440, {12, 12}, launcher,
+                                     "1920 × 1080 · 120 FPS", "Ctrl+Alt+Shift+B", row, origin, tile);
+            menuNs += timer.nsecsElapsed(); require(surface, "menu renders"); SDL_FreeSurface(surface);
+            timer.restart();
+            surface = bar.renderLauncher(launcher, iteration % 2);
+            launcherNs += timer.nsecsElapsed(); require(surface, "launcher renders"); SDL_FreeSurface(surface);
         }
-        std::printf("BENCH scale %.1f: baseline %.3f ms/render, optimized %.3f ms/render, ratio %.2fx\n",
-                    scale, oldNs / 80e6, newNs / 80e6, double(oldNs) / newNs);
+        const double menuMs = menuNs / 60e6, launcherMs = launcherNs / 60e6;
+        std::printf("BENCH scale %.1f: open menu %.3f ms/render, launcher %.3f ms/render\n", scale, menuMs, launcherMs);
+        require(menuMs < 12.0, "an open menu redraw (hover) stays within a frame at 60 Hz");
+        require(launcherMs < 3.0, "the launcher redraw is cheap");
     }
+    require(fontReads == 1, "the font is read once per process");
+    std::puts("PASS launcher font-free and cached; open menu and side panel redraw within a frame at 100-300% DPI");
 }
