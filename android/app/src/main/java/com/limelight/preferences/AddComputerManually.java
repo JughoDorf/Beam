@@ -319,6 +319,15 @@ public class AddComputerManually extends Activity {
             return true;
         }
 
+        // Beam: a nine-digit Beam ID joins the computer's EasyTier network first.
+        com.limelight.beam.BeamId id = com.limelight.beam.BeamId.parse(hostAddress);
+        if (id != null) {
+            startActivity(new Intent(this, com.limelight.beam.BeamIdActivity.class)
+                    .putExtra(com.limelight.beam.BeamIdActivity.EXTRA_ID, id.formatted()));
+            finish();
+            return true;
+        }
+
         computersToAdd.add(hostAddress);
         return false;
     }

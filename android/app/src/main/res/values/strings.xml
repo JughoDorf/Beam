@@ -94,7 +94,7 @@
     <string name="error_code_prefix">Error code:</string>
 
     <!-- General strings -->
-    <string name="ip_hint">IP address of host PC</string>
+    <string name="ip_hint">IP address of host PC or Beam ID, e.g. 482 913 557</string>
     <string name="searching_pc">Searching for Beam servers on your local network…\n\nYou can also add a computer by IP using the + button.</string>
     <string name="yes">Yes</string>
     <string name="no">No</string>

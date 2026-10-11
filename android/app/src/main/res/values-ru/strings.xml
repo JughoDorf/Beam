@@ -52,7 +52,7 @@
     <string name="conn_terminated_title">Соединение разорвано</string>
     <string name="conn_terminated_msg">Подключение было прервано.</string>
     <!-- General strings -->
-    <string name="ip_hint">IP-адрес хост-ПК</string>
+    <string name="ip_hint">IP-адрес ПК или Beam ID, например 482 913 557</string>
     <string name="searching_pc">Поиск серверов Beam в локальной сети…\n\nКомпьютер можно добавить вручную по IP кнопкой +.</string>
     <string name="yes">Да</string>
     <string name="no">Нет</string>

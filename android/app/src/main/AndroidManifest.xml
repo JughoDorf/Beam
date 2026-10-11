@@ -173,6 +173,7 @@
         </activity>
 
         <activity android:name=".beam.BeamEasyTierActivity" android:exported="false" android:resizeableActivity="true" />
+        <activity android:name=".beam.BeamIdActivity" android:exported="false" android:resizeableActivity="true" />
         <service android:name=".beam.BeamEasyTierService" android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE" android:foregroundServiceType="systemExempted">
             <intent-filter><action android:name="android.net.VpnService" /></intent-filter>

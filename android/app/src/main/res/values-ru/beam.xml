@@ -41,4 +41,11 @@
     <string name="beam_error_network">ПК недоступен. Проверьте, что сервер Beam работает и его порты доступны через вашу сеть или VPN.</string>
     <string name="beam_error_certificate">Не удалось проверить сертификат сервера. Если Beam переустановлен, удалите этот ПК и выполните сопряжение заново. В остальных случаях проверьте, что подключаетесь к нужному ПК.</string>
     <string name="beam_error_tls">Не удалось установить защищённое соединение. Обновите клиент и сервер Beam и повторите попытку. Если ошибка остаётся, скопируйте отчёт диагностики.</string>
+    <string name="beam_id_connect">Подключить по ID %1$s</string>
+    <string name="beam_sound">Звук</string><string name="beam_on">вкл</string><string name="beam_off">выкл</string>
+    <string name="beam_menu_stats">Статистика</string><string name="beam_menu_clipboard">Буфер обмена</string>
+    <string name="beam_menu_send">Отправить текст на ПК</string><string name="beam_menu_receive">Скопировать текст с ПК</string>
+    <string name="beam_menu_diagnostics">Отчёт диагностики</string><string name="beam_menu_hide">Скрыть кнопку</string>
+    <string name="beam_menu_view_only_user">Только просмотр · право пользователя</string>
+    <string name="beam_menu_hint">Menu · F10</string>
 </resources>

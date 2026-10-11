@@ -119,6 +119,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private NvConnection conn;
     private com.limelight.beam.BeamOverlay beamOverlay;
+    // Beam: the «Звук» switch; decoded audio is skipped while the sound is off.
+    private com.limelight.beam.BeamAudioRenderer beamAudio;
     private volatile Intent beamNextSession;
     private int beamStreamFps;
     private String beamLastStatistics;
@@ -548,6 +550,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         streamView.requestLayout();
                     }
                     public void keyboard() { toggleKeyboard(); }
+                    public void sound(boolean on) { if (beamAudio != null) beamAudio.setMuted(!on); }
+                    public boolean soundOn() { return beamAudio != null ? !beamAudio.muted() : com.limelight.beam.BeamProfiles.startAudio(Game.this, beamProfileUuid()); }
+                    public boolean statisticsShown() { return prefConfig.enablePerfOverlay; }
+                    public boolean stretched() { return prefConfig.stretchVideo; }
+                    public String caption() { return prefConfig.width + " × " + prefConfig.height + " · " + prefConfig.fps + " FPS"; }
                     public void diagnostics() { com.limelight.beam.BeamDiagnostics.copy(Game.this, beamProfileUuid(), beamLastStatistics, null); }
                     public void disconnect() { finish(); }
                     public void reconnect(com.limelight.beam.BeamApi.Screen screen) {
@@ -2578,7 +2585,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             UiHelper.notifyStreamConnecting(Game.this);
 
             decoderRenderer.setRenderTarget(holder);
-            conn.start(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
+            beamAudio = new com.limelight.beam.BeamAudioRenderer(new AndroidAudioRenderer(Game.this, prefConfig.enableAudioFx),
+                    !com.limelight.beam.BeamProfiles.startAudio(Game.this, beamProfileUuid()));
+            conn.start(beamAudio,
                     decoderRenderer, Game.this);
         }
     }

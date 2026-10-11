@@ -27,6 +27,8 @@ final class BeamEasyTierChecks {
         String config = profile.toml();
         if (!config.contains("enable_encryption = true") || !config.contains("bind_device = false") ||
                 !config.contains("enable_exit_node = false") || !config.contains("relay_network_whitelist = \"\"")) throw new AssertionError("VPN policy");
+        // Inbound filter: the transport check below proves replies still pass on a real device.
+        if (!config.contains("name = \"beam_client\"\nchain_type = 1\nenabled = true\ndefault_action = 2")) throw new AssertionError("Client inbound filter");
         reject(fixture().put("port", 49000.5)); reject(fixture().put("port", 65515));
         reject(fixture().put("extra", true)); reject(fixture().put("version", 2));
         reject(fixture().put("subnet", "10.999.0.0")); reject(fixture().put("direct_only", "false"));

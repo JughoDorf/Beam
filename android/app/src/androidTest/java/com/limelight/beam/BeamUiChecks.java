@@ -76,6 +76,7 @@ public final class BeamUiChecks extends Instrumentation {
             // configuration callback. Wait for it before replacing the home with our test layer.
             settle(); waitLayout(true);
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
+            java.util.concurrent.atomic.AtomicBoolean sound=new java.util.concurrent.atomic.AtomicBoolean(true), keyboard=new java.util.concurrent.atomic.AtomicBoolean();
             onUi(() -> {
                 activity.getIntent().putExtra(Game.EXTRA_PC_NAME,"Тестовый компьютер");
                 FrameLayout parent=new FrameLayout(activity); parent.setBackgroundColor(android.graphics.Color.rgb(13,17,24));
@@ -84,7 +85,9 @@ public final class BeamUiChecks extends Instrumentation {
                 ((ViewGroup)activity.findViewById(android.R.id.content)).addView(parent,new FrameLayout.LayoutParams(-1,-1)); layer.set(parent);
                 overlay.set(new BeamOverlay(activity,parent,null,true,false,new BeamOverlay.Actions(){
                     public void inputBlocked(boolean value){} public void menuCapture(boolean value){} public void statistics(){} public void stretch(){}
-                    public void keyboard(){} public void disconnect(){} public void reconnect(BeamApi.Screen screen){}
+                    public void keyboard(){ keyboard.set(true); } public void disconnect(){} public void reconnect(BeamApi.Screen screen){}
+                    public void sound(boolean on){ sound.set(on); } public boolean soundOn(){ return sound.get(); }
+                    public String caption(){ return "1920 \u00d7 1080 \u00b7 60 FPS"; }
                 })); overlay.get().connected(true);
             });
             waitOverlayLayout(layer.get());
@@ -100,22 +103,19 @@ public final class BeamUiChecks extends Instrumentation {
             settle(); waitMenu(overlay.get()); screenshot("session-menu");
             // ScrollView can consume a press to reveal an offscreen row before moving focus.
             // Check reachability, rather than assuming one key press for each item.
-            for (int i = 0; i < 20; i++) {
-                AtomicReference<Boolean> reached = new AtomicReference<>(false);
-                onUi(() -> reached.set(continueFocused(overlay.get())));
-                if (reached.get()) break;
-                sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN); settle();
-            }
-            onUi(() -> {
-                try {
-                    java.lang.reflect.Field field = BeamOverlay.class.getDeclaredField("dialog"); field.setAccessible(true);
-                    android.app.AlertDialog menu = (android.app.AlertDialog) field.get(overlay.get());
-                    View focus = menu.getCurrentFocus();
-                    check(focus instanceof android.widget.Button && ((android.widget.Button)focus).getText().toString().equals(activity.getString(R.string.beam_continue)), "D-pad must reach the final menu action through scrolling");
-                } catch (Exception error) { throw new AssertionError(error); }
-            });
+            moveFocus(overlay.get(), KeyEvent.KEYCODE_DPAD_DOWN, R.string.beam_disconnect);
+            onUi(() -> check(activity.getString(R.string.beam_disconnect).equals(focused(overlay.get())), "D-pad must reach the final menu action through scrolling"));
+            // A toggle keeps the menu open and shows its new state.
+            moveFocus(overlay.get(), KeyEvent.KEYCODE_DPAD_UP, R.string.beam_sound);
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER); settle();
-            onUi(() -> { check(!overlay.get().isMenuOpen() && !overlay.get().blocked(), "Remote OK must close menu and restore input"); overlay.get().show(); });
+            onUi(() -> {
+                check(!sound.get() && overlay.get().isMenuOpen() && overlay.get().blocked(), "Sound toggle keeps the menu open and input isolated");
+                check(activity.getString(R.string.beam_sound).equals(focused(overlay.get())), "Focus stays on the toggled row");
+            });
+            screenshot("session-menu-sound-off");
+            moveFocus(overlay.get(), KeyEvent.KEYCODE_DPAD_DOWN, R.string.beam_keyboard);
+            sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER); settle();
+            onUi(() -> { check(!overlay.get().isMenuOpen() && !overlay.get().blocked() && keyboard.get(), "Remote OK on an action must close menu and restore input"); overlay.get().show(); });
             settle(); waitMenu(overlay.get());
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); settle();
             onUi(() -> {
@@ -125,7 +125,7 @@ public final class BeamUiChecks extends Instrumentation {
             });
             protocol();
             onUi(() -> activity.finish());
-            result.putString("stream","PASS: profiles, native TLS login, OpenSSL repeated connections and pinning, per-PC migration and settings activity, wrong password, certificate validation, cancellation, safe error status, clipboard, cards, phone/landscape bounds, D-pad focus, configurable square overlay, next-session rights, menu input isolation");
+            result.putString("stream","PASS: profiles, native TLS login, OpenSSL repeated connections and pinning, per-PC migration and settings activity, wrong password, certificate validation, cancellation, safe error status, clipboard, cards, phone/landscape bounds, D-pad focus, configurable square overlay, side menu toggles, next-session rights, menu input isolation");
             finish(Activity.RESULT_OK,result);
         } catch(Throwable error) {
             try { screenshot("failure"); } catch(Exception ignored) {}
@@ -144,13 +144,22 @@ public final class BeamUiChecks extends Instrumentation {
         if(failure.get()!=null) throw new AssertionError("UI check failed",failure.get());
     }
     private void settle() { SystemClock.sleep(100); runOnMainSync(() -> {}); }
-    private boolean continueFocused(BeamOverlay overlay) {
+    /** Label of the focused menu row (rows carry it as their content description). */
+    private String focused(BeamOverlay overlay) {
         try {
             java.lang.reflect.Field field = BeamOverlay.class.getDeclaredField("dialog"); field.setAccessible(true);
-            android.app.AlertDialog menu = (android.app.AlertDialog) field.get(overlay);
-            View focus = menu.getCurrentFocus();
-            return focus instanceof android.widget.Button && ((android.widget.Button)focus).getText().toString().equals(activity.getString(R.string.beam_continue));
+            android.app.Dialog menu = (android.app.Dialog) field.get(overlay);
+            View focus = menu == null ? null : menu.getCurrentFocus();
+            return focus == null || focus.getContentDescription() == null ? null : focus.getContentDescription().toString();
         } catch (Exception error) { throw new AssertionError(error); }
+    }
+    private void moveFocus(BeamOverlay overlay, int key, int label) {
+        for (int i = 0; i < 20; i++) {
+            AtomicReference<Boolean> reached = new AtomicReference<>(false);
+            onUi(() -> reached.set(activity.getString(label).equals(focused(overlay))));
+            if (reached.get()) return;
+            sendKeyDownUpSync(key); settle();
+        }
     }
     private Activity launch(Class<? extends Activity> type, Intent intent) {
         // Android 5's startActivitySync()/waitForIdleSync() may wait forever on animated views.
@@ -199,7 +208,7 @@ public final class BeamUiChecks extends Instrumentation {
             onUi(() -> {
                 try {
                     java.lang.reflect.Field field=BeamOverlay.class.getDeclaredField("dialog"); field.setAccessible(true);
-                    android.app.AlertDialog dialog=(android.app.AlertDialog)field.get(overlay);
+                    android.app.Dialog dialog=(android.app.Dialog)field.get(overlay);
                     View decor=dialog==null ? null : dialog.getWindow().getDecorView();
                     ready.set(dialog!=null && dialog.isShowing() && decor.isShown() && decor.getWidth()>0 && decor.hasWindowFocus());
                 } catch(Exception error) { throw new AssertionError(error); }

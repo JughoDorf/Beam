@@ -59,6 +59,10 @@ public final class BeamProfiles {
     public static boolean viewOnly(Context context, String uuid) {
         return options(context, uuid).getBoolean("viewOnly", options(context).getBoolean("viewOnly", false));
     }
+    /** «Звук»: start sessions with sound; the global choice is the default of each computer. */
+    public static boolean startAudio(Context context, String uuid) {
+        return options(context, uuid).getBoolean("startAudio", options(context).getBoolean("startAudio", true));
+    }
     @SuppressWarnings("unchecked")
     private static void copy(SharedPreferences source, SharedPreferences.Editor editor) {
         for (Map.Entry<String, ?> entry : source.getAll().entrySet()) {
@@ -126,11 +130,14 @@ public final class BeamProfiles {
         modes.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         Switch view = new Switch(activity); view.setText(R.string.beam_view_only); view.setChecked(!canControl || viewOnly(activity, uuid)); view.setEnabled(canControl);
         Switch stretch = new Switch(activity); stretch.setText(R.string.beam_stretch); stretch.setChecked(prefs.getBoolean("checkbox_stretch_video", false));
+        Switch sound = new Switch(activity); sound.setText(R.string.beam_sound); sound.setChecked(startAudio(activity, uuid));
         modes.addView(view, narrow ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
         modes.addView(stretch, narrow ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
+        modes.addView(sound, narrow ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(modes, new LinearLayout.LayoutParams(-1, -2));
         view.setOnCheckedChangeListener((button, checked) -> options(activity, uuid).edit().putBoolean("viewOnly", checked).apply());
         stretch.setOnCheckedChangeListener((button, checked) -> prefs.edit().putBoolean("checkbox_stretch_video", checked).apply());
+        sound.setOnCheckedChangeListener((button, checked) -> options(activity, uuid).edit().putBoolean("startAudio", checked).apply());
         group.setOnCheckedChangeListener((buttons, id) -> {
             options(activity, uuid).edit().putBoolean("work", id == work.getId()).apply(); controls(activity, root, uuid, canControl);
         });

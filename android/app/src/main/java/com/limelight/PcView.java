@@ -120,6 +120,13 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
     private final static int FULL_APP_LIST_ID = 9;
     private final static int TEST_NETWORK_ID = 10;
     private final static int GAMESTREAM_EOL_ID = 11;
+    private final static int BEAM_ID_CONNECT_ID = 20;
+
+    // Beam: the ID remembered for this computer's address after a connection by ID.
+    private String beamIdOf(ComputerDetails details) {
+        ComputerDetails.AddressTuple address = details.manualAddress != null ? details.manualAddress : details.activeAddress;
+        return address == null ? null : com.limelight.beam.BeamIdActivity.idFor(this, address.address);
+    }
 
     private void initializeViews() {
         setContentView(R.layout.activity_pc_view);
@@ -367,6 +374,9 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
         // Inflate the context menu
         if (computer.details.state == ComputerDetails.State.OFFLINE ||
             computer.details.state == ComputerDetails.State.UNKNOWN) {
+            // Beam: a computer first reached by its Beam ID is offline until its network runs.
+            String beamId = beamIdOf(computer.details);
+            if (beamId != null) menu.add(Menu.NONE, BEAM_ID_CONNECT_ID, 0, getString(R.string.beam_id_connect, beamId));
             menu.add(Menu.NONE, WOL_ID, 1, getResources().getString(R.string.pcview_menu_send_wol));
             menu.add(Menu.NONE, GAMESTREAM_EOL_ID, 2, getResources().getString(R.string.pcview_menu_eol));
         }
@@ -628,6 +638,13 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
             case UNPAIR_ID:
                 doUnpair(computer.details);
                 return true;
+
+            case BEAM_ID_CONNECT_ID: {
+                String beamId = beamIdOf(computer.details);
+                if (beamId != null) startActivity(new Intent(this, com.limelight.beam.BeamIdActivity.class)
+                        .putExtra(com.limelight.beam.BeamIdActivity.EXTRA_ID, beamId));
+                return true;
+            }
 
             case WOL_ID:
                 doWakeOnLan(computer.details);

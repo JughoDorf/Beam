@@ -43,4 +43,11 @@
     <string name="beam_error_network">The PC is unreachable. Check that Beam server is running and its ports are allowed through your network or VPN.</string>
     <string name="beam_error_certificate">The server certificate could not be verified. If Beam was reinstalled, remove this PC and pair again. Otherwise check that you are connecting to the correct PC.</string>
     <string name="beam_error_tls">The secure connection failed. Update Beam client and server, and try again. Copy the diagnostic report if this continues.</string>
+    <string name="beam_id_connect">Connect by ID %1$s</string>
+    <string name="beam_sound">Sound</string><string name="beam_on">on</string><string name="beam_off">off</string>
+    <string name="beam_menu_stats">Statistics</string><string name="beam_menu_clipboard">Clipboard</string>
+    <string name="beam_menu_send">Send text to the PC</string><string name="beam_menu_receive">Copy text from the PC</string>
+    <string name="beam_menu_diagnostics">Diagnostics report</string><string name="beam_menu_hide">Hide button</string>
+    <string name="beam_menu_view_only_user">View only · account right</string>
+    <string name="beam_menu_hint">Menu · F10</string>
 </resources>

@@ -40,7 +40,7 @@ public final class BeamEasyTierActivity extends Activity {
         int padding = BeamUi.dp(this, 20); form.setPadding(padding, padding, padding, padding);
         scroll.setBackgroundColor(Color.rgb(16, 20, 29)); scroll.addView(form); setContentView(scroll);
         form.addView(BeamUi.text(this, "Интернет через EasyTier", 24), BeamUi.row(this));
-        form.addView(BeamUi.text(this, "На сервере откройте «Интернет → EasyTier» и скопируйте приглашение. Включите сеть здесь, затем добавьте сервер и войдите в свой аккаунт Beam или выполните сопряжение по PIN.", 16), BeamUi.row(this));
+        form.addView(BeamUi.text(this, "Проще всего подключиться по ID: на главном экране нажмите «+» и введите ID компьютера вместо адреса. Приглашение из «Интернет → EasyTier» веб-панели сервера нужно для сетей без ID.", 16), BeamUi.row(this));
         invitation = new EditText(this); invitation.setHint("beam-easytier:v1:…"); invitation.setTextColor(Color.WHITE);
         invitation.setHintTextColor(Color.LTGRAY); invitation.setMinLines(2); invitation.setMaxLines(4);
         invitation.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -57,7 +57,7 @@ public final class BeamEasyTierActivity extends Activity {
             if (BeamEasyTierService.active()) return;
             try {
                 String value = invitation.getText().toString().trim(); new BeamEasyTierProfile(value);
-                if (!getSharedPreferences(BeamEasyTierProfile.PREFERENCES, MODE_PRIVATE).edit().putString("invitation", value).commit()) throw new IllegalStateException();
+                if (!BeamEasyTierProfile.saveInvitation(this, value)) throw new IllegalStateException();
                 invitation.setText(""); invitation.clearFocus();
                 ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(invitation.getWindowToken(), 0);
                 render(); (connect.isEnabled() ? connect : save).requestFocus();
@@ -100,13 +100,14 @@ public final class BeamEasyTierActivity extends Activity {
         if (request == 2100) { requesting = false; if (result == RESULT_OK) start(); }
     }
     private void render() {
-        JSONObject state = BeamEasyTierService.state(); boolean active = BeamEasyTierService.active(); boolean configured;
-        try { BeamEasyTierProfile.load(this); configured = true; } catch (Exception missing) { configured = false; }
+        JSONObject state = BeamEasyTierService.state(); boolean active = BeamEasyTierService.active(); boolean configured; BeamId id = null;
+        try { id = BeamEasyTierProfile.load(this).id; configured = true; } catch (Exception missing) { configured = false; }
         save.setEnabled(!active); invitation.setEnabled(!active);
         connect.setEnabled(Build.VERSION.SDK_INT >= 24 && configured && !active && !requesting); stop.setEnabled(active);
         add.setEnabled(active && state.optBoolean("ready") && state.optBoolean("server_connected"));
-        String text = active ? (state.optBoolean("ready") ? (state.optBoolean("server_connected") ? (state.optBoolean("direct") ? "Прямое P2P" : "Через ретранслятор") : "Адаптер готов, ожидаем сервер") : "Подключаем сеть…") : (configured ? "Приглашение сохранено. Сеть отключена" : "Сначала импортируйте приглашение");
+        String text = active ? (state.optBoolean("ready") ? (state.optBoolean("server_connected") ? (state.optBoolean("direct") ? "Прямое P2P" : "Через ретранслятор") : "Адаптер готов, ожидаем сервер") : "Подключаем сеть…") : (configured ? (id != null ? "Сеть отключена" : "Приглашение сохранено. Сеть отключена") : "Сначала импортируйте приглашение");
         if (state.optBoolean("stopping")) text = "Отключаем сеть…";
+        if (id != null) text += "\nСеть компьютера с ID " + id.formatted();
         if (active && state.has("address")) text += "\nСервер: " + state.optString("address");
         if (active && !state.optString("ping").isEmpty()) text += "\nПинг: " + state.optString("ping") + " мс";
         if (active && !state.optString("transport").isEmpty()) text += "\nДоступные транспорты: " + state.optString("transport") + " · Потери проверочных пакетов: " + state.optString("probe_loss", "—");

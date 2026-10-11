@@ -17,7 +17,11 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--easytier', type=Path, required=True)
 parser.add_argument('--tool', type=Path, required=True)
 parser.add_argument('--work', type=Path, required=True)
+parser.add_argument('--base', type=int, default=52000, help='Beam base port of the test host; pick free local ports')
+parser.add_argument('--client-command', help='JSON array printing a client configuration instead of the Windows code, '
+                    'with {id} and {peers} placeholders (Android: com.limelight.beam.BeamIdToml)')
 args = parser.parse_args()
+CLIENT_COMMAND = json.loads(args.client_command) if args.client_command else None
 CORE = args.easytier / 'easytier-core.exe'
 CLI = args.easytier / 'easytier-cli.exe'
 TOOL = args.tool
@@ -25,7 +29,7 @@ RUN = args.work.resolve()
 # Only a fresh folder under the temporary directory: test keys and logs stay disposable.
 assert RUN.is_relative_to(Path(tempfile.gettempdir()).resolve()) or RUN.is_relative_to(Path('C:/Temp')), RUN
 assert not RUN.exists() or not any(RUN.iterdir()), 'Use an empty work folder'
-ID, OTHER, BASE = '482913557', '482913558', 52000
+ID, OTHER, BASE = '482913557', '482913558', args.base
 external = subprocess.run([str(TOOL), ID, 'external', 'tcp://127.0.0.1:52050', str(BASE), '0'],
                           check=True, capture_output=True, text=True).stdout
 exported = tomllib.loads(external)
@@ -48,14 +52,19 @@ def free_port(kind=socket.SOCK_STREAM):
 
 
 def beam_toml(identity, role, peer, listener):
-    text = subprocess.run([str(TOOL), identity, role, peer, str(BASE), '0'], check=True, capture_output=True, text=True).stdout
+    if role == 'client' and CLIENT_COMMAND:
+        command = [part.replace('{id}', f'{identity}:{BASE}').replace('{peers}', peer) for part in CLIENT_COMMAND]
+    else:
+        command = [str(TOOL), identity, role, peer, str(BASE), '0']
+    text = subprocess.run(command, check=True, capture_output=True, text=True).stdout
     lines = []
     for line in text.splitlines():
         if line.startswith('listeners = '):
             line = f'listeners = ["tcp://127.0.0.1:{listener}"]'
         lines.append(line)
         if line == '[flags]':
-            lines += ['no_tun = true', 'bind_device = false']
+            # Loopback test only: no adapter, sockets not bound to a physical interface.
+            lines += [flag for flag in ('no_tun = true', 'bind_device = false') if '\n' + flag.split(' =')[0] + ' =' not in text]
     return '\n'.join(lines) + '\n'
 
 
