@@ -1,5 +1,6 @@
 #include "nodes_windows.h"
 #include "startup.h"
+#include "status_poll.h"
 #include <chrono>
 #include <thread>
 
@@ -30,14 +31,21 @@ int wmain(int argc, wchar_t **argv) {
     write(directory / "status.json", "{\"running\":true,\"ready\":false}");
     Handle core(spawn(module / "easytier-core.exe", L"--disable-env-parsing --config-file " + quote((directory / "core.toml").wstring()) + L" --rpc-portal " + rpc, job.value));
     StartupDeadline startup(profile.server);
+    StatusPoll status_poll;
+    const HANDLE lifetime[] = {parent.value, core.value};
     while (WaitForSingleObject(parent.value, 0) == WAIT_TIMEOUT && !fs::exists(directory / "stop")) {
       if (WaitForSingleObject(core.value, 0) != WAIT_TIMEOUT) {
         write(directory / "status.json", "{\"running\":false,\"error\":\"EasyTier stopped. Check administrator rights and virtual adapter availability.\"}");
         return 4;
       }
+      if (!status_poll.due(status_observed(directory))) {
+        // Wake immediately if the parent or core exits; check a stop/UI request at most once a second.
+        WaitForMultipleObjects(2, lifetime, FALSE, 1000);
+        continue;
+      }
       SECURITY_ATTRIBUTES attributes {sizeof(attributes), nullptr, TRUE};
       Handle output(CreateFileW((directory / "peer.tmp").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &attributes, CREATE_ALWAYS, 0, nullptr));
-      Handle cli(spawn(module / "easytier-cli.exe", L"--rpc-portal " + rpc + L" --instance-name Beam --output json peer", job.value, output.value));
+      Handle cli(spawn(module / "easytier-cli.exe", L"--rpc-portal " + rpc + L" --instance-name Beam --output json peer", job.value, output.value, BELOW_NORMAL_PRIORITY_CLASS));
       const bool queried = WaitForSingleObject(cli.value, 2500) == WAIT_OBJECT_0;
       if (!queried) {
         TerminateProcess(cli.value, 1);
@@ -48,14 +56,13 @@ int wmain(int argc, wchar_t **argv) {
       }
       DWORD code = 1; GetExitCodeProcess(cli.value, &code);
       const auto info = queried && code == 0 ? read(directory / "peer.tmp") : "null";
-      const bool ready = info != "null" && adapter_ready(info) && info.find(profile.subnet.substr(0, profile.subnet.size() - 1)) != std::string::npos;
+      const bool ready = info != "null" && adapter_ready(info, profile.subnet);
       // A client may need time to reach its bootstrap node before DHCP completes.
       if (startup.expired(ready)) {
         write(directory / "status.json", "{\"running\":false,\"error\":\"Virtual adapter unavailable or local RPC port busy. Check administrator rights.\"}"); return 5;
       }
       write(directory / "status.json", "{\"running\":true,\"ready\":" + std::string(ready ? "true" : "false") + ",\"peers\":" + info + "}");
-      for (int i = 0; i < 30 && WaitForSingleObject(parent.value, 0) == WAIT_TIMEOUT && !fs::exists(directory / "stop"); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      status_poll.completed(ready);
     }
     write(directory / "status.json", "{\"running\":false}");
     return 0;

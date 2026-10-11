@@ -819,6 +819,8 @@ namespace nvhttp {
     // if hash not correct, probably MITM
     bool same_hash = hash.size() == sess.clienthash.size() && std::equal(hash.begin(), hash.end(), sess.clienthash.begin());
     auto verify = crypto::verify256(crypto::x509(client.cert), secret, sign);
+    // LAN, VPN and Beam ID prove the same stored password key and keep the same rights.
+    // Existing accounts never need a password reset or a separate internet permission.
     if (same_hash && verify) {
       tree.put("root.paired", 1);
 

@@ -3,10 +3,11 @@
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
       <h2 class="h4 mb-0">Сеть Beam через интернет</h2><span class="badge text-bg-warning">Тестовый режим · EasyTier</span>
     </div>
-    <p class="text-body-secondary">Нажмите «Создать сеть» — Beam проверит доступные узлы, выберет до трёх с наименьшей измеренной задержкой и включит соединение.</p>
+    <p class="text-body-secondary">Нажмите «Создать сеть» — Beam выдаст этому компьютеру ID, проверит общие узлы и включит соединение. По ID к компьютеру можно подключиться из интернета без проброса портов.</p>
     <p v-if="!loaded" role="status">Получаем состояние сети…</p>
     <div v-if="error || loadError || setup.error" class="alert alert-danger" role="alert">{{ error || loadError || setup.error }}</div>
     <p v-if="loaded && !state.installed" class="alert alert-info mb-3">Для подключения выберите компонент «Интернет через EasyTier» в установщике Beam Server.</p>
+    <p v-else-if="loaded && state.id_supported === false" class="alert alert-info mb-3">Для подключения по ID обновите модуль EasyTier до версии 0.1.3. Существующая сеть по приглашению продолжает работать.</p>
     <div class="d-flex flex-wrap align-items-center gap-2">
       <button class="btn btn-primary" data-action="create-network" :disabled="!loaded || busy || checking || setup.busy || state.running || !state.installed || settingsChanged" @click="createNetwork">{{ primaryLabel }}</button>
       <button class="btn btn-outline-secondary" data-action="stop-network" :disabled="busy || !canStop" @click="act('stop')">{{ setup.busy || checking ? 'Отменить настройку' : 'Отключить EasyTier' }}</button>
@@ -15,8 +16,24 @@
     <p v-if="setup.busy" class="form-text mt-2 mb-0">{{ setup.phase === 'checking' ? 'Проверяем реальные соединения. Это может занять около минуты.' : 'Создаём адаптер. Подтвердите запрос Windows, если он появится.' }}</p>
     <p v-if="settingsChanged" class="form-text mt-2 mb-0">Сохраните изменения в дополнительных настройках, затем включите сеть.</p>
     <p v-if="state.error && !setup.error" class="text-danger mt-2 mb-0">Не удалось запустить сеть. Проверьте модуль и разрешение на создание адаптера.</p>
+    <div v-if="state.id" class="beam-id mt-4">
+      <div class="fw-semibold mb-1">ID этого компьютера</div>
+      <div class="d-flex flex-wrap align-items-center gap-3">
+        <span class="beam-id-value" data-id>{{ state.id }}</span>
+        <button class="btn btn-primary" data-action="copy-id" @click="copy(state.id, 'id')">{{ copied === 'id' ? 'Скопировано' : 'Скопировать ID' }}</button>
+      </div>
+      <p class="form-text mb-0">В клиенте Beam для Windows введите этот ID в поле «Адрес сервера», затем имя и пароль пользователя Beam. ID — адрес, а не пароль: без входа по нему ничего не видно. По ID открыт только поток Beam — веб-панель и другие службы этого компьютера недоступны, видео всегда шифруется. Войти по ID могут пользователи с паролем не короче 8 символов: проверьте отметки «не по ID» в разделе <a href="./users">«Пользователи»</a>.</p>
+    </div>
+    <div v-else-if="state.configured && loaded" class="alert alert-info mt-4 mb-0">
+      Эта сеть работает только по приглашению. Переведите её на подключение по ID: клиенту Windows хватит ID, имени и пароля Beam.
+      <div class="mt-2"><button class="btn btn-sm btn-primary" data-action="use-id" :disabled="working || state.running || !state.installed || settingsChanged" @click="changeId">Перейти на подключение по ID</button><span v-if="state.running" class="form-text ms-2">Сначала отключите сеть.</span></div>
+    </div>
+    <div v-if="confirmId" class="alert alert-warning mt-3 mb-0" role="alert">
+      {{ state.id ? 'Все, кто знает прежний ID, и прежние приглашения перестанут подключаться.' : 'Прежние приглашения перестанут работать: Android и iPhone нужно будет подключить заново по новой ссылке.' }}
+      <div class="mt-2"><button class="btn btn-sm btn-warning" data-action="confirm-id" :disabled="working" @click="changeId">Подтвердить</button><button class="btn btn-sm btn-outline-secondary ms-2" @click="confirmId = false">Отмена</button></div>
+    </div>
     <div v-if="invitation" class="mt-4">
-      <label for="easyTierInvite" class="form-label fw-semibold">Ссылка для подключения клиента Beam</label>
+      <label for="easyTierInvite" class="form-label fw-semibold">{{ state.id ? 'Ссылка для Android и подключения без ID' : 'Ссылка для подключения клиента Beam' }}</label>
       <textarea id="easyTierInvite" class="form-control" rows="2" :value="invitation" readonly spellcheck="false"></textarea>
       <div class="d-flex flex-wrap gap-2 mt-2"><button class="btn btn-primary" data-action="copy-invitation" @click="copy(invitation, 'invitation')">{{ copied === 'invitation' ? 'Скопировано' : 'Скопировать ссылку' }}</button><button class="btn btn-outline-secondary" @click="hideInvitation">Скрыть</button></div>
       <p class="form-text mb-0">На Windows или Android вставьте её в настройках Beam «Интернет через EasyTier». Ссылка содержит ключ сети — передавайте её только своим устройствам. Далее действуют обычный вход или PIN и права пользователя.</p>
@@ -36,7 +53,8 @@
       <summary class="fw-semibold">Дополнительные настройки и диагностика</summary>
       <div class="pt-3">
         <div class="d-flex flex-wrap gap-2 mb-2"><button class="btn btn-outline-primary" :disabled="working || state.running || !state.installed || settingsChanged" @click="act('setup')">Подобрать лучшие узлы и включить сеть</button><button class="btn btn-outline-secondary" :disabled="working || state.running || !state.installed || !settings.peers.trim()" @click="checkNodes">Проверить мой список</button></div>
-        <p class="form-text">Повторный подбор сохраняет имя сети и ключ. Если список изменился, передайте обновлённую ссылку клиентам. Пинг общего узла не равен задержке видеосеанса.</p>
+        <p class="form-text">Повторный подбор сохраняет ID, имя сети и ключ. Если список изменился, передайте обновлённую ссылку клиентам по приглашению. Пинг общего узла не равен задержке видеосеанса.</p>
+        <div v-if="state.id" class="mb-3"><button class="btn btn-outline-danger" data-action="change-id" :disabled="working || state.running || !state.installed || settingsChanged" @click="changeId">Сменить ID</button><div class="form-text">Новый ID закрывает доступ всем, кто знал прежний. Доступно при отключённой сети.</div></div>
         <div v-if="nodeCheck.nodes?.length" class="table-responsive"><table class="table table-sm"><thead><tr><th>Узел</th><th>Соединение</th><th>Пинг узла</th></tr></thead><tbody><tr v-for="node in nodeCheck.nodes" :key="node.uri"><td class="text-break">{{ node.uri }}</td><td :class="node.reachable ? 'text-success' : 'text-body-secondary'">{{ node.reachable ? 'Доступен' : 'Не отвечает' }}</td><td>{{ node.reachable && node.latency_ms > 0 ? Math.round(node.latency_ms) + ' мс' : '—' }}</td></tr></tbody></table></div>
         <p v-if="nodeCheck.error" class="text-danger">Проверка узлов не завершилась. Проверьте интернет и установку модуля.</p>
         <div class="row g-3">
@@ -54,7 +72,7 @@
 </template>
 <script>
 export default {
-  data: () => ({ state: {}, settings: { peers: '', listen: 11010, direct_only: false }, joinAddress: '', loaded: false, loading: false, busy: false, error: '', loadError: '', invitation: '', invitationFingerprint: '', hiddenInvitation: false, copied: '', timer: null, copyTimer: null }),
+  data: () => ({ state: {}, settings: { peers: '', listen: 11010, direct_only: false }, joinAddress: '', loaded: false, loading: false, busy: false, error: '', loadError: '', invitation: '', invitationFingerprint: '', hiddenInvitation: false, copied: '', confirmId: false, timer: null, copyTimer: null }),
   computed: {
     remotePeers() { return (this.state.peer_routes || []).filter(peer => peer.cost !== 'Local') },
     nodeCheck() { return this.state.node_check || {} },
@@ -65,7 +83,7 @@ export default {
     primaryLabel() { return this.setup.busy ? 'Настраиваем сеть…' : this.state.running ? 'Сеть включена' : this.state.configured ? 'Включить сеть' : 'Создать сеть' },
     phaseText() { if (this.setup.busy) return this.setup.phase === 'checking' ? 'Выбираем узлы…' : 'Включаем сеть…'; return this.state.running ? (this.state.ready ? 'Сеть включена' : 'Подключаемся…') : this.setup.phase === 'failed' ? 'Требуется повторная попытка' : 'Сеть отключена' },
     settingsChanged() { const saved = this.state.settings; const list = s => s.trim().split(/\s+/).join(' '); return !!saved && (list(saved.peers) !== list(this.settings.peers) || saved.listen !== this.settings.listen || saved.direct_only !== this.settings.direct_only) },
-    fingerprint() { return JSON.stringify([this.state.settings, this.state.address]) }
+    fingerprint() { return JSON.stringify([this.state.settings, this.state.address, this.state.id]) }
   },
   mounted() { this.load(true); this.timer = setInterval(() => { if (!this.busy && !this.loading) this.load(false) }, 2000) },
   beforeUnmount() { clearInterval(this.timer); clearTimeout(this.copyTimer) },
@@ -86,6 +104,14 @@ export default {
       } catch (e) { this.loadError = e.message } finally { this.loading = false }
     },
     async createNetwork() { await this.act(this.state.configured ? 'start' : 'setup') },
+    // A new ID replaces the network key: confirm, then pick every reachable node and start.
+    async changeId() {
+      if (!this.confirmId) { this.confirmId = true; return }
+      this.confirmId = false; this.busy = true; this.error = ''; this.invitation = ''; this.invitationFingerprint = ''; this.hiddenInvitation = false
+      try { await this.request({ operation: 'id' }) }
+      catch (e) { this.error = e.message; this.busy = false; await this.load(false); return }
+      this.busy = false; await this.act('setup')
+    },
     async checkNodes() { this.busy = true; this.error = ''; try { const result = await this.request({ operation: 'nodes', peers: this.settings.peers }); this.state = result.easytier } catch (e) { this.error = e.message } finally { this.busy = false } },
     async act(operation) {
       this.busy = true; this.error = '';
@@ -107,6 +133,7 @@ export default {
 </script>
 <style scoped>
 .beam-internet-details{border-top:1px solid var(--bs-border-color);padding-top:1rem}
+.beam-id-value{font-size:1.9rem;font-weight:700;letter-spacing:.06em;font-variant-numeric:tabular-nums;user-select:all}
 .beam-internet-details summary{cursor:pointer;color:var(--bs-body-color);padding-block:.25rem}
 .beam-internet-details summary:focus-visible{outline:2px solid var(--bs-primary);outline-offset:4px;border-radius:4px}
 </style>

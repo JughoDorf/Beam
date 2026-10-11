@@ -54,7 +54,7 @@ win32 {
 
     INCLUDEPATH += $$PWD/../libs/windows/include
     LIBS += ws2_32.lib winmm.lib dxva2.lib ole32.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib
-    LIBS += bcrypt.lib advapi32.lib shell32.lib
+    LIBS += bcrypt.lib advapi32.lib shell32.lib winhttp.lib
 }
 macx:!disable-prebuilts {
     !exists($$PWD/../libs/mac) {

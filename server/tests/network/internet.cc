@@ -1,8 +1,15 @@
 #include "src/beam/internet.h"
+#include "src/beam/shared_network.h"
 #include <cassert>
 #include <iostream>
 
 int main() {
+  using namespace beam::shared_network;
+  assert(!contains(0x0AC87A01));
+  set(0x0AC87A00); // 10.200.122.0/24, host order; no OS routes or adapter.
+  assert(contains(0x0AC87A01) && contains(0x0AC87AFF));
+  assert(!contains(0x0AC87B01) && !contains(0xC0A86432));
+  set(0); assert(!contains(0x0AC87A01));
   using beam::internet::ipv4_scope;
   for (const auto &text : {"100.64.0.0", "100.127.255.255"}) assert(ipv4_scope(text) == "shared");
   for (const auto &text : {"100.63.255.255", "100.128.0.0", "172.15.255.255", "172.32.0.0", "8.8.8.8"})

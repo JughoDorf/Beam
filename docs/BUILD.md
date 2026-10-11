@@ -51,8 +51,15 @@ EASYTIER_MODULE=/c/Beam/packages/module-stage/easytier bash scripts/beam/package
 Пакеты создаются в `server/cmake-build-release/`. Скрипт автоматически читает
 клиент из `../client/build/deploy-x64-release`; переменная `CLIENT` позволяет
 задать другой каталог. Версия сервера берётся из `server/CMakeLists.txt`,
-версия клиента — из `client/app/version.txt`. В рабочей ветке сервер — 2.0.14,
-Windows-клиент — 2.0.10. Опубликованные стабильные версии указаны в README.
+версия клиента — из `client/app/version.txt`. В рабочей ветке сервер — 2.1.4,
+Windows-клиент — 2.1.8, дополнительный модуль — 0.1.3. Опубликованные стабильные
+версии указаны в README; номера рабочей ветки сами по себе не означают публикацию.
+
+Для отдельной упаковки клиента с компонентом ID после подготовки модуля:
+
+```powershell
+python client/scripts/beam/package.py --easytier-module C:/Beam/packages/module-stage/easytier
+```
 Очистка выполняется только в фиксированном временном staging-каталоге.
 Установщик сервера содержит EasyTier как необязательный компонент, снятый
 при первой установке. `EASYTIER_MODULE` указывает на проверенный каталог

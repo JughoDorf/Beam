@@ -6,6 +6,8 @@
 #include <thread>
 #include "../../../common/easytier/profile.h"
 #include "../../../common/easytier/setup.h"
+#include "shared_network.h"
+#include <boost/asio/ip/address_v4.hpp>
 #ifdef _WIN32
 #include "../../../common/easytier/nodes_launch_windows.h"
 #endif
@@ -19,13 +21,29 @@ inline bool setup_cancelled = false;
 inline std::filesystem::path state_directory() {
   return std::filesystem::u8path(config::sunshine.config_file).parent_path() / "beam-easytier";
 }
+/**
+ * @brief Marks the network of a started profile for stream encryption when anyone with its ID may join.
+ * @param p The started profile; invitation-only networks clear the mark.
+ */
+inline void mark_shared(const Profile &p) {
+  beam::shared_network::set(p.id.empty() ? 0 : boost::asio::ip::make_address_v4(p.subnet).to_uint());
+}
+/** @brief Refuse an ID profile before an older installed helper can fail its startup. */
+inline void require_id_module() {
+#ifdef _WIN32
+  if (!module_supports_id(executable_directory() / "easytier"))
+    throw std::invalid_argument("Для подключения по ID обновите модуль EasyTier до версии 0.1.3 или новее.");
+#endif
+}
 inline nlohmann::json snapshot() {
 #ifdef _WIN32
   const auto directory = state_directory();
+  if (active(directory)) request_status(directory);
   nlohmann::json result {{"supported", true}, {"installed", fs::is_regular_file(executable_directory() / "easytier/beam-easytier-host.exe")},
     {"running", active(directory)}, {"configured", fs::is_regular_file(directory / "profile")},
     {"enabled", fs::is_regular_file(directory / "enabled")}};
   result["node_defaults"] = fallback_nodes();
+  result["id_supported"] = module_supports_id(executable_directory() / "easytier");
   result["setup"] = {{"busy", setup_progress.busy()}, {"phase", setup_phase_name(setup_progress.phase)}, {"error", setup_progress.error}};
   const auto nodes = nlohmann::json::parse(node_check_result(directory), nullptr, false);
   if (!nodes.is_discarded()) result["node_check"] = nodes;
@@ -33,10 +51,12 @@ inline nlohmann::json snapshot() {
     const auto p = parse(read(directory / "profile", 4096));
     result["settings"] = {{"peers", p.peers}, {"listen", p.listen}, {"direct_only", p.direct_only}};
     result["address"] = address(p);
+    // The Beam ID is an address to share, not a key: it is shown like the invitation.
+    if (!p.id.empty()) result["id"] = format_id(p.id, p.port);
   }
   const auto value = nlohmann::json::parse(read(directory / "status.json"), nullptr, false);
   if (!value.is_discarded() && result["running"].get<bool>()) {
-    result["ready"] = value.value("ready", false);
+    result["ready"] = value.value("ready", false) && recent_write(directory / "status.json", std::chrono::seconds(10));
     result["error"] = value.value("error", "");
     // The pinned 2.6.4 CLI returns a peer table array, never a node configuration.
     if (value.contains("peers") && value["peers"].is_array()) result["peer_routes"] = value["peers"];
@@ -55,10 +75,9 @@ inline nlohmann::json configure(const nlohmann::json &input) {
   Profile p;
   if (fs::exists(state_directory() / "profile")) p = parse(read(state_directory() / "profile", 4096));
   else {
-    p.network = "beam-" + random_hex(16); p.secret = random_hex(32);
-    const auto seed = random_hex(2);
-    p.subnet = "10." + std::to_string(160 + std::stoi(seed.substr(0, 2), nullptr, 16) % 80) + "." +
-      std::to_string(std::stoi(seed.substr(2, 2), nullptr, 16)) + ".0";
+    // A new network is found by its Beam ID; the invitation carries the same derived values.
+    require_id_module();
+    p.id = random_id(); derive_identity(p);
   }
   p.peers = input.at("peers").get<std::string>(); p.listen = input.at("listen").get<int>();
   p.direct_only = input.at("direct_only").get<bool>(); p.port = config::sunshine.port;
@@ -68,6 +87,27 @@ inline nlohmann::json configure(const nlohmann::json &input) {
   return snapshot();
 #else
   throw std::invalid_argument("Прототип EasyTier доступен на Windows");
+#endif
+}
+/**
+ * @brief Gives the stopped network a new random Beam ID.
+ *
+ * Also turns an invitation-only network into an ID network. The network name, key and
+ * subnet change: clients that used the previous ID or invitation connect again.
+ */
+inline nlohmann::json assign_id() {
+#ifdef _WIN32
+  if (active(state_directory()) || node_check_busy(state_directory())) throw std::invalid_argument("Отключите EasyTier и дождитесь завершения проверки узлов");
+  if (!fs::is_regular_file(state_directory() / "profile")) throw std::invalid_argument("Сначала создайте сеть");
+  require_id_module();
+  auto p = parse(read(state_directory() / "profile", 4096));
+  p.id = random_id(); derive_identity(p); p.port = config::sunshine.port;
+  validate(p); private_directory(state_directory()); write(state_directory() / "profile", serialize(p));
+  std::error_code ignored; fs::remove(state_directory() / "status.json", ignored);
+  if (!setup_progress.busy()) setup_progress = {};
+  return snapshot();
+#else
+  throw std::invalid_argument("EasyTier недоступен");
 #endif
 }
 inline nlohmann::json invitation(const std::string &bootstrap = "") {
@@ -84,7 +124,10 @@ inline nlohmann::json invitation(const std::string &bootstrap = "") {
 inline void start() {
 #ifdef _WIN32
   if (node_check_busy(state_directory())) throw std::invalid_argument("Дождитесь завершения проверки узлов");
-  parse(read(state_directory() / "profile", 4096));
+  const auto p = parse(read(state_directory() / "profile", 4096));
+  // Encrypt before the first ID member can connect.
+  if (!p.id.empty()) require_id_module();
+  mark_shared(p);
   launch(executable_directory() / "easytier", state_directory(), false);
   write(state_directory() / "enabled", "enabled\n");
   if (!setup_progress.busy()) setup_progress = {};
@@ -101,6 +144,8 @@ inline void disable() {
   fs::remove(state_directory() / "enabled", ignored);
   stop(state_directory());
   stop(node_check_directory(state_directory()));
+  // Stop is asynchronous: retain the encryption policy until the helper exits.
+  if (!active(state_directory())) beam::shared_network::set(0);
 #endif
 }
 inline void check_public_nodes(const std::string &nodes) {
@@ -121,25 +166,31 @@ inline void automatic_setup() {
 #ifdef _WIN32
   if (setup_progress.busy()) throw std::invalid_argument("Настройка сети уже выполняется");
   if (active(state_directory())) throw std::invalid_argument("Сначала отключите EasyTier");
+  if (!fs::is_regular_file(state_directory() / "profile")) require_id_module();
   if (setup_thread.joinable()) setup_thread.join();
   // Validate the existing profile before starting a probe; preserve its identity
   // and advanced preferences when replacing the bootstrap pool.
   nlohmann::json settings {{"peers", ""}, {"listen", 11010}, {"direct_only", false}};
+  // New networks get a Beam ID. An ID host keeps every reachable common node: clients
+  // that know only the ID try the same candidates and must share at least one.
+  size_t node_limit = 8;
   if (fs::is_regular_file(state_directory() / "profile")) {
     const auto p = parse(read(state_directory() / "profile", 4096));
     settings["listen"] = p.listen; settings["direct_only"] = p.direct_only;
+    if (p.id.empty()) node_limit = 3;
   }
   check_public_nodes("");
   setup_progress = {SetupPhase::checking, {}, {}};
   setup_cancelled = false;
   try {
-    setup_thread = std::thread([settings] () mutable {
+    setup_thread = std::thread([settings, node_limit] () mutable {
       std::unique_lock lock(control_mutex);
       bool started = false;
       auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
       try {
         while (setup_progress.busy()) {
           SetupInput input;
+          input.node_limit = node_limit;
           input.cancelled = setup_cancelled;
           input.timed_out = std::chrono::steady_clock::now() >= deadline;
           if (!input.cancelled && setup_progress.phase == SetupPhase::checking) {

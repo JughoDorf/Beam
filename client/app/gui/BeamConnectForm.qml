@@ -43,7 +43,7 @@ ColumnLayout {
     }
 
     Label {
-        text: qsTr("Адрес сервера")
+        text: qsTr("Адрес сервера или Beam ID")
         color: "#8D95A3"
         font.pixelSize: 13
         Layout.topMargin: 4
@@ -53,7 +53,7 @@ ColumnLayout {
         id: addressField
         Layout.fillWidth: true
         Layout.minimumWidth: 320
-        placeholderText: qsTr("IP-адрес или имя, например 192.168.1.10")
+        placeholderText: qsTr("IP-адрес, имя или ID, например 482 913 557")
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
 
         Keys.onReturnPressed: userField.forceActiveFocus()

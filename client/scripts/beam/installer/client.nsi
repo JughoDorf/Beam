@@ -5,7 +5,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 RequestExecutionLevel admin
 !ifndef VERSION
-  !define VERSION "2.1.7"
+  !define VERSION "2.1.8"
 !endif
 !ifndef STAGE
   !error "STAGE is required"
@@ -18,6 +18,13 @@ RequestExecutionLevel admin
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
+; The combined package stages the verified EasyTier module next to the client; the
+; standalone client package does not, and then this installer has no such component.
+!if /FileExists "${STAGE}\easytier\beam-easytier-host.exe"
+  !define WITH_EASYTIER
+  !define EASYTIER_STAGE "${STAGE}\easytier"
+!endif
 Name "Beam Client ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
@@ -28,6 +35,11 @@ BrandingText "Beam ${VERSION}"
 !define MUI_WELCOMEPAGE_TITLE "Установка клиента Beam ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Клиент Beam подключается к удалённому компьютеру по локальной сети или VPN.$\r$\n$\r$\nНа удалённом компьютере установите сервер отдельной программой BeamServerSetup."
 !insertmacro MUI_PAGE_WELCOME
+!ifdef WITH_EASYTIER
+  !define MUI_COMPONENTSPAGE_SMALLDESC
+  !define MUI_COMPONENTSPAGE_TEXT_TOP "Подключение по ID позволяет войти на компьютер через интернет без настройки роутера: введите его Beam ID вместо адреса."
+  !insertmacro MUI_PAGE_COMPONENTS
+!endif
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN
@@ -51,9 +63,13 @@ Function .onInit
   ${EndIf}
   SetRegView 64
   SetShellVarContext all
+  !ifdef WITH_EASYTIER
+    Call ApplyClientOptions
+  !endif
 FunctionEnd
 
-Section "Клиент Beam"
+Section "Клиент Beam" SecClient
+  SectionIn RO
   ; Only obsolete vendor runtime files in Client are removed on upgrade.
   ; Settings, certificates, caches and the separate Server folder are preserved.
   RMDir /r "$INSTDIR\Client\qml\QtQuick\Controls\Fusion"
@@ -93,6 +109,31 @@ Section "Клиент Beam"
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
 SectionEnd
 
+!ifdef WITH_EASYTIER
+!include "${__FILEDIR__}\..\..\..\..\common\easytier\install-module.nsh"
+; The network starts only when the user connects by ID and confirms the Windows prompt.
+Section "Подключение по ID через интернет" SecEasyTier
+  !insertmacro InstallBeamEasyTier "${EASYTIER_STAGE}" "$INSTDIR\Client" Client
+  ${GetSize} "$INSTDIR\Client" "/S=0K" $0 $1 $2
+  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecClient} "Программа Beam для подключения к другим компьютерам."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Модуль EasyTier (около 34 МБ): вход на компьютер по Beam ID через интернет. Добавляет правило UDP брандмауэра; сеть включается только при подключении по ID."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; Switch from the combined installer (BeamSetup): /NOEASYTIER leaves the module out.
+Function ApplyClientOptions
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/NOEASYTIER" $R1
+  ${IfNot} ${Errors}
+    !insertmacro UnselectSection ${SecEasyTier}
+  ${EndIf}
+FunctionEnd
+!endif
+
 Function RunClient
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\Client\Beam.exe"'
 FunctionEnd
@@ -104,6 +145,8 @@ FunctionEnd
 
 Section "Uninstall"
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Client"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam EasyTier Client"'
   Pop $0
   RMDir /r "$INSTDIR\Client"
   Delete "$SMPROGRAMS\Beam\Beam.lnk"

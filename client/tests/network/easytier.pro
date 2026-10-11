@@ -5,4 +5,4 @@ TEMPLATE = app
 TARGET = easytier-client-policy
 SOURCES += easytier.cpp ../../app/backend/beameasytier.cpp
 HEADERS += ../../app/backend/beameasytier.h
-win32:LIBS += -lbcrypt -ladvapi32 -lshell32
+win32:LIBS += -lbcrypt -ladvapi32 -lshell32 -lwinhttp -lws2_32

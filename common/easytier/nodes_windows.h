@@ -17,7 +17,8 @@ struct InternetHandle {
   HINTERNET value;
   ~InternetHandle() { if (value) WinHttpCloseHandle(value); }
 };
-inline std::string download_node_catalog() {
+inline std::string download_node_catalog_online() {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
   InternetHandle session {WinHttpOpen(L"Beam node catalog/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)};
   if (!session.value) throw std::runtime_error("catalog_unavailable");
@@ -33,14 +34,34 @@ inline std::string download_node_catalog() {
   if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
       WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX) || status != 200)
     throw std::runtime_error("catalog_unavailable");
-  std::string body; char buffer[2049]; DWORD received = 0;
+  std::string body; char buffer[4096]; DWORD received = 0;
   for (;;) {
+    if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("catalog_unavailable");
     if (!WinHttpReadData(request.value, buffer, sizeof buffer, &received)) throw std::runtime_error("catalog_unavailable");
     if (!received) break;
     body.append(buffer, received);
-    if (body.size() > 2048) throw std::runtime_error("catalog_too_large");
+    if (body.size() > catalog_bytes) throw std::runtime_error("catalog_too_large");
   }
   return catalog_nodes(body);
+}
+/// Keep the last validated catalog when the site is temporarily unavailable.
+/// No background refresh changes the bootstrap pool of a running stream.
+template<class Fetch> inline std::string cached_node_catalog(const fs::path &cache, Fetch fetch) {
+  try {
+    const auto catalog = catalog_nodes(fetch());
+    if (!cache.empty()) {
+      try { private_directory(cache.parent_path()); write(cache, catalog); } catch (...) {}
+    }
+    return catalog;
+  } catch (...) {
+    if (!cache.empty()) {
+      try { return catalog_nodes(read(cache, catalog_bytes)); } catch (...) {}
+    }
+    throw;
+  }
+}
+inline std::string download_node_catalog(const fs::path &cache = {}) {
+  return cached_node_catalog(cache, [] { return download_node_catalog_online(); });
 }
 inline unsigned short probe_port() {
   const auto socket_handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -87,7 +108,10 @@ inline NodeResult probe_node(const fs::path &module, const fs::path &check, cons
       std::smatch match;
       if (std::regex_search(info, match, std::regex(R"rx("lat_ms"\s*:\s*"([0-9]+(?:\.[0-9]+)?)")rx")))
         result.latency = std::stod(match[1].str());
-      break;
+      // A handshake may be visible before EasyTier has its first latency sample.
+      // Keep polling within the same seven-second budget instead of ranking a
+      // newly connected node as "0 ms". Unknown latency remains unknown.
+      if (result.latency > 0) break;
     }
   } catch (...) { result.error = "probe_failed"; }
   // No real Beam identity is used; remove the temporary random probe key.
@@ -118,7 +142,7 @@ inline int check_nodes(const fs::path &check, int parent_id) {
     auto list = normalize_nodes(read(check / "request.txt", 2048));
     std::string source = "invitation";
     if (list.empty()) {
-      try { list = node_candidates(download_node_catalog()); source = "catalog"; }
+      try { list = node_candidates(download_node_catalog(check.parent_path() / "node-catalog.txt")); source = "catalog"; }
       catch (...) { list = fallback_nodes(); source = "fallback"; }
     }
     const auto candidates = peers(list);

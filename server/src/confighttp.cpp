@@ -1109,6 +1109,7 @@ namespace confighttp {
       else if (operation == "setup") beam::easytier::automatic_setup();
       else if (operation == "start") beam::easytier::start();
       else if (operation == "stop") beam::easytier::disable();
+      else if (operation == "id") beam::easytier::assign_id();
       else if (operation == "nodes") beam::easytier::check_public_nodes(input.at("peers").get<std::string>());
       else if (operation == "export") {
         auto response_data = nlohmann::json {{"status", true}, {"configuration", beam::easytier::external_configuration(input.at("peers").get<std::string>())},

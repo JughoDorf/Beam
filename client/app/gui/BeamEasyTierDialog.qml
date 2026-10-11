@@ -27,8 +27,8 @@ NavigableDialog {
         id: form
         width: dialog.availableWidth
         spacing: 12
-        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("В веб-панели сервера откройте «Интернет → EasyTier», создайте приглашение и вставьте его здесь. После соединения войдите под своим пользователем Beam.") }
-        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !BeamEasyTier.state.installed; text: qsTr("Установите дополнительный модуль Beam EasyTier рядом с клиентом. Он поставляется отдельно от основного установщика.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Проще всего подключиться по ID: введите ID компьютера на главном экране вместо адреса сервера. Приглашение из веб-панели сервера («Интернет → EasyTier») нужно для сетей без ID.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !BeamEasyTier.state.installed; text: qsTr("Установите клиент Beam с компонентом «Подключение по ID» или модуль BeamEasyTierSetup.") }
         TextArea {
             id: invitation
             Layout.fillWidth: true; Layout.preferredHeight: 100
@@ -45,6 +45,7 @@ NavigableDialog {
             text: BeamEasyTier.state.busy ? qsTr("Ожидаем подтверждения Windows…") :
                   BeamEasyTier.state.running ? (BeamEasyTier.state.ready ? (BeamEasyTier.state.route || qsTr("Адаптер готов, ожидаем сервер")) : qsTr("Запускаем сеть…")) : qsTr("Сеть отключена")
         }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.id; text: qsTr("Сеть компьютера с ID ") + (BeamEasyTier.state.id || "") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.address; text: qsTr("Адрес сервера: ") + (BeamEasyTier.state.address || "") + (BeamEasyTier.state.ping ? " · " + BeamEasyTier.state.ping + " мс" : "") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.transport; text: qsTr("Доступные транспорты: ") + (BeamEasyTier.state.transport || "") + (BeamEasyTier.state.probe_loss ? qsTr(" · Потери проверочных пакетов: ") + BeamEasyTier.state.probe_loss : "") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.tcp_only; text: qsTr("Прямое соединение использует TCP. При потерях в сети повторная передача может задерживать видео. Для прямого UDP проверьте, что сети обеих машин разрешают UDP.") }

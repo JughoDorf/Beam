@@ -11,6 +11,9 @@ int main() {
   };
   assert(ranked_nodes(nodes) == "udp://fast.example:11010 tcp://backup.example:11010 tcp://slow.example:11010");
   assert(ranked_nodes({nodes[1], nodes[6], nodes[3]}) == "udp://fast.example:11010 udp://unknown.example:11010 udp://invalid.example:11010");
+  // An ID host keeps every reachable node; still no duplicates or dead nodes.
+  assert(ranked_nodes(nodes, 8) == "udp://fast.example:11010 tcp://backup.example:11010 tcp://slow.example:11010 "
+                                   "udp://unknown.example:11010 udp://invalid.example:11010");
   SetupProgress progress {SetupPhase::checking, {}, {}};
   SetupInput input; input.checking = true; input.nodes = nodes;
   assert(advance_setup(progress, input) == SetupAction::none && progress.selected.empty() && progress.busy());

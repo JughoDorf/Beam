@@ -14,6 +14,7 @@
 #include <iomanip>
 #include <sstream>
 #include <vector>
+#include <chrono>
 #include "profile.h"
 
 namespace beam::easytier {
@@ -104,6 +105,43 @@ inline std::string random_hex(size_t bytes) {
   for (auto b : buffer) text << std::hex << std::setw(2) << std::setfill('0') << unsigned(b);
   return text.str();
 }
+/// SHA-256 of a short text (Windows CNG, no Beam-specific cryptography).
+inline std::vector<unsigned char> sha256_text(const std::string &text) {
+  std::vector<unsigned char> result(32);
+  BCRYPT_ALG_HANDLE algorithm = nullptr;
+  BCRYPT_HASH_HANDLE hash = nullptr;
+  bool okay = !BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) &&
+    !BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) &&
+    !BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char *>(text.data())), static_cast<ULONG>(text.size()), 0) &&
+    !BCryptFinishHash(hash, result.data(), static_cast<ULONG>(result.size()), 0);
+  if (hash) BCryptDestroyHash(hash);
+  if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+  if (!okay) throw std::runtime_error("Cannot derive the Beam network");
+  return result;
+}
+/// Fills network name, key and subnet from `p.id`. Every Beam computer derives the
+/// same values, so a client that knows only the ID joins the host's EasyTier network.
+/// The ID is an address, not a secret: Beam sign-in, the ACL and stream encryption protect the host.
+inline void derive_identity(Profile &p) {
+  if (!std::regex_match(p.id, std::regex("^[1-9][0-9]{8}$"))) throw std::invalid_argument("Invalid Beam ID");
+  const auto name = sha256_text("beam-id-network-v1:" + p.id), key = sha256_text("beam-id-secret-v1:" + p.id);
+  std::ostringstream network, secret;
+  for (size_t i = 0; i < 16; ++i) network << std::hex << std::setw(2) << std::setfill('0') << unsigned(name[i]);
+  for (auto b : key) secret << std::hex << std::setw(2) << std::setfill('0') << unsigned(b);
+  p.network = "beam-" + network.str(); p.secret = secret.str();
+  // Same 10.160-239.x.0/24 range as invitation networks.
+  p.subnet = "10." + std::to_string(160 + name[16] % 80) + "." + std::to_string(name[17]) + ".0";
+}
+/// A new random nine-digit Beam ID without a leading zero.
+inline std::string random_id() {
+  for (;;) {
+    unsigned int value = 0;
+    if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&value), sizeof value, BCRYPT_USE_SYSTEM_PREFERRED_RNG))
+      throw std::runtime_error("Cannot create a Beam ID");
+    // 3 600 000 000 is a multiple of 900 000 000: no modulo bias.
+    if (value < 3600000000u) return std::to_string(100000000u + value % 900000000u);
+  }
+}
 inline std::string sha256(const fs::path &file) {
   BCRYPT_ALG_HANDLE algorithm = nullptr;
   BCRYPT_HASH_HANDLE hash = nullptr;
@@ -127,6 +165,18 @@ inline bool module_verified(const fs::path &module) {
     sha256(module / "wintun.dll") == "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce" &&
     sha256(module / "WinDivert64.sys") == "8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2";
 }
+/// Helpers before 0.1.3 cannot read the extra ID field. Check before replacing a profile or launching.
+inline bool module_supports_id(const fs::path &module) {
+  try {
+    const auto manifest = read(module / "manifest.json", 65536);
+    std::smatch version;
+    if (!std::regex_search(manifest, version,
+        std::regex(R"re("module_version"\s*:\s*"([0-9]+)\.([0-9]+)\.([0-9]+)")re"))) return false;
+    const auto major = number(version[1], 0, 10000), minor = number(version[2], 0, 10000),
+      patch = number(version[3], 0, 10000);
+    return major > 0 || minor > 1 || (minor == 1 && patch >= 3);
+  } catch (...) { return false; }
+}
 inline std::wstring quote(const std::wstring &text) {
   // CommandLineToArgvW quoting, including paths ending in a backslash.
   std::wstring result = L"\"";
@@ -139,7 +189,7 @@ inline std::wstring quote(const std::wstring &text) {
   }
   result.append(slashes * 2, L'\\'); return result + L'\"';
 }
-inline HANDLE spawn(const fs::path &exe, const std::wstring &arguments, HANDLE job, HANDLE output = nullptr) {
+inline HANDLE spawn(const fs::path &exe, const std::wstring &arguments, HANDLE job, HANDLE output = nullptr, DWORD priority = 0) {
   SECURITY_ATTRIBUTES attributes {sizeof(attributes), nullptr, TRUE};
   Handle null_file(CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                               &attributes, OPEN_EXISTING, 0, nullptr));
@@ -148,7 +198,7 @@ inline HANDLE spawn(const fs::path &exe, const std::wstring &arguments, HANDLE j
   startup.hStdInput = null_file.value; startup.hStdOutput = output ? output : null_file.value; startup.hStdError = null_file.value;
   std::wstring command = quote(exe.wstring()) + L" " + arguments;
   PROCESS_INFORMATION process {};
-  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | priority,
                       nullptr, exe.parent_path().c_str(), &startup, &process))
     throw std::runtime_error("Cannot start EasyTier process");
   Handle thread(process.hThread);
@@ -165,11 +215,47 @@ inline bool active(const fs::path &directory) {
 inline void stop(const fs::path &directory) {
   if (fs::is_directory(directory)) write(directory / "stop", "stop\n");
 }
-inline bool adapter_ready(const std::string &peers_json) {
+/// Demand lasts five seconds unless an open interface refreshes it. No credentials or state replacement.
+inline void request_status(const fs::path &directory) {
+  Handle file(CreateFileW((directory / "status-demand").c_str(), FILE_WRITE_ATTRIBUTES,
+    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+  if (file.value != INVALID_HANDLE_VALUE) {
+    FILETIME now; GetSystemTimeAsFileTime(&now); SetFileTime(file.value, nullptr, nullptr, &now);
+  }
+}
+inline bool recent_write(const fs::path &file, std::chrono::seconds lifetime) {
+  std::error_code error;
+  const auto touched = fs::last_write_time(file, error);
+  if (error) return false;
+  const auto age = fs::file_time_type::clock::now() - touched;
+  return age >= fs::file_time_type::duration::zero() && age < lifetime;
+}
+inline bool status_observed(const fs::path &directory) {
+  return recent_write(directory / "status-demand", std::chrono::seconds(5));
+}
+/// The pinned CLI puts its local row first. Wait for DHCP to settle in this profile's subnet.
+inline std::string adapter_ipv4(const std::string &peers_json, const std::string &subnet) {
+  if (subnet.empty()) return {};
+  const auto first_row_end = peers_json.find('}');
+  if (first_row_end == std::string::npos) return {};
+  const auto local_row = peers_json.substr(0, first_row_end + 1);
+  if (!std::regex_search(local_row, std::regex(R"re("cost"\s*:\s*"Local")re"))) return {};
   std::smatch match;
-  if (!std::regex_search(peers_json, match, std::regex(R"re("ipv4"\s*:\s*"([0-9.]+)")re"))) return false;
+  if (!std::regex_search(local_row, match, std::regex(R"re("ipv4"\s*:\s*"([0-9.]+)")re"))) return {};
+  const auto address = match[1].str();
+  const auto prefix = subnet.substr(0, subnet.size() - 1);
   unsigned b[4] {};
-  if (sscanf(match[1].str().c_str(), "%u.%u.%u.%u", &b[0], &b[1], &b[2], &b[3]) != 4) return false;
+  if (sscanf(address.c_str(), "%u.%u.%u.%u", &b[0], &b[1], &b[2], &b[3]) != 4 ||
+      b[0] > 255 || b[1] > 255 || b[2] > 255 || b[3] == 0 || b[3] >= 255 ||
+      address.compare(0, prefix.size(), prefix) != 0) return {};
+  if (address != std::to_string(b[0]) + "." + std::to_string(b[1]) + "." + std::to_string(b[2]) + "." + std::to_string(b[3])) return {};
+  return address;
+}
+inline bool adapter_ready(const std::string &peers_json, const std::string &subnet) {
+  const auto address = adapter_ipv4(peers_json, subnet);
+  if (address.empty()) return false;
+  unsigned b[4] {};
+  sscanf(address.c_str(), "%u.%u.%u.%u", &b[0], &b[1], &b[2], &b[3]);
   const DWORD expected = b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24);
   ULONG size = 0; GetIpAddrTable(nullptr, &size, FALSE);
   if (!size) return false;

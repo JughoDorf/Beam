@@ -1,5 +1,11 @@
+#ifdef _WIN32
+// WinHTTP and Winsock must precede windows.h, which Qt headers may pull in.
+#include "../../../common/easytier/nodes_windows.h"
+#endif
 #include "beameasytier.h"
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -8,8 +14,7 @@
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QPointer>
-#ifdef Q_OS_WIN
-#include "../../../common/easytier/nodes_launch_windows.h"
+#ifdef _WIN32
 namespace et = beam::easytier;
 static et::fs::path directory() {
   // Native Windows QSettings uses a registry key, not a filesystem path.
@@ -18,7 +23,21 @@ static et::fs::path directory() {
       QFileInfo(settings.fileName()).absolutePath() : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
   return et::fs::path(location.toStdWString()) / "beam-easytier";
 }
+// The client's own module, else the one the Beam server installed next to it
+// (Program Files\Beam\Client and Program Files\Beam\Server). Empty when neither exists.
+static et::fs::path module() {
+  const auto own = et::executable_directory() / "easytier";
+  if (et::fs::is_regular_file(own / "beam-easytier-host.exe")) return own;
+  const auto server = et::executable_directory().parent_path() / "Server" / "easytier";
+  if (et::fs::is_regular_file(server / "beam-easytier-host.exe")) return server;
+  return {};
+}
+// Helpers before 0.1.3 cannot read an ID profile and would fail to start.
+static bool idSupported(const et::fs::path &folder) {
+  return et::module_supports_id(folder);
+}
 #endif
+static const char *const kIdGroup = "beamIds";
 BeamEasyTier::BeamEasyTier(QObject *parent): QObject(parent) {
   connect(&m_Timer, &QTimer::timeout, this, &BeamEasyTier::refresh);
   m_Timer.setInterval(2000); refresh();
@@ -26,27 +45,33 @@ BeamEasyTier::BeamEasyTier(QObject *parent): QObject(parent) {
 void BeamEasyTier::setActive(bool active) {
   if (active == m_Timer.isActive()) return;
   // Nobody sees the status otherwise: no registry/file reads on other pages or during a stream.
-  if (active) { refresh(); m_Timer.start(); } else m_Timer.stop();
+  if (active) { m_Timer.start(); refresh(); } else m_Timer.stop();
   emit activeChanged();
 }
 BeamEasyTier::~BeamEasyTier() {
-#ifdef Q_OS_WIN
+#ifdef _WIN32
   try { et::stop(directory()); et::stop(et::node_check_directory(directory())); } catch (...) {}
 #endif
 }
 void BeamEasyTier::refresh() {
   QVariantMap state {{"supported", false}, {"running", false}, {"installed", false}, {"configured", false}, {"busy", m_Busy}, {"error", m_Error}};
-#ifdef Q_OS_WIN
+#ifdef _WIN32
   try {
     state["supported"] = true;
-    state["installed"] = et::fs::is_regular_file(et::executable_directory() / "easytier/beam-easytier-host.exe");
+    state["installed"] = !module().empty();
     state["running"] = et::active(directory());
+    if (active() && state["running"].toBool()) et::request_status(directory());
     state["configured"] = et::fs::is_regular_file(directory() / "profile");
     state["node_check"] = QJsonDocument::fromJson(QByteArray::fromStdString(et::node_check_result(directory()))).object().toVariantMap();
-    if (state["configured"].toBool()) state["address"] = QString::fromStdString(et::address(et::parse(et::read(directory() / "profile", 4096))));
+    if (state["configured"].toBool()) {
+      const auto profile = et::parse(et::read(directory() / "profile", 4096));
+      state["address"] = QString::fromStdString(et::address(profile));
+      if (!profile.id.empty()) state["id"] = QString::fromStdString(et::format_id(profile.id, profile.port));
+    }
     const auto json = QJsonDocument::fromJson(QByteArray::fromStdString(et::read(directory() / "status.json"))).object();
     if (state["running"].toBool()) {
-      state["ready"] = json.value("ready").toBool();
+      state["ready"] = json.value("ready").toBool() &&
+        (!active() || et::recent_write(directory() / "status.json", std::chrono::seconds(10)));
       state["peer_routes"] = json.value("peers").toVariant();
       const auto target = state.value("address").toString().section(':', 0, 0);
       state["route"] = tr("Ожидаем сервер");
@@ -71,7 +96,7 @@ void BeamEasyTier::refresh() {
   if (state != m_State) { m_State = state; emit changed(); }
 }
 void BeamEasyTier::importInvitation(QString invitation) {
-#ifdef Q_OS_WIN
+#ifdef _WIN32
   try {
     if (m_Busy || et::active(directory()) || et::node_check_busy(directory())) throw std::runtime_error("Disconnect before import");
     const QString prefix = "beam-easytier:v1:";
@@ -97,33 +122,110 @@ void BeamEasyTier::importInvitation(QString invitation) {
   refresh();
 }
 void BeamEasyTier::start() {
-#ifdef Q_OS_WIN
+#ifdef _WIN32
   if (m_Busy || et::node_check_busy(directory())) return;
   m_Busy = true; m_Error.clear(); refresh();
   QPointer<BeamEasyTier> self(this);
   const auto path = directory();
-  QThreadPool::globalInstance()->start([self, path] {
+  const auto folder = module();
+  QThreadPool::globalInstance()->start([self, path, folder] {
     QString error;
-    try { et::parse(et::read(path / "profile", 4096)); et::launch(et::executable_directory() / "easytier", path, true); }
+    try { et::parse(et::read(path / "profile", 4096)); et::launch(folder, path, true); }
     catch (...) { error = tr("Не удалось запустить EasyTier. Проверьте установку модуля и подтвердите запрос Windows."); }
     if (self) QMetaObject::invokeMethod(self, [self, error] { if (self) { self->m_Busy = false; self->m_Error = error; self->refresh(); } }, Qt::QueuedConnection);
   });
 #endif
 }
+bool BeamEasyTier::isBeamId(const QString &text) const {
+#ifdef _WIN32
+  std::string digits; int port = 0;
+  return text.size() < 64 && beam::easytier::parse_id(text.toStdString(), digits, port);
+#else
+  Q_UNUSED(text); return false;
+#endif
+}
+QString BeamEasyTier::canonicalId(const QString &text) const {
+#ifdef _WIN32
+  std::string digits; int port = 0;
+  if (text.size() < 64 && et::parse_id(text.toStdString(), digits, port))
+    return QString::fromStdString(et::format_id(digits, port));
+#else
+  Q_UNUSED(text);
+#endif
+  return {};
+}
+QString BeamEasyTier::idForAddress(const QString &address) const {
+  if (address.isEmpty()) return {};
+  QSettings settings;
+  settings.beginGroup(kIdGroup);
+  return settings.value(address).toString();
+}
+void BeamEasyTier::connectId(const QString &text) {
+#ifdef _WIN32
+  std::string digits; int port = 0;
+  if (m_Busy || text.size() >= 64 || !et::parse_id(text.toStdString(), digits, port)) return;
+  const auto folder = module();
+  if (folder.empty() || !idSupported(folder)) {
+    m_Error = folder.empty() ? tr("Для подключения по ID нужен модуль EasyTier: установите клиент Beam с компонентом «Подключение по ID».")
+                             : tr("Для подключения по ID обновите модуль EasyTier до версии 0.1.3 или новее.");
+    refresh(); return;
+  }
+  et::Profile p; p.id = digits; p.port = port; p.server = false; p.listen = 0; p.rpc = 18888;
+  try { et::derive_identity(p); } catch (...) { return; }
+  m_Busy = true; m_Error.clear(); refresh();
+  QPointer<BeamEasyTier> self(this);
+  const auto path = directory();
+  const auto host = QString::fromStdString(et::address(p)).section(':', 0, 0);
+  const auto id = QString::fromStdString(et::format_id(digits, port));
+  QThreadPool::globalInstance()->start([self, path, folder, p, host, id]() mutable {
+    QString error;
+    try {
+      // The host keeps every reachable node of the same candidate list: the site catalog
+      // first, then the built-in nodes. Unreachable ones are retried by EasyTier itself.
+      try { p.peers = et::node_candidates(et::download_node_catalog(path / "node-catalog.txt")); } catch (...) { p.peers = et::fallback_nodes(); }
+      bool same = false;
+      if (et::active(path)) {
+        try { same = et::same_client_connection(et::parse(et::read(path / "profile", 4096)), p); } catch (...) {}
+        if (!same) {
+          // Another network of this client: one EasyTier network at a time.
+          et::stop(path);
+          for (int i = 0; i < 80 && et::active(path); ++i) Sleep(100);
+          if (et::active(path)) throw std::runtime_error("EasyTier is still running");
+        }
+      }
+      if (!same) {
+        et::private_directory(path); et::write(path / "profile", et::serialize(p));
+        std::error_code ignored; et::fs::remove(path / "status.json", ignored);
+        et::launch(folder, path, true);
+      }
+    } catch (...) { error = tr("Не удалось подключить сеть по ID. Подтвердите запрос Windows и повторите."); }
+    if (self) QMetaObject::invokeMethod(self, [self, error, host, id] {
+      if (!self) return;
+      if (error.isEmpty()) {
+        // Remember the ID so an offline card can reconnect without typing it again.
+        QSettings settings; settings.beginGroup(kIdGroup); settings.setValue(host, id);
+      }
+      self->m_Busy = false; self->m_Error = error; self->refresh();
+    }, Qt::QueuedConnection);
+  });
+#else
+  Q_UNUSED(text);
+#endif
+}
 void BeamEasyTier::checkNodes() {
-#ifdef Q_OS_WIN
+#ifdef _WIN32
   if (m_Busy) return;
   try {
     const auto profile = et::parse(et::read(directory() / "profile", 4096));
     // Check exactly the server's invitation; never replace the common pool.
-    et::launch_node_check(et::executable_directory() / "easytier", directory(), profile.peers);
+    et::launch_node_check(module(), directory(), profile.peers);
     m_Error.clear();
   } catch (...) { m_Error = tr("Отключите сеть и установите обновлённый модуль Beam EasyTier для проверки узлов."); }
 #endif
   refresh();
 }
 void BeamEasyTier::stop() {
-#ifdef Q_OS_WIN
+#ifdef _WIN32
   try { et::stop(directory()); et::stop(et::node_check_directory(directory())); m_Error.clear(); } catch (...) { m_Error = tr("Не удалось отключить EasyTier"); }
 #endif
   refresh();

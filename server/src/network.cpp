@@ -7,6 +7,7 @@
 #include <sstream>
 
 // local includes
+#include "beam/shared_network.h"
 #include "config.h"
 #include "logging.h"
 #include "network.h"
@@ -145,6 +146,12 @@ namespace net {
   }
 
   int encryption_mode_for_address(boost::asio::ip::address address) {
+    // Anyone with the Beam ID can derive its EasyTier key, and shared nodes relay its
+    // traffic: always encrypt the stream there, although the address is private.
+    const auto normalized = normalize_address(address);
+    if (normalized.is_v4() && beam::shared_network::contains(normalized.to_v4().to_uint())) {
+      return config::ENCRYPTION_MODE_MANDATORY;
+    }
     auto nettype = net::from_address(address.to_string());
     if (nettype == net::net_e::PC || nettype == net::net_e::LAN) {
       return config::stream.lan_encryption_mode;

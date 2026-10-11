@@ -93,3 +93,26 @@ test('Export failure creates no file; private API requests include credentials a
   await api.request({ operation: 'setup' })
   assert.equal(options.credentials, 'include'); assert.equal(options.cache, 'no-store'); assert.equal(options.method, 'POST'); assert.equal(JSON.parse(options.body).operation, 'setup')
 })
+test('A new ID asks first, then replaces the key and selects nodes again', async () => {
+  const ctx = fixture(); ctx.state = { ...configured(), id: '482 913 557' }; ctx.settings = { ...saved }; const calls = []
+  ctx.request = async body => { calls.push(body); return { easytier: { ...configured(), id: '731 004 218' } } }
+  await ctx.changeId()
+  assert.equal(ctx.confirmId, true); assert.deepEqual(calls, [])
+  await ctx.changeId()
+  // No invitation for the old key in between; a new one may follow the started setup.
+  assert.deepEqual(plain(calls.filter(Boolean).map(body => body.operation)).slice(0, 2), ['id', 'setup'])
+  assert.equal(ctx.confirmId, false); assert.equal(ctx.state.id, '731 004 218')
+})
+test('A refused ID change does not start node selection', async () => {
+  const ctx = fixture(); ctx.state = configured(); ctx.confirmId = true; const calls = []
+  ctx.request = async body => { calls.push(body); if (body) throw new Error('Отключите EasyTier'); return { easytier: configured() } }
+  await ctx.changeId()
+  assert.deepEqual(plain(calls.filter(Boolean)), [{ operation: 'id' }]); assert.equal(ctx.error, 'Отключите EasyTier')
+})
+test('The invitation is regenerated when the ID changes', async () => {
+  const ctx = fixture(); let state = { ...configured(), id: '482 913 557' }; let invitations = 0
+  ctx.request = async body => body ? (invitations++, { invitation: { version: 1, peers: saved.peers } }) : { easytier: state }
+  await ctx.load(true); assert.equal(invitations, 1)
+  state = { ...state, id: '731 004 218' }; await ctx.load(false)
+  assert.equal(invitations, 2)
+})

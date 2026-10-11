@@ -22,7 +22,7 @@ module = args.module.resolve()
 assert module.is_relative_to(Path('C:/Temp')) and any(part.startswith('beam-') for part in module.parts)
 helper = module / 'beam-easytier-host.exe'
 defaults = re.findall(r'(?:tcp|udp)://[a-zA-Z0-9.-]+:11010', Path(__file__).with_name('nodes.h').read_text())
-assert len(defaults) == 5
+assert len(defaults) == 6
 report = []
 with tempfile.TemporaryDirectory(prefix='beam-node-tests-', dir='C:/Temp') as temporary:
     root = Path(temporary)
@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='beam-node-tests-', dir='C:/Temp') as te
             assert not list(check.rglob('*.toml')), 'Temporary random credentials must be removed'
             if name == 'mixed':
                 assert final['nodes'][0]['uri'] == closed_uri and not final['nodes'][0]['reachable']
-                assert closed_uri not in final['recommended'] and len(final['nodes']) == 6
+                assert closed_uri not in final['recommended'] and len(final['nodes']) == 7
                 assert any(s['checking'] for s in seen), 'Async progress should be observable'
             else: assert final['source'] in ('catalog', 'fallback') and len(final['nodes']) <= 8
             report.append({'scenario': name, 'result': final})

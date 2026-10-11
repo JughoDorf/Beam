@@ -5,6 +5,7 @@ import QtQuick.Layouts 1.3
 import ComputerModel 1.0
 
 import ComputerManager 1.0
+import BeamEasyTier 1.0
 import StreamingPreferences 1.0
 import SystemProperties 1.0
 import SdlGamepadKeyNavigation 1.0
@@ -132,9 +133,14 @@ GridView {
         }
     }
 
-    // Beam: add a server by address and log in, from the start screen or the "+" button
+    // Beam: add a server by address and log in, from the start screen or the "+" button.
+    // A Beam ID first joins the host's EasyTier network, then logs in at the host's address.
     function connectTo(address, user, password)
     {
+        if (BeamEasyTier.isBeamId(address)) {
+            idDialog.begin(address, user, password)
+            return
+        }
         loginDialog.pcName = address
         loggingInDialog.open()
         ComputerManager.addNewHostAndLogin(address, user, password)
@@ -274,6 +280,8 @@ GridView {
         property string pcName: model.name
         property bool waking: false
         property var targetScreen: model.beamTarget
+        // A computer first reached by its Beam ID: offline until its EasyTier network runs.
+        property string beamId: BeamEasyTier.idForAddress(model.address)
 
         // Streaming straight from the list needs a logged-in Beam server
         property bool ready: model.online && model.paired && model.beamServer && model.beamMainApp !== 0
@@ -393,12 +401,16 @@ GridView {
                 anchors.rightMargin: 16
                 anchors.verticalCenter: parent.verticalCenter
                 visible: pcCard.ready || (model.online && model.beamServer && !model.paired) ||
+                         (!model.online && !model.statusUnknown && pcCard.beamId !== "") ||
                          (!model.online && !model.statusUnknown && model.wakeable && !pcCard.waking)
-                primary: model.online
+                primary: model.online || pcCard.beamId !== ""
                 text: pcCard.ready ? qsTr("Подключиться")
                     : model.online ? qsTr("Войти")
+                    : pcCard.beamId !== "" ? qsTr("Подключить по ID")
                     : qsTr("Разбудить")
-                tip: !model.online ? qsTr("Отправить Wake-on-LAN. Через WireGuard/Tailscale нужен включённый роутер или помощник в домашней сети.") : ""
+                tip: model.online ? ""
+                    : pcCard.beamId !== "" ? qsTr("Запустить сеть Beam через интернет к компьютеру с ID %1").arg(pcCard.beamId)
+                    : qsTr("Отправить Wake-on-LAN. Через WireGuard/Tailscale нужен включённый роутер или помощник в домашней сети.")
                 onClicked: {
                     if (pcCard.ready) {
                         pcGrid.quickLaunch(pcCard.pcIndex, model.beamMainApp, pcCard.pcName)
@@ -407,6 +419,9 @@ GridView {
                         loginDialog.pcIndex = pcCard.pcIndex
                         loginDialog.pcName = pcCard.pcName
                         loginDialog.open()
+                    }
+                    else if (pcCard.beamId !== "") {
+                        idDialog.begin(pcCard.beamId, "", "")
                     }
                     else {
                         computerModel.wakeComputer(pcCard.pcIndex)
@@ -635,6 +650,123 @@ GridView {
             onSubmitted: function(address, user, password) {
                 connectDialog.close()
                 connectTo(address, user, password)
+            }
+        }
+    }
+
+    // Beam ID: joins the host's EasyTier network (Windows asks to create the adapter),
+    // waits until the host answers, then logs in like a typed address.
+    NavigableDialog {
+        id: idDialog
+        title: qsTr("Подключение по ID %1").arg(beamId)
+        standardButtons: Dialog.Cancel
+        closePolicy: Popup.CloseOnEscape
+
+        property string beamId: ""
+        property string user: ""
+        property string password: ""
+        property bool waiting: false
+        property bool stopWhenIdle: false
+        property string failure: ""
+        readonly property var network: BeamEasyTier.state
+
+        function plain(text) { return String(text || "").replace(/[\s-]/g, "") }
+
+        function begin(id, userName, pass)
+        {
+            beamId = BeamEasyTier.canonicalId(id); user = userName; password = pass
+            failure = ""; stopWhenIdle = false; waiting = true
+            idTimeout.stop()
+            open()
+            // Clear an earlier error / mark the new operation busy before refresh can notify us.
+            BeamEasyTier.connectId(beamId)
+            BeamEasyTier.active = true
+            if (waiting) { idTimeout.restart(); check() }
+        }
+
+        function finish(success)
+        {
+            waiting = false; idTimeout.stop()
+            password = ""
+            if (!success) {
+                // Never leave a network running for a computer that did not answer.
+                stopWhenIdle = true
+                check()
+            }
+        }
+
+        function check()
+        {
+            if (stopWhenIdle && !network.busy) {
+                stopWhenIdle = false
+                BeamEasyTier.stop()
+            }
+            if (!waiting || network.busy) return
+            if (network.error) {
+                failure = network.error
+                finish(false)
+            }
+            else if (network.running && network.ready && network.server_connected && plain(network.id) === plain(beamId)) {
+                var address = network.address, name = user, secret = password
+                finish(true)
+                close()
+                if (name !== "") {
+                    connectTo(address, name, secret)
+                }
+                else {
+                    // Known computer: poll it now; the card turns online and offers "Подключиться".
+                    ComputerManager.addNewHostManually(address)
+                }
+            }
+        }
+
+        onNetworkChanged: check()
+        onRejected: if (waiting) finish(false)
+        onClosed: {
+            if (waiting) finish(false)
+            password = ""
+            BeamEasyTier.active = false
+        }
+
+        Timer {
+            id: idTimeout
+            interval: 90000
+            onTriggered: {
+                if (idDialog.waiting) {
+                    idDialog.failure = qsTr("Компьютер с ID %1 не ответил. Проверьте ID и что на нём включена сеть в разделе «Интернет» панели Beam.").arg(idDialog.beamId)
+                    idDialog.finish(false)
+                }
+            }
+        }
+
+        ColumnLayout {
+            spacing: 10
+            RowLayout {
+                spacing: 10
+                visible: idDialog.waiting
+                BusyIndicator { running: idDialog.waiting; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
+                Label {
+                    Layout.maximumWidth: 420
+                    wrapMode: Text.Wrap
+                    text: idDialog.network.busy ? qsTr("Подтвердите запрос Windows: Beam создаёт сетевой адаптер для соединения через интернет.")
+                        : !idDialog.network.running || !idDialog.network.ready ? qsTr("Запускаем сеть Beam…")
+                        : !idDialog.network.server_connected ? qsTr("Ищем компьютер через общие узлы. Обычно это занимает до минуты.")
+                        : qsTr("Компьютер найден: %1").arg(idDialog.network.route)
+                }
+            }
+            Label {
+                visible: idDialog.failure !== ""
+                Layout.maximumWidth: 460
+                wrapMode: Text.Wrap
+                color: beamStyle.warning
+                text: idDialog.failure
+            }
+            Label {
+                Layout.maximumWidth: 460
+                wrapMode: Text.Wrap
+                font.pixelSize: 12
+                color: beamStyle.textSecondary
+                text: qsTr("ID — это адрес компьютера, а не пароль: дальше нужен вход пользователя Beam. Сеть работает, пока открыт клиент.")
             }
         }
     }

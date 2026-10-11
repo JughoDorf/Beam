@@ -143,13 +143,20 @@ SectionGroup /e "Сервер Beam ${SERVER_VERSION}" GrpServer
   SectionEnd
 SectionGroupEnd
 
-Section "Клиент Beam ${CLIENT_VERSION}" SecClient
-  SectionIn 1 3
-  AddSize 88000
-  !ifndef PREVIEW
-    Call InstallClient
-  !endif
-SectionEnd
+SectionGroup /e "Клиент Beam ${CLIENT_VERSION}" GrpClient
+  Section "Клиент" SecClient
+    SectionIn 1 3
+    AddSize 88000
+    !ifndef PREVIEW
+      Call InstallClient
+    !endif
+  SectionEnd
+  ; Only an option for the client installer, which carries the module itself.
+  Section "Подключение по ID через интернет" SecClientId
+    SectionIn 1 3
+    AddSize 35000
+  SectionEnd
+SectionGroupEnd
 
 Section "-Summary"
   !ifdef PREVIEW
@@ -173,8 +180,10 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "Сервер запускается при включении компьютера, ещё до входа в Windows."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGamepad} "Драйвер ViGEmBus: геймпады клиента работают на этом компьютере как Xbox 360 / DualShock 4."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecVirtual} "Драйвер SudoVDA: экран нужного разрешения и частоты на время сеанса, например для игр или без монитора."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Необязательный модуль интернет-соединения (около 34 МБ). Сеть включается в панели сервера → «Интернет»."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Необязательный модуль интернет-соединения (около 34 МБ): ID этого компьютера для подключения через интернет. Сеть включается в панели сервера → «Интернет»."
+  !insertmacro MUI_DESCRIPTION_TEXT ${GrpClient} "Программа Beam для подключения к другим компьютерам."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecClient} "Программа Beam для подключения к другим компьютерам: ярлыки в меню «Пуск» и на рабочем столе."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecClientId} "Модуль EasyTier для клиента (около 34 МБ): вход на компьютер по Beam ID через интернет, без настройки роутера. Сеть включается только при подключении по ID."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ------------------------------------------------------------------ setup
@@ -210,6 +219,9 @@ Function .onSelChange
     !insertmacro UnselectSection ${SecGamepad}
     !insertmacro UnselectSection ${SecVirtual}
     !insertmacro UnselectSection ${SecEasyTier}
+  ${EndIf}
+  ${IfNot} ${SectionIsSelected} ${SecClient}
+    !insertmacro UnselectSection ${SecClientId}
   ${EndIf}
 FunctionEnd
 
@@ -291,7 +303,12 @@ Function InstallClient
   SetCompress off
   File "/oname=$PLUGINSDIR\BeamClientSetup.exe" "${CLIENT_SETUP}"
   SetCompress auto
-  ExecWait '"$PLUGINSDIR\BeamClientSetup.exe" /S /D=$INSTDIR' $0
+  StrCpy $2 "/S"
+  ${IfNot} ${SectionIsSelected} ${SecClientId}
+    StrCpy $2 "$2 /NOEASYTIER"
+  ${EndIf}
+  ; /D must come last and unquoted.
+  ExecWait '"$PLUGINSDIR\BeamClientSetup.exe" $2 /D=$INSTDIR' $0
   Delete "$PLUGINSDIR\BeamClientSetup.exe"
   ${If} $0 == 0
     StrCpy $ClientDone 1

@@ -7,7 +7,9 @@
 
 namespace beam::easytier {
 struct SetupNode { std::string uri; bool reachable = false; double latency_ms = 0; };
-inline std::string ranked_nodes(std::vector<SetupNode> nodes) {
+// Reachable nodes, fastest first. An invitation carries up to three; an ID network has no
+// invitation, so its host keeps every reachable common node a client may also try.
+inline std::string ranked_nodes(std::vector<SetupNode> nodes, size_t limit = 3) {
   const auto latency = [](const SetupNode &node) {
     return std::isfinite(node.latency_ms) && node.latency_ms > 0 ? node.latency_ms : std::numeric_limits<double>::infinity();
   };
@@ -16,7 +18,7 @@ inline std::string ranked_nodes(std::vector<SetupNode> nodes) {
   std::vector<std::string> chosen;
   for (const auto &node : nodes) {
     if (!node.reachable || std::find(chosen.begin(), chosen.end(), node.uri) != chosen.end()) continue;
-    if (chosen.size() == 3) break;
+    if (chosen.size() == limit) break;
     chosen.push_back(node.uri);
     if (!result.empty()) result += ' ';
     result += node.uri;
@@ -33,6 +35,7 @@ struct SetupProgress {
 struct SetupInput {
   bool cancelled = false, checking = false, probe_failed = false, ready = false, runtime_failed = false, timed_out = false;
   std::vector<SetupNode> nodes;
+  size_t node_limit = 3;
 };
 inline SetupAction advance_setup(SetupProgress &progress, const SetupInput &input) {
   if (!progress.busy()) return SetupAction::none;
@@ -42,7 +45,7 @@ inline SetupAction advance_setup(SetupProgress &progress, const SetupInput &inpu
       progress.phase = SetupPhase::failed;
       progress.error = "Не удалось проверить узлы. Проверьте интернет и установку модуля, затем повторите.";
     } else if (!input.checking) {
-      progress.selected = ranked_nodes(input.nodes);
+      progress.selected = ranked_nodes(input.nodes, input.node_limit);
       if (progress.selected.empty()) {
         progress.phase = SetupPhase::failed;
         progress.error = "Доступные узлы не найдены. Проверьте интернет и повторите либо укажите свою ноду в дополнительных настройках.";

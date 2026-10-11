@@ -104,6 +104,12 @@ int main(int argc, char **argv) {
       check(changes && backend.state().value("ping").toString() == "5", "The open window follows status changes every two seconds");
       backend.setActive(false);
       check(!backend.active(), "Closing the EasyTier window stops status polling");
+      const auto stale = std::filesystem::path((root + "/status.json").toStdWString());
+      std::filesystem::last_write_time(stale, std::filesystem::file_time_type::clock::now() - std::chrono::seconds(20));
+      backend.setActive(true);
+      check(!backend.state().value("ready").toBool(), "Reopening cannot treat a cached old route as a fresh connection");
+      check(beam::easytier::status_observed(std::filesystem::path(root.toStdWString())), "The open interface requests fresh helper status");
+      backend.setActive(false);
       {
         QFile file(root + "/status.json"); check(file.open(QFile::WriteOnly), "Status fixture opens");
         file.write(R"({"ready":true,"peers":[]})");
@@ -113,6 +119,36 @@ int main(int argc, char **argv) {
       check(!changes && backend.state().value("ping").toString() == "5", "No status reads after the window closed");
       QObject::disconnect(counter);
     }
+    // Beam ID: typed IDs are recognised, addresses are not; nothing starts without the module.
+    for (const auto &id : {"482 913 557", "482-913-557", " 482913557 ", "482913557:47000"})
+      check(backend.isBeamId(id), "A typed Beam ID is recognised");
+    for (const auto &address : {"192.168.1.10", "10.200.122.1:49000", "beam.local", "48291355", "082 913 557", "482913557:80"})
+      check(!backend.isBeamId(address), "Addresses and malformed IDs are not taken for a Beam ID");
+    check(backend.idForAddress("10.200.122.1").isEmpty(), "No Beam ID is remembered before connecting");
+    check(backend.canonicalId(" 482-913-557:49000 ") == "482 913 557" &&
+          backend.canonicalId("482913557:47000") == "482 913 557:47000" && backend.canonicalId("bad").isEmpty(),
+          "Default-port and differently grouped IDs match the canonical network status");
+    const auto before = contents(profile);
+    backend.connectId("482 913 557");
+    check(backend.state().value("error").toString().contains("EasyTier") && !backend.state().value("busy").toBool() &&
+          contents(profile) == before && backend.idForAddress("10.200.122.1").isEmpty(),
+          "Without the module an ID connection explains it and changes nothing");
+    {
+      beam::easytier::Profile shared; shared.id = "482913557"; shared.server = false; shared.listen = 0; shared.rpc = 18888;
+      shared.peers = "tcp://node.example:11010";
+      beam::easytier::derive_identity(shared);
+      QFile file(profile); check(file.open(QFile::WriteOnly), "ID profile fixture opens");
+      file.write(QByteArray::fromStdString(beam::easytier::serialize(shared))); file.close();
+      backend.refresh();
+      check(backend.state().value("id") == "482 913 557" && backend.state().value("address") == "10.200.122.1:49000",
+            "An ID profile shows the ID and the host address derived from it");
+      check(!backend.state().contains("secret") && !backend.state().contains("network"), "QML state of an ID network excludes the key");
+    }
+    {
+      QSettings settings; settings.beginGroup("beamIds"); settings.setValue("10.200.122.1", "482 913 557");
+    }
+    check(backend.idForAddress("10.200.122.1") == "482 913 557" && backend.idForAddress("10.200.122.2").isEmpty(),
+          "An offline card finds the remembered ID of its own address only");
 #endif
     backend.start();
     QElapsedTimer wait; wait.start();
