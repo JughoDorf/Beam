@@ -82,7 +82,15 @@ int wmain(int argc, wchar_t **argv) {
       JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits {}; limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
       check(SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof limits));
       child.value = spawn(fs::path(self), L"--child", job.value);
-      check(GetPriorityClass(child.value) != BELOW_NORMAL_PRIORITY_CLASS);
+      // CreateProcess without a priority flag follows Windows defaults: children
+      // inherit IDLE/BELOW_NORMAL parents, otherwise use NORMAL. Hosted CI may
+      // itself run at BELOW_NORMAL; that must not be mistaken for an explicit
+      // helper downgrade. Production spawn() intentionally uses the OS default.
+      const DWORD parent_priority = GetPriorityClass(GetCurrentProcess());
+      check(parent_priority != 0);
+      const DWORD expected_priority = parent_priority == IDLE_PRIORITY_CLASS || parent_priority == BELOW_NORMAL_PRIORITY_CLASS
+        ? parent_priority : NORMAL_PRIORITY_CLASS;
+      check(GetPriorityClass(child.value) == expected_priority);
       Handle background(spawn(fs::path(self), L"--child", job.value, nullptr, BELOW_NORMAL_PRIORITY_CLASS));
       check(GetPriorityClass(background.value) == BELOW_NORMAL_PRIORITY_CLASS);
       check(WaitForSingleObject(child.value, 100) == WAIT_TIMEOUT);
