@@ -8,6 +8,7 @@
 
 QString Path::s_CacheDir;
 QString Path::s_LogDir;
+QString Path::s_DiagnosticDir;
 QString Path::s_BoxArtCacheDir;
 QString Path::s_QmlCacheDir;
 
@@ -15,6 +16,11 @@ QString Path::getLogDir()
 {
     Q_ASSERT(!s_LogDir.isEmpty());
     return s_LogDir;
+}
+
+QString Path::getDiagnosticDir()
+{
+    return s_DiagnosticDir;
 }
 
 QString Path::getBoxArtCacheDir()
@@ -104,6 +110,9 @@ QString Path::getDataFilePath(QString fileName)
 
 void Path::initialize(bool portable)
 {
+    const QString diagnosticBase = portable ? QDir::currentPath() :
+        QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    s_DiagnosticDir = diagnosticBase.isEmpty() ? QString() : QDir(diagnosticBase).filePath("diagnostics");
     if (portable) {
         s_LogDir = QDir::currentPath();
         s_BoxArtCacheDir = QDir::currentPath() + "/boxart";

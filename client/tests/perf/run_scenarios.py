@@ -26,7 +26,7 @@ SERVER_CONF = ('sunshine_name = Beam-perf-fixture\nport = 47000\nmoonlight_compa
                'upnp = disabled\ndd_configuration_option = disabled\nvirtual_display_primary = disabled\n'
                'virtual_display_only = disabled\nenable_discovery = disabled\nsystem_tray = disabled\n'
                'keyboard = disabled\nmouse = disabled\ncontroller = disabled\n')
-CLIENT_INI = ('[General]\nmdns=false\nbeamviewonly=true\nbeamclipboard=false\n\n'
+CLIENT_INI = ('[General]\nmdns=false\nbeamviewonly=true\nbeamclipboard=false\nbeamstartaudio=false\n\n'
               '[beamupdates]\nautomatic=false\n')
 
 
@@ -221,7 +221,7 @@ def wait_for_session(f, process, count=1, timeout=40):
     return False
 
 
-def stream(f, duration):
+def stream(f, duration, timeline=None):
     """C4: 720p60 view-only loopback session, menu closed."""
     try:
         server = f.start_server('stream')
@@ -229,14 +229,23 @@ def stream(f, duration):
         assert wait_for_session(f, client), 'Stream did not start'
         time.sleep(8)
         probe = rp.Probe(dict(client=client.pid, server=server.pid)).start()
-        time.sleep(duration)
+        deadline = time.monotonic() + duration
+        while time.monotonic() < deadline and client.poll() is None and server.poll() is None:
+            time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
         result = probe.stop()
-        alive = client.poll() is None
+        alive = client.poll() is None and server.poll() is None
+        if timeline:
+            # Read-only samples have no accounts, certificate material or frame images.
+            rows = {label: [dict(row, t=row['t'] - values[0]['t']) for row in values]
+                    for label, values in probe.samples.items() if values}
+            Path(timeline).write_text(json.dumps(dict(stream_settings=f.stream_settings, samples=rows)), encoding='utf-8')
+            result['timeline_path'] = str(Path(timeline).resolve())
         f.close(client)
         log = (f.dir / 'server-stream.log').read_text(encoding='utf-8', errors='replace')
         fps = [float(x) for x in re.findall(r'Beam: stream to .*?: ([0-9.]+) fps', log)]
         result.update(stream_alive=alive, server_fps_samples=fps[-max(1, duration // 5):],
-                      stream_settings=f.stream_settings)
+                      stream_settings=f.stream_settings, requested_duration_s=duration,
+                      client_exit_code=client.returncode, server_exit_code=server.returncode)
         return result
     finally:
         f.stop_all()
@@ -329,12 +338,17 @@ def main():
     parser.add_argument('--runs', type=int, default=5)
     parser.add_argument('--requests', type=int, default=100)
     parser.add_argument('--out')
+    parser.add_argument('--timeline', help='Full resource series for a stream comparison (JSON, once per second)')
     parser.add_argument('--fps', type=int, choices=[30,60,90,120,144,165,240], default=60)
     parser.add_argument('--resolution', choices=['720','1080'], default='720')
     parser.add_argument('--bitrate', type=int, default=10000)
     parser.add_argument('--codec', choices=['h264','hevc','av1'])
     parser.add_argument('scenario', choices=['prepare', 'idle', 'frames', 'stream', 'connect', 'serverinfo'])
     args = parser.parse_args()
+    if not 1 <= args.duration <= 7200:
+        parser.error('--duration must be between 1 and 7200 seconds')
+    if args.timeline and args.scenario != 'stream':
+        parser.error('--timeline is only supported by the stream scenario')
     if not 500 <= args.bitrate <= 500000:
         parser.error('--bitrate must be between 500 and 500000 Kbit/s')
     f = Fixture(args.root, args.variant, args.fps, args.resolution, args.bitrate, args.codec)
@@ -342,7 +356,7 @@ def main():
         'prepare': lambda: prepare(f),
         'idle': lambda: idle(f, args.duration),
         'frames': lambda: idle(f, args.duration, frames=True),
-        'stream': lambda: stream(f, args.duration),
+        'stream': lambda: stream(f, args.duration, args.timeline),
         'connect': lambda: connect(f, args.runs),
         'serverinfo': lambda: serverinfo(f, args.requests),
     }[args.scenario]()

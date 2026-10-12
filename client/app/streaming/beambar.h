@@ -6,6 +6,7 @@
 #include <QVector>
 
 #include "SDL_compat.h"
+class QFontMetrics;
 
 // Beam: session controls composited over the video, without another window.
 // It only draws into SDL surfaces and hit-tests them; Session decides when they
@@ -63,6 +64,8 @@ public:
         ActionControlMenu = -17,
         ActionMediaMenu = -18,
         ActionSwapPip = -19,
+        ActionDiagnosticsMenu = -20,
+        ActionSaveDiagnostics = -21,
     };
 
     BeamBar();
@@ -100,6 +103,7 @@ private:
     // Hover redraws reuse what does not change: the logo tile and the panels with their shadows.
     const QImage& tileImage(int size);
     const QImage& panelImage(int width, int height, int radius, int shadow, float scale);
+    QString elidedLabel(const QFontMetrics& metrics, const QString& fontKey, const QString& text, int width);
 
     QString m_FontFamily;
     bool m_FontLoaded = false;
@@ -107,6 +111,8 @@ private:
     QImage m_Tile;
     struct Panel { int width, height, radius, shadow; float scale; QImage image; };
     QVector<Panel> m_Panels;
+    struct Label { QString fontKey, text, value; int width; };
+    QVector<Label> m_Labels;
     int m_LastLauncherSize = 0;
     bool m_LastLauncherHovered = false;
 };

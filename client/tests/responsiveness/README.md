@@ -28,8 +28,11 @@ production `app/gui` directory and supports `QT_QPA_PLATFORM=offscreen`.
   Only the font provider is substituted; no window, network or remote input is
   created. This measures CPU menu rendering, not stream FPS or WAN latency.
   Also checks that the closed launcher loads no menu font and can retain its
-  texture until hover, size or expansion changes. Session forces an upload after
+  texture until hover, size or expansion changes. Also checks separate clickable
+  diagnostics rows and the 480×360 fallback within the window. Session forces an upload after
   renderer recreation and window resize; hiding/showing restores the image.
+  `--layout-only` runs geometry/hit-testing separately from the hardware timing
+  benchmark; the default benchmark retains its strict timing limits.
 
 Hardware acceptance still requires a server with several physical monitors.
 Connect, select 2 → 3 → 1 quickly, and verify the final image is monitor 1 without
@@ -42,3 +45,12 @@ encoding, transport, decoding and pacing remain governed by the existing baselin
 * `decoder_cache.cpp`: remembered decoder/audio probe policy (fingerprint invalidation,
   no stored failures, damaged entries, bounded storage, audio endpoint keys). Plain
   `cl /std:c++17 /EHsc /W4`, also run in CI.
+
+* `diagnostics.cpp`: bounded two-minute history, separate network/pacing/decode/host/
+  render/event clues, static desktop and unknown data, startup/cooldown/report cap.
+  Simulates 24 hours with no allocation or resource growth.
+* `diagnostic_report.pro`: production mailbox/worker with concurrent publication,
+  stale/null data, event handling versus idle wait, private temporary output,
+  atomic JSON writes, retention and unrelated-file preservation. No live session.
+  Reports contain interval averages and clues; these tests do not prove the cause
+  of a user's stutter or replace real LAN/Wi-Fi and GPU measurements.

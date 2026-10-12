@@ -1,0 +1,85 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+/** Read-only interval diagnostics. Low FPS alone is not a fault: a static desktop
+ * may supply very few frames. Percentages describe video frames, not UDP packets. */
+namespace BeamDiagnostics {
+struct VideoWindow {
+    double durationMs = 0;
+    double receivedFps = 0, decodedFps = 0, renderedFps = 0;
+    double networkDropPercent = 0, pacingDropPercent = 0;
+    double decodeMs = 0, queueMs = 0, renderMs = 0;
+    double hostMeanMs = 0, hostMaxMs = 0;
+    uint32_t targetFps = 0, decodedFrames = 0, hostLatencyFrames = 0;
+    uint32_t rttMs = 0, rttVarianceMs = 0;
+};
+struct Resources {
+    bool cpuAvailable = false, memoryAvailable = false;
+    double cpuOneCorePercent = 0;
+    uint64_t privateBytes = 0, workingSetBytes = 0;
+};
+enum Flag : uint32_t {
+    NetworkFramesLost = 1, PacingFramesDropped = 2, SlowDecode = 4,
+    LongQueue = 8, SlowHost = 16, SlowRender = 32, SlowEvent = 64
+};
+struct Sample {
+    uint64_t elapsedMs = 0;
+    uint32_t videoAgeMs = 0, maxEventMs = 0, flags = 0;
+    bool hasVideo = false, hasVideoAge = false;
+    VideoWindow video;
+    Resources resources;
+};
+
+class History {
+public:
+    static constexpr size_t Capacity = 120;
+    static constexpr uint64_t RetentionMs = 120000;
+    static constexpr unsigned MaxAutomaticReports = 6;
+
+    void push(Sample sample) {
+        while (m_Count && sample.elapsedMs - at(0).elapsedMs > RetentionMs) {
+            m_First = (m_First + 1) % Capacity; --m_Count;
+        }
+        sample.flags = classify(sample);
+        if (m_Count == Capacity) { m_First = (m_First + 1) % Capacity; --m_Count; }
+        m_Samples[(m_First + m_Count++) % Capacity] = sample;
+    }
+    size_t size() const { return m_Count; }
+    const Sample& at(size_t index) const { return m_Samples[(m_First + index) % Capacity]; }
+
+    /** Capture at most six automatic incidents, at least 30 seconds apart.
+     * Five seconds of startup are excluded; manual/final reports remain available. */
+    bool automaticReportDue() {
+        if (!m_Count) return false;
+        const auto& last = at(m_Count - 1);
+        if (!last.flags || last.elapsedMs < 5000 || m_AutomaticReports >= MaxAutomaticReports ||
+            (m_AutomaticReports && last.elapsedMs - m_LastReportMs < 30000)) return false;
+        ++m_AutomaticReports; m_LastReportMs = last.elapsedMs; return true;
+    }
+    unsigned automaticReports() const { return m_AutomaticReports; }
+
+    static uint32_t classify(const Sample& s) {
+        uint32_t flags = s.maxEventMs >= 100 ? SlowEvent : 0;
+        if (!s.hasVideo) return flags;
+        const auto& v = s.video;
+        if (v.networkDropPercent >= 2) flags |= NetworkFramesLost;
+        if (v.pacingDropPercent >= 2) flags |= PacingFramesDropped;
+        if (!v.targetFps) return flags;
+        const double budgetMs = 1000.0 / v.targetFps;
+        if (v.decodedFrames >= 10 && v.decodeMs > budgetMs) flags |= SlowDecode;
+        if (v.queueMs > 50) flags |= LongQueue;
+        if (v.hostLatencyFrames >= 5 && v.hostMaxMs > (std::max)(50.0, 4 * budgetMs)) flags |= SlowHost;
+        if (v.renderMs > (std::max)(35.0, 2 * budgetMs)) flags |= SlowRender;
+        return flags;
+    }
+private:
+    std::array<Sample, Capacity> m_Samples{};
+    size_t m_First = 0, m_Count = 0;
+    uint64_t m_LastReportMs = 0;
+    unsigned m_AutomaticReports = 0;
+};
+}

@@ -198,6 +198,7 @@ SOURCES += \
     streaming/input/mouse.cpp \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
+    streaming/beamdiagnosticreport.cpp \
     streaming/beambar.cpp \
     streaming/pipwindow.cpp \
     streaming/beamdecodercachestore.cpp \
@@ -240,6 +241,8 @@ HEADERS += \
     settings/streamingpreferences.h \
     streaming/input/input.h \
     streaming/session.h \
+    streaming/beamdiagnostics.h \
+    streaming/beamdiagnosticreport.h \
     streaming/beambar.h \
     streaming/pipwindow.h \
     streaming/beamdecodercache.h \

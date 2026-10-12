@@ -7,6 +7,16 @@ data=json.loads((Path(__file__).with_name('baseline_sources.json')).read_text())
 pipeline=json.loads((Path(__file__).with_name('pipeline_sources.json')).read_text())
 for entry in pipeline['files']:
     source=(C.parent/entry['path']).read_text(encoding='utf-8')
+    if entry['path']=='client/app/streaming/video/ffmpeg.cpp':
+        # A read-only observer at the existing stats boundary; no decoder/queue changes.
+        observer='''
+        // Beam read-only diagnostics: publish only at the existing statistics boundary.
+        Session::get()->beamRecordVideoStats(m_ActiveWndVideoStats, m_StreamFps,
+                                            m_GlobalVideoStats.lastRtt, m_GlobalVideoStats.lastRttVariance);
+'''
+        assert source.count(observer)==1
+        assert 'addVideoStats(m_ActiveWndVideoStats, m_GlobalVideoStats);\n'+observer in source
+        source=source.replace(observer,'')
     if entry['path']=='server/src/platform/windows/audio.cpp':
         # The only permitted edit is an opt-in dispatch to a separate process backend.
         # Still verify every byte of the original endpoint implementation against Apollo.
@@ -25,7 +35,7 @@ for entry in pipeline['files']:
         source=source.replace(include,'').replace(dispatch,
             '    std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {')
     assert digest(source)==entry['sha256'],entry['path']
-print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'original implementations; optional audio dispatch verified separately')
+print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'original implementations; optional audio dispatch and read-only stats observer verified separately')
 for entry in pipeline['regions']:
     text=(C.parent/entry['path']).read_text(encoding='utf-8')
     a=-1

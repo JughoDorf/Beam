@@ -243,6 +243,9 @@ def summarize(rows):
     return dict(
         samples=len(rows), cpu_core_pct_mean=statistics.fmean(cpu), cpu_core_pct_median=statistics.median(cpu),
         cpu_core_pct_p95=_pct(cpu, .95), mcycles_per_s_mean=statistics.fmean(r['mcycles_per_s'] for r in rows),
+        cpu_core_pct_p99=_pct(cpu, .99), duration_s=rows[-1]['t'] - rows[0]['t'],
+        private_mb_start=rows[0]['private_mb'], private_mb_end=rows[-1]['private_mb'],
+        private_mb_delta=rows[-1]['private_mb'] - rows[0]['private_mb'],
         ctx_per_s_mean=statistics.fmean(r['ctx_per_s'] for r in rows),
         ws_mb_median=statistics.median(r['ws_mb'] for r in rows), private_mb_max=max(r['private_mb'] for r in rows),
         peak_ws_mb=max(r['peak_ws_mb'] for r in rows), handles_max=max(r['handles'] for r in rows),

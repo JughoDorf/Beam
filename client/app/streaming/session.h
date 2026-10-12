@@ -24,6 +24,7 @@
 #include "pipwindow.h"
 #include "pipswap.h"
 #include "pipmode.h"
+#include "beamdiagnosticreport.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -139,6 +140,9 @@ public:
     {
         return m_OverlayManager;
     }
+
+    // Read-only: called at the decoder's existing one-second statistics boundary.
+    void beamRecordVideoStats(const VIDEO_STATS& stats, int fps, uint32_t rtt, uint32_t variance);
 
     void flushWindowEvents();
 
@@ -356,8 +360,9 @@ private:
     bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
-    enum class BeamMenu { Root, Displays, Windows, Pip };
+    enum class BeamMenu { Root, Displays, Windows, Pip, Diagnostics };
     BeamMenu m_BeamMenu = BeamMenu::Root;
+    BeamDiagnosticReport m_BeamDiagnostics;
     std::unique_ptr<BeamPipWindow> m_BeamPip;
     // Remembered test-decoder results (null when disabled); verified once against the stream decoder
     std::unique_ptr<BeamDecoderCache> m_BeamDecoderCache;

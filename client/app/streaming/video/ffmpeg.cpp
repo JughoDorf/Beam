@@ -2135,6 +2135,10 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         // Accumulate these values into the global stats
         addVideoStats(m_ActiveWndVideoStats, m_GlobalVideoStats);
 
+        // Beam read-only diagnostics: publish only at the existing statistics boundary.
+        Session::get()->beamRecordVideoStats(m_ActiveWndVideoStats, m_StreamFps,
+                                            m_GlobalVideoStats.lastRtt, m_GlobalVideoStats.lastRttVariance);
+
         // Move this window into the last window slot and clear it for next window
         SDL_memcpy(&m_LastWndVideoStats, &m_ActiveWndVideoStats, sizeof(m_ActiveWndVideoStats));
         SDL_zero(m_ActiveWndVideoStats);

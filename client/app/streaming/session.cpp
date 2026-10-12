@@ -742,6 +742,34 @@ void Session::beamApplyStreamSize()
                 m_App.beamRefresh, m_App.beamVirtual, m_StreamConfig.fps);
 }
 
+void Session::beamRecordVideoStats(const VIDEO_STATS& s, int fps, uint32_t rtt, uint32_t variance)
+{
+    BeamDiagnostics::VideoWindow window;
+    const uint64_t now = LiGetMicroseconds();
+    if (!s.measurementStartUs || now <= s.measurementStartUs) return;
+    window.durationMs = double(now - s.measurementStartUs) / 1000.0;
+    const double seconds = window.durationMs / 1000.0;
+    window.receivedFps = s.receivedFrames / seconds;
+    window.decodedFps = s.decodedFrames / seconds;
+    window.renderedFps = s.renderedFrames / seconds;
+    window.targetFps = fps > 0 ? uint32_t(fps) : 0;
+    window.decodedFrames = s.decodedFrames;
+    if (s.totalFrames) window.networkDropPercent = 100.0 * s.networkDroppedFrames / s.totalFrames;
+    if (s.decodedFrames) {
+        window.pacingDropPercent = 100.0 * s.pacerDroppedFrames / s.decodedFrames;
+        window.decodeMs = double(s.totalDecodeTimeUs) / 1000.0 / s.decodedFrames;
+    }
+    if (s.renderedFrames) {
+        window.queueMs = double(s.totalPacerTimeUs) / 1000.0 / s.renderedFrames;
+        window.renderMs = double(s.totalRenderTimeUs) / 1000.0 / s.renderedFrames;
+    }
+    window.hostLatencyFrames = s.framesWithHostProcessingLatency;
+    if (s.framesWithHostProcessingLatency) window.hostMeanMs = double(s.totalHostProcessingLatency) / 10.0 / s.framesWithHostProcessingLatency;
+    window.hostMaxMs = double(s.maxHostProcessingLatency) / 10.0;
+    window.rttMs = rtt; window.rttVarianceMs = variance;
+    m_BeamDiagnostics.publish(window, SDL_GetTicks());
+}
+
 // Beam: this screen is streamed from now on; its stream size is in m_StreamConfig
 void Session::beamSetTarget(const NvApp& display)
 {
@@ -1254,6 +1282,12 @@ void Session::beamRenderBar(bool force)
     // Rows of the open submenu: a side panel next to its row, or (in small windows)
     // the whole menu with a back row.
     QVector<BeamBar::Button> sub;
+    if (m_BeamMenu == BeamMenu::Diagnostics) {
+        sub.append(make(BeamBar::ActionStats, "Статистика на экране", BeamBar::IconStats));
+        sub.last().active = m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
+        sub.last().shortcut = "Ctrl+Alt+Shift+S";
+        sub.append(make(BeamBar::ActionSaveDiagnostics, "Сохранить отчёт", BeamBar::IconStats));
+    }
     if (m_BeamMenu == BeamMenu::Displays || m_BeamMenu == BeamMenu::Windows || m_BeamMenu == BeamMenu::Pip) {
         const bool pip = m_BeamMenu == BeamMenu::Pip;
         if (m_BeamMenu == BeamMenu::Windows) sub.append(make(BeamBar::ActionMenuBack, "Экраны", BeamBar::IconBack));
@@ -1326,9 +1360,9 @@ void Session::beamRenderBar(bool force)
                             m_BeamViewOnly ? BeamBar::IconViewOnly : BeamBar::IconControl));
         buttons.last().active = m_BeamViewOnly; buttons.last().enabled = control;
         buttons.last().shortcut = "Ctrl+Alt+Shift+O";
-        buttons.append(make(BeamBar::ActionStats, "Статистика", BeamBar::IconStats));
-        buttons.last().active = m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
-        buttons.last().shortcut = "Ctrl+Alt+Shift+S";
+        buttons.append(make(BeamBar::ActionDiagnosticsMenu, "Диагностика", BeamBar::IconStats));
+        buttons.last().submenu = true;
+        buttons.last().open = side && m_BeamMenu == BeamMenu::Diagnostics;
         buttons.append(make(BeamBar::ActionDisconnect, "Отключиться", BeamBar::IconDisconnect));
         buttons.last().danger = true; buttons.last().separator = true;
         for (auto row : sub) { row.panel = 1; buttons.append(row); }
@@ -1369,6 +1403,7 @@ void Session::beamHoverSubmenu(int index)
         if (row.submenu && row.panel == 0 && row.enabled && !row.open) {
             if (row.action == BeamBar::ActionDisplaysMenu) m_BeamMenu = BeamMenu::Displays;
             else if (row.action == BeamBar::ActionPipMenu) m_BeamMenu = BeamMenu::Pip;
+            else if (row.action == BeamBar::ActionDiagnosticsMenu) m_BeamMenu = BeamMenu::Diagnostics;
         }
     }
     beamRenderBar(); // also redraws the hover highlight
@@ -1386,6 +1421,10 @@ void Session::beamBarActivate(int index)
     case BeamBar::ActionDisplaysMenu: m_BeamMenu = BeamMenu::Displays; break;
     case BeamBar::ActionWindowMenu: m_BeamMenu = BeamMenu::Windows; break;
     case BeamBar::ActionPipMenu: m_BeamMenu = BeamMenu::Pip; break;
+    case BeamBar::ActionDiagnosticsMenu: m_BeamMenu = BeamMenu::Diagnostics; break;
+    case BeamBar::ActionSaveDiagnostics:
+        beamShowMessage(m_BeamDiagnostics.save("manual") ? QString("Отчёт сохраняется: %1").arg(BeamDiagnosticReport::directory()) : QString("Отчёт пока недоступен. Попробуйте через несколько секунд"), 7000);
+        beamHideBar(); return;
     case BeamBar::ActionSwapPip:
         if (m_BeamPip) m_BeamPip->requestSwap(); beamHideBar(false); return;
     case BeamBar::ActionOpenPip:
@@ -1690,7 +1729,8 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
             if ((key == SDL_SCANCODE_ESCAPE || key == SDL_SCANCODE_LEFT) && m_BeamMenu != BeamMenu::Root) {
                 const bool windows = m_BeamMenu == BeamMenu::Windows;
                 const int parent = windows ? BeamBar::ActionWindowMenu
-                    : m_BeamMenu == BeamMenu::Pip ? BeamBar::ActionPipMenu : BeamBar::ActionDisplaysMenu;
+                    : m_BeamMenu == BeamMenu::Pip ? BeamBar::ActionPipMenu
+                    : m_BeamMenu == BeamMenu::Diagnostics ? BeamBar::ActionDiagnosticsMenu : BeamBar::ActionDisplaysMenu;
                 m_BeamMenu = windows ? BeamMenu::Displays : BeamMenu::Root;
                 m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
                 m_BeamBarFocusAction = windows ? BeamBarFocusSide : parent;
@@ -3232,6 +3272,8 @@ void Session::exec()
 
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
+    m_BeamDiagnostics.start(m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps,
+                            m_StreamConfig.bitrate, m_BeamAuxiliaryWindow);
 
     // Beam: once the picture is up, say how to reach the screen switcher
     SDL_AddTimer(1500, [](Uint32, void* generation) -> Uint32 {
@@ -3252,8 +3294,11 @@ void Session::exec()
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
     for (;;) {
+        m_BeamDiagnostics.poll(SDL_GetTicks());
+        m_BeamDiagnostics.eventStarted(SDL_GetTicks());
         beamPollClipboard();
         beamPollPip();
+        m_BeamDiagnostics.eventFinished(SDL_GetTicks());
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
@@ -3286,6 +3331,7 @@ void Session::exec()
         }
 #endif
         // Beam: while the stream reconnects for another screen there is no connection
+        m_BeamDiagnostics.eventStarted(SDL_GetTicks());
         // to send input to, and the screen switcher waits too
         if (m_BeamRestreamThread != nullptr) {
             switch (event.type) {
@@ -3729,6 +3775,8 @@ DispatchDeferredCleanup:
     StreamUtils::exitAsyncLoggingMode();
 
     // Beam: close the screen switcher
+    m_BeamDiagnostics.poll(SDL_GetTicks());
+    m_BeamDiagnostics.save("finished");
     beamHideBar(false);
     delete m_BeamBar;
     m_BeamBar = nullptr;

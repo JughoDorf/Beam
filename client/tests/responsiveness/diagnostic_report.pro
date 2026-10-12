@@ -1,0 +1,11 @@
+QT = core
+CONFIG += console c++17
+CONFIG -= app_bundle
+TARGET = beam-diagnostic-report-test
+CLIENT = $$clean_path($$PWD/../..)
+INCLUDEPATH += $$CLIENT/app $$CLIENT/libs/windows/include/x64 $$CLIENT/libs/windows/include/x64/SDL2
+LIBS += -L$$CLIENT/libs/windows/lib/x64 -lSDL2
+SOURCES += diagnostic_report.cpp $$CLIENT/app/streaming/beamdiagnosticreport.cpp
+SOURCES += $$CLIENT/app/path.cpp
+HEADERS += $$CLIENT/app/streaming/beamdiagnosticreport.h $$CLIENT/app/streaming/beamdiagnostics.h
+QMAKE_CXXFLAGS += -utf-8

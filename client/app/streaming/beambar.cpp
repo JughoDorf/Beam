@@ -280,6 +280,21 @@ bool BeamBar::sidePanelFits(float scale, int windowWidth, int windowHeight, SDL_
     return beside && 2 * m.pad + rows * (m.row + m.separator) <= windowHeight;
 }
 
+QString BeamBar::elidedLabel(const QFontMetrics& metrics, const QString& fontKey, const QString& text, int width)
+{
+    // Hover changes the highlight, not the text layout. Keep a small FIFO cache
+    // keyed by the complete font, available width and text; resizing/DPI/labels
+    // cannot reuse an obsolete result. Unusually long remote labels bypass it.
+    for (const auto& label : m_Labels)
+        if (label.width == width && label.fontKey == fontKey && label.text == text) return label.value;
+    const QString value = metrics.elidedText(text, Qt::ElideRight, width);
+    if (text.size() <= 256) {
+        if (m_Labels.size() == 64) m_Labels.removeFirst();
+        m_Labels.append({fontKey, text, value, width});
+    }
+    return value;
+}
+
 SDL_Surface* BeamBar::renderMenu(QVector<Button>& buttons, int hoverIndex, float scale,
                                  int windowWidth, int windowHeight, SDL_Point button, int buttonSize,
                                  const QString& caption, const QString& hint, int& scrollRow,
@@ -387,6 +402,7 @@ SDL_Surface* BeamBar::renderMenu(QVector<Button>& buttons, int hoverIndex, float
         QFont labelFont(family); labelFont.setPixelSize(px(15 * m.s)); labelFont.setWeight(QFont::DemiBold);
         QFont smallFont(family); smallFont.setPixelSize(px(12.5f * m.s)); smallFont.setWeight(QFont::Normal);
         const QFontMetrics labelMetrics(labelFont), smallMetrics(smallFont);
+        const QString labelKey = labelFont.key(), smallKey = smallFont.key();
 
         p.drawImage(menu.topLeft() - QPoint(m.shadow, m.shadow), panelImage(menu.width(), menu.height(), m.radius, m.shadow, m.s));
         if (!sidePanel.isNull())
@@ -397,7 +413,7 @@ SDL_Surface* BeamBar::renderMenu(QVector<Button>& buttons, int hoverIndex, float
         const QRect headerText(menu.left() + m.iconX, menu.top(), menu.width() - 2 * m.iconX, m.header);
         const int hintW = hint.isEmpty() ? 0 : smallMetrics.horizontalAdvance(hint);
         p.drawText(headerText.adjusted(0, 0, -(hintW ? hintW + m.gap : 0), 0), Qt::AlignLeft | Qt::AlignVCenter,
-                   smallMetrics.elidedText(caption, Qt::ElideRight, headerText.width() - (hintW ? hintW + m.gap : 0)));
+                   elidedLabel(smallMetrics, smallKey, caption, headerText.width() - (hintW ? hintW + m.gap : 0)));
         if (hintW && hintW < headerText.width() / 2) p.drawText(headerText, Qt::AlignRight | Qt::AlignVCenter, hint);
         p.setPen(QPen(kSeparator, 1));
         p.drawLine(QPointF(menu.left() + m.pad, menu.top() + m.header - 0.5), QPointF(menu.right() - m.pad, menu.top() + m.header - 0.5));
@@ -449,7 +465,7 @@ SDL_Surface* BeamBar::renderMenu(QVector<Button>& buttons, int hoverIndex, float
             }
             p.setFont(labelFont); p.setPen(color);
             const QRect text(r.left() + m.textX - m.pad, r.top(), SDL_max(0, labelRight - (r.left() + m.textX - m.pad)), r.height());
-            p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, labelMetrics.elidedText(b.label, Qt::ElideRight, text.width()));
+            p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, elidedLabel(labelMetrics, labelKey, b.label, text.width()));
         }
         // Scroll position of a menu taller than the window.
         if (scrollRow > 0 || visibleEnd < menuRows.size()) {
