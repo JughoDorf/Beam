@@ -75,7 +75,6 @@ import android.view.View.OnTouchListener;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -248,6 +247,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         streamView.setOnGenericMotionListener(this);
         streamView.setOnKeyListener(this);
         streamView.setInputCallbacks(this);
+        ((com.limelight.beam.BeamStreamView) streamView).setKeyboardCallbacks(event -> {
+            if (!connected || conn == null) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) return handleKeyDown(event);
+            if (event.getAction() == KeyEvent.ACTION_UP) return handleKeyUp(event);
+            return handleKeyMultiple(event);
+        });
 
         // Listen for touch events on the background touch view to enable trackpad mode
         // to work on areas outside of the StreamView itself. We use a separate View
@@ -549,7 +554,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                         if (prefConfig.stretchVideo) streamView.getHolder().setFixedSize(prefConfig.width, prefConfig.height); else streamView.getHolder().setSizeFromLayout();
                         streamView.requestLayout();
                     }
-                    public void keyboard() { toggleKeyboard(); }
+                    public void keyboard() { ((com.limelight.beam.BeamStreamView) streamView).showKeyboard(); }
                     public void sound(boolean on) { if (beamAudio != null) beamAudio.setMuted(!on); }
                     public boolean soundOn() { return beamAudio != null ? !beamAudio.muted() : com.limelight.beam.BeamProfiles.startAudio(Game.this, beamProfileUuid()); }
                     public boolean statisticsShown() { return prefConfig.enablePerfOverlay; }
@@ -1126,6 +1131,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     protected void onStop() {
+        if (streamView instanceof com.limelight.beam.BeamStreamView)
+            ((com.limelight.beam.BeamStreamView) streamView).hideKeyboard();
         beamNextSession = null;
         if (beamOverlay != null) beamOverlay.close();
         super.onStop();
@@ -1564,8 +1571,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     @Override
     public void toggleKeyboard() {
         LimeLog.info("Toggling keyboard overlay");
-        InputMethodManager inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        inputManager.toggleSoftInput(0, 0);
+        ((com.limelight.beam.BeamStreamView) streamView).toggleKeyboard();
     }
 
     private byte getLiTouchTypeFromEvent(MotionEvent event) {

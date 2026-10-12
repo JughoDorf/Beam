@@ -38,7 +38,7 @@
           <td>
             <b>{{ user.name }}</b>
             <span v-if="!user.enabled" class="badge text-bg-secondary ms-2">отключён</span>
-            <span v-if="user.silent" class="badge beam-soft ms-2" title="Без уведомлений о подключении и отключении">тихий</span>
+            <span v-if="user.silent" class="badge beam-soft ms-2" title="Без уведомлений о сопряжении, подключении и отключении">тихий</span>
           </td>
           <td data-label="Права">{{ user.control ? 'Управление' : 'Только просмотр' }}</td>
           <td data-label="Экраны">{{ screensText(user) }}</td>
@@ -111,7 +111,7 @@
         <div class="form-check form-switch">
           <input class="form-check-input" type="checkbox" id="userSilent" v-model="form.silent">
           <label class="form-check-label" for="userSilent">Тихий режим: без уведомлений на этом компьютере</label>
-          <div class="form-text">Если тихий режим выключен, уведомления этого пользователя приходят даже при выключенных общих уведомлениях.</div>
+          <div class="form-text">Скрывает уведомления о сопряжении, подключении и отключении. Если тихий режим выключен, уведомления этого пользователя приходят даже при выключенных общих уведомлениях.</div>
         </div>
       </div>
 

@@ -231,6 +231,7 @@ HEADERS += \
     backend/nvpairingmanager.h \
     backend/computermanager.h \
     backend/beamdiscovery.h \
+    backend/beampollwake.h \
     backend/beameasytier.h \
     backend/boxartmanager.h \
     backend/richpresencemanager.h \

@@ -13,6 +13,8 @@ int main() {
         (!silent && (assigned || (bool(mask & (pin ? 2 : 1)) && bool(mask & (disconnect ? 8 : 4))))));
       assert(settings.allows_client(pin, silent, assigned) == (!silent && (assigned || bool(mask & (pin ? 2 : 1)))));
       assert(!settings.allows(disconnect, pin, silent, assigned, true)); // Additional windows never announce another login/logout.
+      assert(!settings.allows_pin_request(false, silent, assigned)); // Unknown account cannot bypass its future quiet mode.
+      assert(settings.allows_pin_request(true, silent, assigned) == (!silent && (assigned || bool(mask & 2))));
     }
   }
   beam::connections::registry sessions;

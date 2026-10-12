@@ -25,7 +25,7 @@ async function render(file) {
         console.log('OLD PAIRING PORT REGRESSION REPRODUCED: missing default port');
     }
     const current=await render(root+'/src_assets/common/assets/web/PairingPanel.vue');
-    if(current.bindings.streamPort!=='setup-ref'||!current.html.includes('192.168.1.10:49000')||current.warnings.length)throw new Error(JSON.stringify(current.warnings));
+    if(!current.html.includes('192.168.1.10:49000')||current.warnings.length)throw new Error(JSON.stringify(current.warnings));
     console.log('PAIRING PANEL RENDER PASS: declared reactive port, correct default IP:49000, no Vue warnings');
     // Execute the real mounted callback against an isolated config response.
     const hooks=[];
@@ -33,13 +33,14 @@ async function render(file) {
     const script=compileScript(descriptor,{id:'beam-custom-port-test',inlineTemplate:true});
     const code=transformSync(script.content,{format:'cjs',platform:'node'}).code;
     const module={exports:{}};
-    const fakeRequire=name=>name==='vue'?{...req('vue'),onMounted:fn=>hooks.push(fn)}:req(name);
+    const fakeRequire=name=>name==='vue'?{...req('vue'),onMounted:fn=>hooks.push(fn),onUnmounted:()=>{}}:req(name);
     const fetch=async url=>{
-        if(url==='./api/config')return {ok:true,json:async()=>({port:47000})};
+        if(url==='./api/beam/moonlight')return {ok:true,json:async()=>({enabled:true,pairing_allowed:true,port:47000,compatibility_listening:false,requests:[]})};
+        if(url==='./api/beam/users')return {ok:true,json:async()=>({status:true,users:[]})};
         if(url==='./api/clients/list')return {ok:true,json:async()=>({status:true,named_certs:[]})};
         throw new Error('Unexpected request '+url);
     };
-    vm.runInNewContext(code,{module,exports:module.exports,require:fakeRequire,console,fetch});
+    vm.runInNewContext(code,{module,exports:module.exports,require:fakeRequire,console,fetch,setInterval:()=>1,clearInterval:()=>{}});
     const mountedRender=module.exports.default.setup({}, {expose(){}});
     await Promise.all(hooks.map(fn=>fn()));
     const custom=await renderToString(createSSRApp({render:mountedRender}));

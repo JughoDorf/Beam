@@ -27,12 +27,18 @@ public:
     QString error() const { return m_Error; }
     QVariantList results() const { return m_Results; }
     Q_INVOKABLE void start(const QString& targets, int port = 49000);
+    void startLocal(const QStringList& targets);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE QStringList networks() const;
+    QStringList localTargets() const;
+    static QString localTarget(const QHostAddress& address, int prefix);
     static QStringList expandTargets(const QString& targets, QString& error);
 signals:
     void changed();
+    void found(const QString& name, const QHostAddress& address, quint16 port);
+    void finished();
 private:
+    void startSearch(const QString& targets, int port, int concurrency, int timeout);
     void pump();
     QNetworkAccessManager m_Network;
     QQueue<QUrl> m_Queue;
@@ -41,4 +47,5 @@ private:
     QString m_Error;
     bool m_Busy = false;
     int m_Completed = 0, m_Total = 0;
+    int m_Concurrency = 16, m_RequestTimeout = 2000;
 };

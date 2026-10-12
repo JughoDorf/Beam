@@ -63,6 +63,12 @@ int main(int argc,char**argv){
     require(beamWakeSent(sender.writeDatagram(packet,QHostAddress::LocalHost,receiver.localPort())),"real loopback magic packet send");
     require(receiver.waitForReadyRead(2000),"receive own magic packet");QByteArray received(102,char(0));receiver.readDatagram(received.data(),received.size());require(received==packet,"real UDP payload intact");
     QString err;auto targets=BeamDiscovery::expandTargets("192.168.7.14/24,192.168.7.1",err);
+    require(BeamDiscovery::localTarget(QHostAddress("192.168.7.14"),24)=="192.168.7.0/24","local subnet normalized");
+    require(BeamDiscovery::localTarget(QHostAddress("10.8.4.29"),8)=="10.8.4.0/24","large local network bounded to current /24");
+    require(BeamDiscovery::localTarget(QHostAddress("172.16.7.10"),32)=="172.16.7.10/32","single address retained");
+    for(auto address:{"127.0.0.1","26.12.1.5","100.64.1.8","8.8.8.8","::1","ff02::1"})
+        require(BeamDiscovery::localTarget(QHostAddress(address),24).isEmpty(),"automatic refresh excludes public/VPN/IPv6 ranges");
+    require(BeamDiscovery::localTarget(QHostAddress("192.168.1.4"),-1).isEmpty(),"unknown interface prefix excluded");
     require(err.isEmpty()&&targets.size()==254&&targets.first()=="192.168.7.1"&&targets.last()=="192.168.7.254","CIDR normalization/dedup/network-broadcast skipped");
     for(auto invalid:{"26.0.0.0/8","100.64.0.0/10","192.168.1.0/33","not-an-IP","255.255.255.255","224.0.0.1"})require(BeamDiscovery::expandTargets(invalid,err).isEmpty()&&!err.isEmpty(),"unsafe/huge/invalid targets rejected");
     require(BeamDiscovery::expandTargets("100.80.1.7/32,100.92.4.8",err).size()==2&&err.isEmpty(),"Tailscale /32/peer list supported");
@@ -86,12 +92,20 @@ int main(int argc,char**argv){
         QObject::connect(s,&QTcpSocket::readyRead,s,[&,s]{auto request=s->readAll();if(!request.contains("\r\n\r\n"))return;hits++;
             s->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "+QByteArray::number(body.size())+"\r\n\r\n"+body);s->disconnectFromHost();});
     }});
-    BeamDiscovery discovery;discovery.start("127.0.0.1",http.serverPort());spin([&]{return !discovery.busy();});
+    BeamDiscovery discovery;int found=0;
+    QObject::connect(&discovery,&BeamDiscovery::found,[&](const QString& name,const QHostAddress& address,quint16 port){
+        require(name=="Beam Unit"&&address==QHostAddress::LocalHost&&port==http.serverPort(),"found carries verified discovery response address and custom port");found++;
+    });
+    discovery.start("127.0.0.1,127.0.0.1",http.serverPort());spin([&]{return !discovery.busy();});
+    require(found==1,"new-device signal emitted once per unique host");
     require(hits==1&&discovery.results().size()==1&&discovery.results()[0].toMap()["name"]=="Beam Unit","real unicast discovery with custom port");
     body="<root status_code=\"200\"><hostname>Other</hostname><uniqueid>other</uniqueid></root>";
     discovery.start("127.0.0.1",http.serverPort());spin([&]{return !discovery.busy();});require(discovery.results().isEmpty(),"non-Beam host excluded");
+    body="<root status_code=\"200\"><hostname>Other</hostname><uniqueid>other</uniqueid><BeamServer>0</BeamServer></root>";
+    discovery.start("127.0.0.1",http.serverPort());spin([&]{return !discovery.busy();});require(discovery.results().isEmpty()&&found==1,"disabled Beam marker never announces a device");
     body="broken <xml";discovery.start("127.0.0.1",http.serverPort());spin([&]{return !discovery.busy();});require(discovery.results().isEmpty(),"malformed response excluded");
     discovery.start("127.0.0.1",0);require(!discovery.busy()&&!discovery.error().isEmpty(),"invalid port rejected");
     discovery.start("127.0.0.1/32",http.serverPort());discovery.cancel();require(!discovery.busy(),"search cancellation aborts own requests");
+    const int previousFound=found;QThread::msleep(30);QCoreApplication::processEvents();require(found==previousFound,"cancel cannot add late results");
     puts("DISCOVERY/PRESENTATION/WOL PASS: real loopback HTTP/UDP, mock mDNS standard/custom port, bounded targets, persistence, geometry/input, send failures");
 }

@@ -137,6 +137,13 @@ private:
     int m_Retries = 10;
 };
 
+class ComputerPollingThread : public QThread
+{
+public:
+    virtual void refresh() = 0;
+    virtual void interruptPolling() = 0;
+};
+
 class ComputerPollingEntry
 {
 public:
@@ -166,7 +173,9 @@ public:
         return m_ActiveThread != nullptr;
     }
 
-    void setActiveThread(QThread* thread)
+    void refresh() { if (m_ActiveThread) m_ActiveThread->refresh(); }
+
+    void setActiveThread(ComputerPollingThread* thread)
     {
         cleanInactiveList();
 
@@ -180,7 +189,7 @@ public:
 
         if (m_ActiveThread != nullptr) {
             // Interrupt the active thread
-            m_ActiveThread->requestInterruption();
+            m_ActiveThread->interruptPolling();
 
             // Place it on the inactive list awaiting death
             m_InactiveList.append(m_ActiveThread);
@@ -206,7 +215,7 @@ private:
         }
     }
 
-    QThread* m_ActiveThread;
+    ComputerPollingThread* m_ActiveThread;
     QList<QThread*> m_InactiveList;
 };
 
@@ -234,6 +243,11 @@ public:
 
     Q_INVOKABLE void stopPollingAsync();
 
+    Q_PROPERTY(bool refreshing READ refreshing NOTIFY refreshChanged)
+    bool refreshing() const { return m_Refreshing; }
+    Q_INVOKABLE bool refreshComputers();
+    Q_INVOKABLE void cancelRefresh();
+
     Q_INVOKABLE void addNewHostManually(QString address);
 
     // Beam: add a server by address and log in to it right away
@@ -260,6 +274,7 @@ public:
     void clientSideAttributeUpdated(NvComputer* computer);
 
 signals:
+    void refreshChanged();
     void computerStateChanged(NvComputer* computer);
 
     // Only beamPingMs changed: listeners refresh that value alone
@@ -290,6 +305,9 @@ private:
     void startPollingComputer(NvComputer* computer);
 
     BeamDiscovery m_Discovery;
+    QTimer m_RefreshTimer;
+    bool m_Refreshing = false;
+    int m_RefreshAdded = 0;
     StreamingPreferences* m_Prefs;
     QAtomicInteger<int> m_BeamPreviewsEnabled {0};
     int m_PollingRef;

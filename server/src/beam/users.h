@@ -147,6 +147,12 @@ namespace beam::users {
       return !silent && (assigned_user || (pin_client ? moonlight : beam));
     }
 
+    // A first PIN request has no account yet. Keep it in the web panel until
+    // assignment, rather than notifying for an account that may be silent.
+    constexpr bool allows_pin_request(bool known_device, bool silent, bool assigned_user) const {
+      return known_device && allows_client(true, silent, assigned_user);
+    }
+
     constexpr bool allows(bool disconnect, bool pin_client, bool silent, bool assigned_user, bool auxiliary = false) const {
       return !auxiliary && allows_client(pin_client, silent, assigned_user) && (assigned_user || (disconnect ? disconnected : connected));
     }

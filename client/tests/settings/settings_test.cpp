@@ -29,7 +29,15 @@ class Services : public QObject {
     Q_PROPERTY(QSize maximumResolution READ maximumResolution CONSTANT)
     Q_PROPERTY(QString versionString READ versionString CONSTANT)
     Q_PROPERTY(QVariantMap state READ state CONSTANT)
+    Q_PROPERTY(QObject* discovery READ discovery CONSTANT)
+    Q_PROPERTY(bool busy READ no CONSTANT)
+    Q_PROPERTY(bool refreshing READ refreshing NOTIFY refreshChanged)
 public:
+    QObject* discovery() { return this; }
+    bool refreshing() const { return m_Refreshing; }
+    int refreshCalls = 0;
+    Q_INVOKABLE bool refreshComputers() { if(m_Refreshing)return false; ++refreshCalls; m_Refreshing=true;emit refreshChanged();return true; }
+    Q_INVOKABLE void cancelRefresh() { m_Refreshing=false;emit refreshChanged(); }
     bool yes() const { return true; }
     QString versionString() const { return "test"; }
     bool no() const { return false; }
@@ -56,6 +64,10 @@ public:
     Q_INVOKABLE void start() {}
     Q_INVOKABLE void stop() {}
     Q_INVOKABLE void checkNodes() {}
+signals:
+    void refreshChanged();
+private:
+    bool m_Refreshing = false;
 };
 
 static void require(bool ok, const char* message) {
@@ -251,6 +263,8 @@ int main(int argc, char** argv) {
         import StreamingPreferences 1.0
         import AutoUpdateChecker 1.0
         import SystemProperties 1.0
+        import ComputerManager 1.0
+        import QtQuick.Window 2.15
         ApplicationWindow {
             width: 900; height: 600; visible: true
             Material.theme: Material.Dark
@@ -298,6 +312,54 @@ int main(int argc, char** argv) {
     require(!prefs->beamStartAudio,"sound choice remains explicit across profiles");
     click(window,audioSwitch);
     prefs->reload(); require(prefs->beamStartAudio,"preconnection sound can be enabled again");
+    auto refreshButton=window->findChild<QQuickItem*>("refreshComputersButton");
+    require(refreshButton,"refresh button visible on server list");
+    click(window,refreshButton);
+    require(services.refreshCalls==1&&services.refreshing()&&!refreshButton->isEnabled(),"refresh starts once and disables concurrent requests");
+    services.cancelRefresh();QTest::qWait(50);
+    require(refreshButton->isEnabled(),"refresh button returns to idle");
+    QTest::keyClick(window,Qt::Key_F5);QTest::qWait(50);
+    require(services.refreshCalls==2&&services.refreshing(),"F5 uses same refresh action");
+    services.cancelRefresh();
+
+    // Render the production empty-list form, including its new scroll viewport.
+    QFile pcFile(QString::fromLocal8Bit(argv[1])+"/PcView.qml");
+    require(pcFile.open(QIODevice::ReadOnly),"production PC page source exists");
+    const auto pcSource=QString::fromUtf8(pcFile.readAll()).replace("\r\n","\n");
+    const int emptyBegin=pcSource.indexOf("    Flickable {\n        id: emptyViewport");
+    const int emptyEnd=pcSource.indexOf("\n    model: computerModel",emptyBegin);
+    require(emptyBegin>=0&&emptyEnd>emptyBegin,"production empty viewport boundaries exist");
+    const auto emptySource=QString(R"(
+        import QtQuick 2.15
+        import QtQuick.Controls 2.5
+        import QtQuick.Controls.Material 2.5
+        import QtQuick.Layouts 1.3
+        import StreamingPreferences 1.0
+        import ComputerManager 1.0
+        import QtQuick.Window 2.15
+        ApplicationWindow {
+            width:640;height:480;visible:true
+            Material.theme:Material.Dark
+            BeamStyle { id:beamStyle }
+            Item { id:pcGrid;property int count:0 }
+            function connectTo(address,user,password) {}
+            %1
+        })").arg(pcSource.mid(emptyBegin,emptyEnd-emptyBegin)).toUtf8();
+    engine.loadData(emptySource,QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])+"/empty_test.qml"));
+    QTest::qWait(150);window=qobject_cast<QQuickWindow*>(engine.rootObjects().last());
+    for(auto size:{QSize(640,480),QSize(480,300),QSize(900,600)}) {
+        window->resize(size);QTest::qWait(100);
+        checkHorizontalBounds(window->contentItem(),window->contentItem());
+        if(size.height()==300) {
+            QQuickItem* password=nullptr;
+            for(auto item:window->findChildren<QQuickItem*>())
+                if(item->property("echoMode").toInt()==2&&item->metaObject()->indexOfProperty("echoMode")>=0) password=item;
+            require(password,"password input exists");password->forceActiveFocus(Qt::TabFocusReason);QTest::qWait(50);
+            const auto position=password->mapToScene(QPointF());
+            require(position.y()>=0&&position.y()+password->height()<=window->height(),"focus scrolls password into view");
+        }
+        require(window->grabWindow().save(QString("empty-%1x%2.png").arg(size.width()).arg(size.height())),"empty form screenshot saved");
+    }
     require(qmlErrors == 0, "no QML errors");
     std::puts("PASS preferences, user actions, persistence, lazy loading and EasyTier access");
 }

@@ -270,7 +270,7 @@ ApplicationWindow {
             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
             anchors.leftMargin: 12; anchors.rightMargin: 12
             height: 48; spacing: 8
-            NavigableToolButton {
+            BeamIconButton {
                 visible: stackView.depth > 1
                 Layout.preferredWidth: 38; Layout.preferredHeight: 38
                 iconSource: "qrc:/res/arrow_left.svg"
@@ -291,14 +291,28 @@ ApplicationWindow {
                 visible: stackView.currentItem instanceof SettingsView
                 text: SystemProperties.versionString; color: beamStyle.textSecondary; font.pixelSize: 12
             }
-            NavigableToolButton {
+            BeamIconButton {
                 visible: stackView.currentItem instanceof PcView
                 Layout.preferredWidth: 38; Layout.preferredHeight: 38
                 iconSource: "qrc:/res/search.svg"
                 onClicked: stackView.currentItem.openDiscoveryDialog()
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Поиск в LAN и VPN"); ToolTip.delay: 600
             }
-            NavigableToolButton {
+            BeamIconButton {
+                id: refreshComputersButton
+                objectName: "refreshComputersButton"
+                visible: stackView.currentItem instanceof PcView
+                Layout.preferredWidth: 38; Layout.preferredHeight: 38
+                iconSource: "qrc:/res/refresh.svg"
+                working: ComputerManager.refreshing
+                enabled: !working && !ComputerManager.discovery.busy
+                onClicked: ComputerManager.refreshComputers()
+                Accessible.name: qsTr("Обновить список компьютеров")
+                ToolTip.visible: hovered; ToolTip.delay: 600
+                ToolTip.text: working ? qsTr("Обновляем список и ищем новые устройства…") : qsTr("Обновить список и найти новые компьютеры в локальной сети")
+                Shortcut { sequences: [StandardKey.Refresh]; enabled: refreshComputersButton.visible && refreshComputersButton.enabled; onActivated: refreshComputersButton.clicked() }
+            }
+            BeamIconButton {
                 id: addPcButton
                 visible: stackView.currentItem instanceof PcView
                 Layout.preferredWidth: 38; Layout.preferredHeight: 38
@@ -307,7 +321,7 @@ ApplicationWindow {
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Добавить сервер"); ToolTip.delay: 600
                 Shortcut { sequences: [StandardKey.New]; onActivated: addPcButton.clicked() }
             }
-            NavigableToolButton {
+            BeamIconButton {
                 visible: AutoUpdateChecker.available
                 Layout.preferredWidth: 38; Layout.preferredHeight: 38
                 iconSource: "qrc:/res/update.svg"
@@ -317,7 +331,7 @@ ApplicationWindow {
                 }
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Доступно обновление Beam"); ToolTip.delay: 600
             }
-            NavigableToolButton {
+            BeamIconButton {
                 id: settingsButton
                 Layout.preferredWidth: 38; Layout.preferredHeight: 38
                 iconSource: "qrc:/res/settings.svg"
@@ -334,7 +348,7 @@ ApplicationWindow {
             anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
             Row {
                 id: beamModeSwitch
-                height: 42; spacing: 0
+                height: 34; spacing: 2
                 Repeater {
                     model: [
                         { mode: StreamingPreferences.BM_FULL, text: qsTr("Полный захват") },
@@ -343,11 +357,11 @@ ApplicationWindow {
                     delegate: AbstractButton {
                         id: modeButton
                         property bool current: StreamingPreferences.beamMode === modelData.mode
-                        y: 6; implicitHeight: 30; implicitWidth: modeLabel.implicitWidth + 20; hoverEnabled: true
+                        implicitHeight: 34; implicitWidth: modeLabel.implicitWidth + 20; hoverEnabled: true
                         onClicked: StreamingPreferences.beamMode = modelData.mode
                         background: Rectangle {
-                            radius: 6; color: modeButton.current ? beamStyle.accent : beamStyle.surface
-                            border.width: 1; border.color: modeButton.current ? beamStyle.accent : beamStyle.border
+                            radius: 9; color: modeButton.current ? beamStyle.accent : modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface
+                            border.width: 1; border.color: modeButton.activeFocus ? beamStyle.accentHover : modeButton.current ? beamStyle.accent : beamStyle.border
                         }
                         contentItem: Label {
                             id: modeLabel; text: modelData.text; font.pixelSize: 12; font.bold: modeButton.current
@@ -359,45 +373,39 @@ ApplicationWindow {
                     }
                 }
             }
-            Switch {
+            BeamFeatureButton {
                 id: viewOnlyCheckBox
-                height: 42
                 text: toolBar.width < 760 ? qsTr("Просмотр") : qsTr("Только просмотр")
                 font.pixelSize: 12; checked: StreamingPreferences.beamViewOnly
                 onToggled: { StreamingPreferences.beamViewOnly = checked; StreamingPreferences.save() }
-                ToolTip.visible: hovered; ToolTip.delay: 600
-                ToolTip.text: qsTr("Подключаться без управления. Во время сеанса: Ctrl+Alt+Shift+O")
+                hint: qsTr("Подключаться без управления. Во время сеанса: Ctrl+Alt+Shift+O")
             }
-            Switch {
+            BeamFeatureButton {
                 id: stretchSwitch
-                height: 42
                 text: toolBar.width < 760 ? qsTr("Растянуть") : qsTr("Растянуть на весь экран")
                 font.pixelSize: 12
                 checked: StreamingPreferences.beamStretch
                 onToggled: { StreamingPreferences.beamStretch = checked; StreamingPreferences.save() }
-                ToolTip.visible: hovered; ToolTip.delay: 600
-                ToolTip.text: qsTr("Изображение заполняет окно сеанса без чёрных полос. Пропорции могут измениться; применяется при следующем подключении.")
+                hint: qsTr("Изображение заполняет окно сеанса без чёрных полос. Пропорции могут измениться; применяется при следующем подключении.")
             }
-            Switch {
+            BeamFeatureButton {
                 id: beamPipSwitch
                 objectName: "beamPipSwitch"
-                height: 42; text: "BeamPiP"; font.pixelSize: 12
+                text: "BeamPiP"; font.pixelSize: 12
                 checked: StreamingPreferences.beamPip
                 onToggled: { StreamingPreferences.beamPip = checked; StreamingPreferences.save() }
-                ToolTip.visible: hovered; ToolTip.delay: 600
-                ToolTip.text: qsTr("При подключении к физическому экрану открыть второй монитор в миниатюре. Нужны два доступных физических монитора и новый сервер. Во время сеанса: меню Beam → BeamPiP.")
+                hint: qsTr("При подключении к физическому экрану открыть второй монитор в миниатюре. Нужны два доступных физических монитора и новый сервер. Во время сеанса: меню Beam → BeamPiP.")
             }
-            Switch {
+            BeamFeatureButton {
                 id: beamStartAudioSwitch
                 objectName: "beamStartAudioSwitch"
-                height: 42; text: qsTr("Звук"); font.pixelSize: 12
+                text: qsTr("Звук"); font.pixelSize: 12
                 checked: StreamingPreferences.beamStartAudio
                 onToggled: { StreamingPreferences.beamStartAudio = checked; StreamingPreferences.save() }
-                ToolTip.visible: hovered; ToolTip.delay: 600
-                ToolTip.text: qsTr("Начинать основной сеанс со звуком или без звука. Во время сеанса звук можно переключить через меню Beam. Миниатюра и дополнительные окна всегда без звука.")
+                hint: qsTr("Начинать основной сеанс со звуком или без звука. Во время сеанса звук можно переключить через меню Beam. Миниатюра и дополнительные окна всегда без звука.")
             }
             Label {
-                height: 42; verticalAlignment: Text.AlignVCenter
+                height: 34; verticalAlignment: Text.AlignVCenter
                 // Flow wraps this summary instead of hiding the selected stream settings.
                 text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
                 color: beamStyle.accentText; font.pixelSize: 12

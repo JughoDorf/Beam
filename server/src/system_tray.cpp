@@ -362,8 +362,8 @@ namespace system_tray {
       tray.icon = TRAY_ICON;
       update_status_tray();
       tray.icon = TRAY_ICON;
-      tray.notification_title = "Incoming Pairing Request";
-      tray.notification_text = "Click here to complete the pairing process";
+      tray.notification_title = "Сопряжение с Beam";
+      tray.notification_text = "Нажмите, чтобы открыть ввод PIN и выбор пользователя";
       tray.notification_icon = TRAY_ICON_LOCKED;
       tray.tooltip = PROJECT_NAME;
       tray.notification_cb = []() {

@@ -78,6 +78,12 @@ void BeamDiscovery::cancel()
 
 void BeamDiscovery::start(const QString& targets, int port)
 {
+    startSearch(targets, port, 16, 2000);
+}
+
+void BeamDiscovery::startSearch(const QString& targets, int port, int concurrency, int timeout)
+{
+    m_Concurrency = concurrency; m_RequestTimeout = timeout;
     cancel(); m_Results.clear(); m_Completed = m_Total = 0;
     const auto addresses = expandTargets(targets, m_Error);
     if (port < 1 || port > 65535) m_Error = tr("Порт должен быть от 1 до 65535.");
@@ -89,16 +95,54 @@ void BeamDiscovery::start(const QString& targets, int port)
     m_Total = m_Queue.size(); m_Busy = true; emit changed(); pump();
 }
 
+void BeamDiscovery::startLocal(const QStringList& targets)
+{
+    // No recurring scan. At most four local /24 ranges, only on explicit refresh.
+    startSearch(targets.join(','), 49000, 32, 800);
+}
+
+QString BeamDiscovery::localTarget(const QHostAddress& address, int prefix)
+{
+    if (address.protocol() != QAbstractSocket::IPv4Protocol || prefix < 0 || prefix > 32 ||
+        !(address.isInSubnet(QHostAddress("10.0.0.0"), 8) ||
+          address.isInSubnet(QHostAddress("172.16.0.0"), 12) ||
+          address.isInSubnet(QHostAddress("192.168.0.0"), 16))) return {};
+    const int boundedPrefix = qMax(24, prefix);
+    const quint32 mask = boundedPrefix == 32 ? 0xffffffffu : 0xffffffffu << (32 - boundedPrefix);
+    return QHostAddress(address.toIPv4Address() & mask).toString() + '/' + QString::number(boundedPrefix);
+}
+
+QStringList BeamDiscovery::localTargets() const
+{
+    QStringList result;
+    for (const auto& nic : QNetworkInterface::allInterfaces()) {
+        if (!(nic.flags() & QNetworkInterface::IsUp) || !(nic.flags() & QNetworkInterface::IsRunning) ||
+            (nic.flags() & (QNetworkInterface::IsLoopBack | QNetworkInterface::IsPointToPoint)) ||
+            (nic.type() != QNetworkInterface::Ethernet && nic.type() != QNetworkInterface::Wifi)) continue;
+        const auto name = (nic.name() + ' ' + nic.humanReadableName()).toLower();
+        bool virtualNetwork = false;
+        for (const auto* hint : {"virtual", "vmware", "hyper-v", "radmin", "tailscale", "zerotier", "wireguard", "vpn", "easytier", "hamachi"})
+            virtualNetwork |= name.contains(QLatin1String(hint));
+        if (virtualNetwork) continue;
+        for (const auto& entry : nic.addressEntries()) {
+            const auto target = localTarget(entry.ip(), entry.prefixLength());
+            if (!target.isEmpty() && !result.contains(target)) result.append(target);
+            if (result.size() == 4) return result; // At most 4 × 254 addresses; VPN peers use explicit search.
+        }
+    }
+    return result;
+}
+
 void BeamDiscovery::pump()
 {
-    while (m_Busy && m_Active.size() < 16 && !m_Queue.isEmpty()) {
+    while (m_Busy && m_Active.size() < m_Concurrency && !m_Queue.isEmpty()) {
         const auto url = m_Queue.dequeue();
         QNetworkRequest request(url);
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-        request.setTransferTimeout(1800);
+        request.setTransferTimeout(m_RequestTimeout);
         auto* reply = m_Network.get(request); m_Active.insert(reply);
         // Bound both total request time (including connection) and response bytes.
-        QTimer::singleShot(2000, reply, [reply] { if (reply->isRunning()) reply->abort(); });
+        QTimer::singleShot(m_RequestTimeout, reply, [reply] { if (reply->isRunning()) reply->abort(); });
         connect(reply, &QNetworkReply::readyRead, this, [reply] { if (reply->bytesAvailable() > 65536) reply->abort(); });
         connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
             m_Active.remove(reply); m_Completed++;
@@ -113,18 +157,22 @@ void BeamDiscovery::pump()
                     else if (xml.name() == QLatin1String("uniqueid")) uuid = xml.readElementText();
                     else if (xml.name() == QLatin1String("BeamServer")) beam = xml.readElementText();
                 }
-                if (!xml.hasError() && rootOk && !uuid.isEmpty() && !beam.isEmpty()) {
+                if (!xml.hasError() && rootOk && !uuid.isEmpty() && !beam.isEmpty() && beam != QLatin1String("0")) {
                     bool known = false;
                     for (const auto& item : m_Results) if (item.toMap().value("uuid").toString() == uuid) known = true;
                     if (!known) {
                         const QString address = url.host().contains(':') ? '[' + url.host() + ']' : url.host();
                         m_Results.append(QVariantMap{{"name", name.left(128)}, {"uuid", uuid},
                                                      {"address", address + ':' + QString::number(url.port())}});
+                        emit found(name.left(128), QHostAddress(url.host()), quint16(url.port()));
                     }
                 }
             }
             reply->deleteLater();
-            if (m_Queue.isEmpty() && m_Active.isEmpty()) m_Busy = false;
+            if (m_Busy && m_Queue.isEmpty() && m_Active.isEmpty()) {
+                m_Busy = false;
+                emit finished();
+            }
             emit changed(); pump();
         });
     }

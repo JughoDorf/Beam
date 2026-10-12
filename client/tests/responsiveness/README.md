@@ -54,3 +54,6 @@ encoding, transport, decoding and pacing remain governed by the existing baselin
   atomic JSON writes, retention and unrelated-file preservation. No live session.
   Reports contain interval averages and clues; these tests do not prove the cause
   of a user's stutter or replace real LAN/Wi-Fi and GPU measurements.
+* `poll_wake.pro`: production idle-worker wait with timeout, coalesced refresh,
+  a refresh pending before sleep, and 200 concurrent refresh/stop races. The
+  ordinary three-second polling interval is preserved; no network is accessed.

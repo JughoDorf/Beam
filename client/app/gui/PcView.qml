@@ -1,6 +1,7 @@
 import QtQuick 2.9
 import QtQuick.Controls 2.5
 import QtQuick.Layouts 1.3
+import QtQuick.Window 2.15
 
 import ComputerModel 1.0
 
@@ -111,6 +112,7 @@ GridView {
     }
 
     StackView.onDeactivating: {
+        ComputerManager.cancelRefresh()
         discoveryDialog.close()
         ComputerManager.discovery.cancel()
         ComputerManager.computerAddCompleted.disconnect(addComplete)
@@ -190,13 +192,36 @@ GridView {
 
     // Beam: the start screen is the connection form; servers found on the
     // local network appear in the grid instead once there are any.
-    Column {
-        anchors.centerIn: parent
-        spacing: 18
+    Flickable {
+        id: emptyViewport
+        anchors.fill: parent
         visible: pcGrid.count === 0
+        clip: true
+        contentWidth: width
+        contentHeight: Math.max(height, startPanel.height + 32)
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { }
+        Window.onActiveFocusItemChanged: {
+            var focused = Window.activeFocusItem
+            var ancestor = focused
+            while (ancestor && ancestor !== startPanel) ancestor = ancestor.parent
+            if (!visible || ancestor !== startPanel) return
+            var pos = focused.mapToItem(contentItem, 0, 0)
+            var next = contentY
+            if (pos.y < next + 12) next = pos.y - 12
+            else if (pos.y + focused.height > next + height - 12) next = pos.y + focused.height + 12 - height
+            contentY = Math.max(0, Math.min(next, Math.max(0, contentHeight - height)))
+        }
+
+        Column {
+        id: startPanel
+        width: Math.min(420, emptyViewport.width - 32)
+        x: (emptyViewport.width - width) / 2
+        y: Math.max(16, (emptyViewport.height - height) / 2)
+        spacing: 18
 
         Rectangle {
-            width: 420
+            width: parent.width
             height: startColumn.implicitHeight + 64
             radius: 16
             color: beamStyle.surface
@@ -229,6 +254,9 @@ GridView {
 
                 Label {
                     text: qsTr("Подключение к удалённому компьютеру")
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                     color: beamStyle.textSecondary
                     font.pixelSize: 14
                     Layout.alignment: Qt.AlignHCenter
@@ -247,22 +275,25 @@ GridView {
 
         Row {
             spacing: 8
-            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width
             visible: StreamingPreferences.enableMdns
 
             BusyIndicator {
                 id: searchSpinner
                 width: 22
                 height: 22
-                running: parent.visible
+                running: emptyViewport.visible && ComputerManager.refreshing
             }
 
             Label {
-                height: searchSpinner.height
+                width: parent.width - searchSpinner.width - parent.spacing
                 text: qsTr("Серверы Beam в локальной сети появятся здесь сами")
                 color: beamStyle.textSecondary
+                wrapMode: Text.WordWrap
+                height: Math.max(searchSpinner.height, implicitHeight)
                 verticalAlignment: Text.AlignVCenter
             }
+        }
         }
     }
 

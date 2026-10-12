@@ -1,5 +1,6 @@
 #include "computermanager.h"
 #include "beamhostidentity.h"
+#include "beampollwake.h"
 #include "boxartmanager.h"
 #include "nvhttp.h"
 #include "nvpairingmanager.h"
@@ -13,6 +14,9 @@
 #include <QRandomGenerator>
 #include <QNetworkInterface>
 #include <QElapsedTimer>
+#include <qmdnsengine/message.h>
+#include <qmdnsengine/query.h>
+#include <qmdnsengine/dns.h>
 
 namespace {
 
@@ -83,7 +87,7 @@ int rankHostAddress(const QHostAddress& address)
 #define SER_HOSTS "hosts"
 #define SER_HOSTS_BACKUP "hostsbackup"
 
-class PcMonitorThread : public QThread
+class PcMonitorThread : public ComputerPollingThread
 {
     Q_OBJECT
 
@@ -96,6 +100,9 @@ public:
     {
         setObjectName("Polling thread for " + computer->name);
     }
+
+    void refresh() override { m_Wakeup.refresh(); }
+    void interruptPolling() override { requestInterruption(); m_Wakeup.stop(); }
 
 private:
     bool tryPollComputer(QNetworkAccessManager* nam, NvAddress address, bool& changed, bool& pingChanged)
@@ -202,6 +209,7 @@ private:
         qint64 lastPreview = -15000;
         int pollsSinceLastAppListFetch = POLLS_PER_APPLIST_FETCH;
         while (!isInterruptionRequested()) {
+            if (m_Wakeup.takeRefresh()) pollsSinceLastAppListFetch = POLLS_PER_APPLIST_FETCH;
             bool stateChanged = false;
             bool pingChanged = false;
             bool online = false;
@@ -267,12 +275,7 @@ private:
                 emit computerPingChanged(m_Computer);
             }
 
-            // Wait a bit to poll again, but do it in 100 ms chunks
-            // so we can be interrupted reasonably quickly.
-            // FIXME: QWaitCondition would be better.
-            for (int i = 0; i < 30 && !isInterruptionRequested(); i++) {
-                QThread::msleep(100);
-            }
+            if (!m_Wakeup.wait(3000)) break;
         }
     }
 
@@ -283,6 +286,7 @@ signals:
 private:
     NvComputer* m_Computer;
     QAtomicInteger<int>* m_PreviewsEnabled;
+    BeamPollWake m_Wakeup;
 };
 
 ComputerManager::ComputerManager(StreamingPreferences* prefs)
@@ -293,6 +297,15 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
       m_NeedsDelayedFlush(false)
 {
     QSettings settings;
+
+    m_RefreshTimer.setSingleShot(true);
+    connect(&m_RefreshTimer, &QTimer::timeout, this, &ComputerManager::cancelRefresh);
+    connect(&m_Discovery, &BeamDiscovery::found, this, [this](const QString& name, const QHostAddress& address, quint16 port) {
+        if (m_Refreshing && m_RefreshAdded++ < 32) addNewHost(NvAddress(address, port), true, name);
+    });
+    connect(&m_Discovery, &BeamDiscovery::finished, this, [this] {
+        if (m_Refreshing) m_RefreshTimer.start(2000); // Give verified additions/mDNS a short settling window.
+    });
 
     // If there's a hosts backup copy, we must have failed to commit
     // a previous update before exiting. Restore the backup now.
@@ -543,6 +556,38 @@ void ComputerManager::startPolling()
     }
 }
 
+bool ComputerManager::refreshComputers()
+{
+    if (m_Refreshing || m_Discovery.busy()) return false;
+    {
+        QReadLocker lock(&m_Lock);
+        if (m_PollingRef == 0) return false;
+        for (auto* entry : std::as_const(m_PollEntries)) entry->refresh();
+        if (m_MdnsServer) {
+            QMdnsEngine::Message message;
+            for (const auto* service : {BeamDiscoveryService, BeamLegacyDiscoveryService}) {
+                QMdnsEngine::Query query; query.setName(service); query.setType(QMdnsEngine::PTR);
+                message.addQuery(query);
+            }
+            m_MdnsServer->sendMessageToAll(message);
+        }
+    }
+    m_Refreshing = true; m_RefreshAdded = 0;
+    const auto targets = m_Discovery.localTargets();
+    m_RefreshTimer.start(targets.isEmpty() ? 2000 : 35000);
+    if (!targets.isEmpty()) m_Discovery.startLocal(targets);
+    emit refreshChanged();
+    return true;
+}
+
+void ComputerManager::cancelRefresh()
+{
+    if (!m_Refreshing) return;
+    m_Refreshing = false; m_RefreshTimer.stop();
+    m_Discovery.cancel();
+    emit refreshChanged();
+}
+
 // Must hold m_Lock for write
 void ComputerManager::startPollingComputer(NvComputer* computer)
 {
@@ -775,6 +820,7 @@ void ComputerManager::clientSideAttributeUpdated(NvComputer* computer)
 
 void ComputerManager::handleAboutToQuit()
 {
+    cancelRefresh();
     QReadLocker lock(&m_Lock);
 
     // Interrupt polling threads immediately, so they
@@ -966,6 +1012,7 @@ void ComputerManager::quitRunningApp(NvComputer* computer)
 
 void ComputerManager::stopPollingAsync()
 {
+    cancelRefresh();
     QWriteLocker lock(&m_Lock);
 
     Q_ASSERT(m_PollingRef > 0);

@@ -1102,7 +1102,17 @@ namespace nvhttp {
           getservercert(ptr->second, tree, pin);
         } else {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          system_tray::update_tray_require_pin();
+          // Until the administrator selects an account, a new device must not
+          // announce a PIN request on behalf of a potentially silent user.
+          for (const auto &known : client_root.named_devices) {
+            if (!beam_same_certificate(known->cert, ptr->second.client.cert)) continue;
+            const auto account = beam::users::find(known->beam_user);
+            const bool silent = account ? account->silent : !known->beam_user.empty();
+            if (beam::users::notifications().allows_pin_request(true, silent, account.has_value())) {
+              system_tray::update_tray_require_pin();
+            }
+            break;
+          }
 #endif
           ptr->second.async_insert_pin.response = std::move(response);
           if (deviceName.empty()) {
