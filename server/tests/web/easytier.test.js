@@ -16,6 +16,12 @@ function fixture(globals = {}) {
 }
 const plain = value => JSON.parse(JSON.stringify(value))
 
+test('Automatic routing and external addresses distinguish observation from reachability', () => {
+  assert.match(source, /Beam автоматически устанавливает прямую связь/)
+  assert.match(source, /state\.external_ips\.join/)
+  assert.match(source, /не подтверждают доступность входящих соединений/)
+})
+
 test('Create sends one server-owned operation; partial checks never generate a link', async () => {
   const ctx = fixture(); const calls = []
   ctx.request = async body => { calls.push(body); return { easytier: { ...configured(), setup: { busy: true, phase: 'checking' }, node_check: { checking: true, recommended: 'udp://partial.example:11010' } } } }

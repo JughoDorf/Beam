@@ -160,6 +160,9 @@ inline std::string toml(const Profile &p, bool filtered = true, const char *host
   result += "[network_identity]\nnetwork_name = \"" + p.network + "\"\nnetwork_secret = \"" + p.secret + "\"\n";
   for (const auto &uri : peers(p.peers)) result += "[[peer]]\nuri = \"" + uri + "\"\n";
   result += "[flags]\nenable_encryption = true\ndefault_protocol = \"udp\"\nmtu = 1380\n";
+  // Form direct links proactively; shortest-hop routing prefers P2P over a relay.
+  // Keep relay fallback unless the owner explicitly selected direct_only.
+  result += "disable_p2p = false\nlazy_p2p = false\nneed_p2p = true\nlatency_first = false\n";
   result += std::string("dev_name = \"") + (p.server ? "BeamServer" : "BeamClient") + "\"\n";
   result += "relay_network_whitelist = \"\"\nenable_exit_node = false\naccept_dns = false\n";
   result += "enable_kcp_proxy = false\nenable_quic_proxy = false\nenable_udp_broadcast_relay = false\ndisable_upnp = true\n";

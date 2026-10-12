@@ -33,11 +33,22 @@ try:
     # No follow-up request from the browser is necessary to configure and start.
     time.sleep(2.8)
     complete = wait(lambda value: value['setup']['phase'] == 'ready')
+    # ID clients need a common rendezvous candidate. Keep every reachable node,
+    # including one whose latency is unknown; invitation-only networks keep three.
+    expected_peers = 'udp://fast.example:11010 tcp://backup.example:11010 tcp://slow.example:11010'
+    if complete.get('id'): expected_peers += ' udp://unknown.example:11010'
     fixture.check(complete['ready'] and complete['running'] and complete['enabled'] and
-                  complete['settings']['peers'] == 'udp://fast.example:11010 tcp://backup.example:11010 tcp://slow.example:11010',
-                  'Server saves the three fastest reachable unique nodes and completes the whole job')
+                  complete['settings']['peers'] == expected_peers,
+                  'Server ranks reachable unique nodes, preserves the ID rendezvous pool and completes the whole job')
     saved = (directory/'profile').read_bytes()
     fixture.check('secret' not in json.dumps(complete), 'Job status does not expose its network key')
+    fixture.check(complete['external_ips'] == ['8.8.8.8', '2001:4860:4860::8888'] and
+                  'private-fixture' not in json.dumps(complete),
+                  'Only validated unique STUN addresses are exposed, not private node configuration or names')
+    (directory/'network-info.json').write_text('not JSON', encoding='utf-8')
+    optional = state()
+    fixture.check(optional['external_ips'] == [] and optional['running'] and optional['ready'],
+                  'Malformed optional IP diagnostics do not fail the network API')
     fixture.api('beam/easytier', {'operation': 'stop'}); wait(lambda value: not value['running'])
     fixture.api('beam/easytier', {'operation': 'start'}); wait(lambda value: value.get('ready'))
     fixture.check((directory/'profile').read_bytes() == saved, 'Stop/resume keeps the same identity and common nodes')

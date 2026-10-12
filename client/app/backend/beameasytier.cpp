@@ -14,6 +14,7 @@
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QPointer>
+#include <QHostAddress>
 #ifdef _WIN32
 namespace et = beam::easytier;
 static et::fs::path directory() {
@@ -70,6 +71,18 @@ void BeamEasyTier::refresh() {
     }
     const auto json = QJsonDocument::fromJson(QByteArray::fromStdString(et::read(directory() / "status.json"))).object();
     if (state["running"].toBool()) {
+      try {
+        if (active() && et::recent_write(directory() / "network-info.json", std::chrono::seconds(60))) {
+          const auto node = QJsonDocument::fromJson(QByteArray::fromStdString(et::read(directory() / "network-info.json", 65536))).object();
+          QStringList addresses;
+          for (const auto &value : node.value("stun_info").toObject().value("public_ip").toArray()) {
+            QHostAddress ip(value.toString());
+            if (!ip.isNull() && ip.isGlobal() && !addresses.contains(ip.toString()) && addresses.size() < 8)
+              addresses.append(ip.toString());
+          }
+          state["external_ips"] = addresses;
+        }
+      } catch (...) { /* Optional IP diagnostics must not hide a working route. */ }
       state["ready"] = json.value("ready").toBool() &&
         (!active() || et::recent_write(directory() / "status.json", std::chrono::seconds(10)));
       state["peer_routes"] = json.value("peers").toVariant();

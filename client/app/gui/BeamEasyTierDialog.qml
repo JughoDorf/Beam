@@ -48,6 +48,8 @@ NavigableDialog {
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.id; text: qsTr("Сеть компьютера с ID ") + (BeamEasyTier.state.id || "") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.address; text: qsTr("Адрес сервера: ") + (BeamEasyTier.state.address || "") + (BeamEasyTier.state.ping ? " · " + BeamEasyTier.state.ping + " мс" : "") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.transport; text: qsTr("Доступные транспорты: ") + (BeamEasyTier.state.transport || "") + (BeamEasyTier.state.probe_loss ? qsTr(" · Потери проверочных пакетов: ") + BeamEasyTier.state.probe_loss : "") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: BeamEasyTier.state.running; text: qsTr("Beam автоматически устанавливает прямую связь. Если она недоступна, используется ретранслятор, когда это разрешено сервером.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.external_ips && BeamEasyTier.state.external_ips.length > 0; text: qsTr("Внешние адреса этого ПК: ") + (BeamEasyTier.state.external_ips || []).join(", ") + qsTr(". Наличие адреса не подтверждает доступность входящих соединений.") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!BeamEasyTier.state.tcp_only; text: qsTr("Прямое соединение использует TCP. При потерях в сети повторная передача может задерживать видео. Для прямого UDP проверьте, что сети обеих машин разрешают UDP.") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#ff9393"; visible: !!BeamEasyTier.state.error; text: BeamEasyTier.state.error || "" }
         Flow {

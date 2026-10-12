@@ -72,7 +72,7 @@ public final class BeamEasyTierProfile {
         if (id != null) config.append("hostname = \"Beam-Client\"\n");
         config.append("[network_identity]\nnetwork_name = \"").append(network).append("\"\nnetwork_secret = \"").append(secret).append("\"\n");
         for (String peer : peers.split(" ")) config.append("[[peer]]\nuri = \"").append(peer).append("\"\n");
-        config.append("[flags]\nenable_encryption = true\ndefault_protocol = \"udp\"\nmtu = 1380\nmulti_thread = true\nmulti_thread_count = 2\nbind_device = false\nrelay_network_whitelist = \"\"\naccept_dns = false\nenable_exit_node = false\nenable_kcp_proxy = false\nenable_quic_proxy = false\nenable_udp_broadcast_relay = false\ndisable_upnp = true\np2p_only = ").append(directOnly).append('\n');
+        config.append("[flags]\nenable_encryption = true\ndefault_protocol = \"udp\"\nmtu = 1380\ndisable_p2p = false\nlazy_p2p = false\nneed_p2p = true\nlatency_first = false\nmulti_thread = true\nmulti_thread_count = 2\nbind_device = false\nrelay_network_whitelist = \"\"\naccept_dns = false\nenable_exit_node = false\nenable_kcp_proxy = false\nenable_quic_proxy = false\nenable_udp_broadcast_relay = false\ndisable_upnp = true\np2p_only = ").append(directOnly).append('\n');
         // Inbound filter, as on Windows: nobody may open a connection to this device.
         // EasyTier 2.6.4 still lets in replies to connections Beam opened itself.
         return config.append("[[acl.acl_v1.chains]]\nname = \"beam_client\"\nchain_type = 1\nenabled = true\ndefault_action = 2\n").toString();

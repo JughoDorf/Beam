@@ -4,10 +4,12 @@
 #include <filesystem>
 #include <condition_variable>
 #include <thread>
+#include <algorithm>
 #include "../../../common/easytier/profile.h"
 #include "../../../common/easytier/setup.h"
 #include "shared_network.h"
 #include <boost/asio/ip/address_v4.hpp>
+#include <boost/asio/ip/address.hpp>
 #ifdef _WIN32
 #include "../../../common/easytier/nodes_launch_windows.h"
 #endif
@@ -60,6 +62,25 @@ inline nlohmann::json snapshot() {
     result["error"] = value.value("error", "");
     // The pinned 2.6.4 CLI returns a peer table array, never a node configuration.
     if (value.contains("peers") && value["peers"].is_array()) result["peer_routes"] = value["peers"];
+    result["external_ips"] = nlohmann::json::array();
+    try {
+      if (recent_write(directory / "network-info.json", std::chrono::seconds(60))) {
+        const auto node = nlohmann::json::parse(read(directory / "network-info.json", 65536), nullptr, false);
+        if (node.is_object() && node.contains("stun_info") && node["stun_info"].is_object()) {
+          const auto ips = node["stun_info"].value("public_ip", nlohmann::json());
+          if (ips.is_array()) for (const auto &entry : ips) {
+            if (!entry.is_string() || result["external_ips"].size() >= 8) continue;
+            boost::system::error_code error;
+            const auto ip = boost::asio::ip::make_address(entry.get<std::string>(), error);
+            if (!error && !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast()) {
+              const auto text = ip.to_string();
+              if (std::find(result["external_ips"].begin(), result["external_ips"].end(), text) == result["external_ips"].end())
+                result["external_ips"].push_back(text);
+            }
+          }
+        }
+      }
+    } catch (...) { /* Optional IP diagnostics cannot fail the network API. */ }
   } else if (!value.is_discarded()) result["error"] = value.value("error", "");
   return result;
 #else

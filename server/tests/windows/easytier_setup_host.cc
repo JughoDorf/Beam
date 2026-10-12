@@ -27,6 +27,7 @@ int wmain(int count, wchar_t **args) {
   } else {
     const bool fail = fs::exists(directory/"fixture-runtime-fail");
     write(directory/"status.json", fail ? "{\"ready\":false,\"error\":\"fixture_runtime_failed\"}" : "{\"ready\":true,\"peers\":[]}");
+    write(directory/"network-info.json", R"({"config":"private-fixture-config","hostname":"private-fixture-name","stun_info":{"public_ip":["8.8.8.8","8.8.8.8","2001:4860:4860::8888","127.0.0.1","invalid",42]}})");
     for (int i = 0; i < 1200 && !stopped(); ++i) Sleep(50);
   }
   CloseHandle(lock); CloseHandle(parent); return 0;

@@ -91,6 +91,23 @@ int main(int argc, char **argv) {
       check(!backend.state().contains("ping"), "Closed window keeps the last status without reading the files");
       backend.setActive(true);
       check(backend.active() && backend.state().value("ping").toString() == "9", "Opening the EasyTier window reads the status at once");
+      {
+        QFile file(root + "/network-info.json"); check(file.open(QFile::WriteOnly), "Node diagnostics fixture opens");
+        file.write(R"({"config":"must-not-escape","hostname":"private-name","stun_info":{"public_ip":["8.8.8.8","8.8.8.8","2001:4860:4860::8888","127.0.0.1","invalid",42]}})"); file.close();
+        backend.refresh();
+        check(backend.state().value("external_ips").toStringList() == QStringList({"8.8.8.8", "2001:4860:4860::8888"}) &&
+              !backend.state().contains("config") && !backend.state().contains("hostname"),
+              "Only valid unique external IP observations enter UI state, never private node fields");
+        std::filesystem::last_write_time(std::filesystem::path((root + "/network-info.json").toStdWString()),
+          std::filesystem::file_time_type::clock::now() - std::chrono::seconds(70));
+        backend.refresh();
+        check(!backend.state().contains("external_ips") && backend.state().value("server_connected").toBool(),
+              "Expired IP observations disappear without affecting the server route");
+        check(file.open(QFile::WriteOnly), "Malformed diagnostics fixture opens"); file.write("not JSON"); file.close();
+        backend.refresh();
+        check(backend.state().value("external_ips").toStringList().isEmpty() && backend.state().value("server_connected").toBool(),
+              "Invalid optional diagnostics do not interrupt a working route");
+      }
       QElapsedTimer ticks; ticks.start();
       int changes = 0;
       auto counter = QObject::connect(&backend, &BeamEasyTier::changed, [&] { ++changes; });

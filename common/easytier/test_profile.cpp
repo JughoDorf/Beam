@@ -20,6 +20,15 @@ int main() {
   assert(server.find("enable_encryption = true") != std::string::npos);
   assert(server.find("relay_network_whitelist = \"\"") != std::string::npos);
   assert(server.find("disable_upnp = true") != std::string::npos);
+  // Active P2P establishment, direct shortest-hop route and relay fallback.
+  for (const auto &role : {p, [&] { auto client = p; client.server = false; return client; }()}) {
+    const auto automatic = toml(role);
+    for (const auto &flag : {"disable_p2p = false", "lazy_p2p = false", "need_p2p = true", "latency_first = false", "p2p_only = false"})
+      assert(automatic.find(flag) != std::string::npos);
+    auto restricted = role; restricted.direct_only = true;
+    assert(toml(restricted).find("p2p_only = true") != std::string::npos);
+    assert(parse(serialize(restricted)).direct_only);
+  }
   assert(server.find("enable_kcp_proxy = false") != std::string::npos && server.find("enable_quic_proxy = false") != std::string::npos);
   assert(server.find("proxy_network") == std::string::npos && server.find("exit_nodes") == std::string::npos);
   const auto exported = client_configuration(p);

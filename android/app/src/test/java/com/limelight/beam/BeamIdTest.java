@@ -59,6 +59,8 @@ public class BeamIdTest {
     @Test public void idProfileHidesTheDeviceAndFiltersInbound() {
         BeamEasyTierProfile profile = new BeamEasyTierProfile(BeamId.parse("482 913 557"), "tcp://node.example:11010 udp://other.example:11010");
         String toml = profile.toml();
+        for (String flag : new String[]{"disable_p2p = false", "lazy_p2p = false", "need_p2p = true", "latency_first = false", "p2p_only = false"})
+            assertTrue(flag, toml.contains(flag));
         assertEquals("10.200.122.1:49000", profile.serverAddress());
         assertTrue(toml.contains("ipv4 = \"10.200.122.0/24\"\ndhcp = true\n"));
         assertTrue(toml.contains("hostname = \"Beam-Client\"\n[network_identity]\nnetwork_name = \"beam-d371c47eae48888ff9c0d7c0ba6bab5a\"\n"));

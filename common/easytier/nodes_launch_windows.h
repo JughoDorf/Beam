@@ -18,7 +18,7 @@ inline void launch_node_check(const fs::path &module, const fs::path &directory,
   if (active(directory)) throw std::invalid_argument("Disconnect EasyTier before checking nodes");
   const auto check = node_check_directory(directory);
   if (node_check_busy(directory)) throw std::invalid_argument("A node check is already running");
-  if (!fs::is_regular_file(module / "beam-easytier-host.exe")) throw std::invalid_argument("Install the updated EasyTier module");
+  if (module.empty() || !fs::is_regular_file(module / "beam-easytier-host.exe")) throw std::invalid_argument("Install the updated EasyTier module");
   const auto normalized = normalize_nodes(nodes);
   private_directory(check);
   std::error_code ignored; fs::remove(check / "stop", ignored);
