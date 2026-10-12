@@ -5,6 +5,7 @@
 #pragma once
 
 // local includes
+#include "src/beam/encoder_capabilities.h"
 #include "input.h"
 #include "platform/common.h"
 #include "thread_safe.h"
@@ -345,6 +346,13 @@ namespace video {
   extern int active_av1_mode;
   extern bool last_encoder_probe_supported_ref_frames_invalidation;
   extern std::array<bool, 3> last_encoder_probe_supported_yuv444_for_codec;  // 0 - H.264, 1 - HEVC, 2 - AV1
+
+  /**
+   * @brief Complete codec/HDR/independent-display metadata from the last successful probe.
+   * @details Does not wait for probing or read its mutable state. Failed probes retain
+   *          the preceding advertisement; the capture and negotiation state is unchanged.
+   */
+  beam::encoder_capabilities::snapshot_t encoder_capabilities();
 
   void capture(
     safe::mail_t mail,

@@ -1326,6 +1326,8 @@ namespace nvhttp {
   void serverinfo(std::shared_ptr<typename SimpleWeb::ServerBase<T>::Response> response, std::shared_ptr<typename SimpleWeb::ServerBase<T>::Request> request) {
     print_req<T>(request);
 
+    const auto capabilities = video::encoder_capabilities();
+
     int pair_status = 0;
     if constexpr (std::is_same_v<SunshineHTTPS, T>) {
       auto args = request->parse_query_string();
@@ -1348,7 +1350,7 @@ namespace nvhttp {
     tree.put("root.uniqueid", http::unique_id);
     tree.put("root.HttpsPort", net::map_port(PORT_HTTPS));
     tree.put("root.ExternalPort", net::map_port(PORT_HTTP));
-    tree.put("root.MaxLumaPixelsHEVC", video::active_hevc_mode > 1 ? "1869449984" : "0");
+    tree.put("root.MaxLumaPixelsHEVC", capabilities.hevc_mode > 1 ? "1869449984" : "0");
 
     // Beam: the Beam client logs in here with a user name and password
     tree.put("root.BeamServer", 1);
@@ -1413,35 +1415,35 @@ namespace nvhttp {
     }
 
     uint32_t codec_mode_flags = SCM_H264;
-    if (video::last_encoder_probe_supported_yuv444_for_codec[0]) {
+    if (capabilities.yuv444_for_codec[0]) {
       codec_mode_flags |= SCM_H264_HIGH8_444;
     }
-    if (video::active_hevc_mode >= 2) {
+    if (capabilities.hevc_mode >= 2) {
       codec_mode_flags |= SCM_HEVC;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[1]) {
+      if (capabilities.yuv444_for_codec[1]) {
         codec_mode_flags |= SCM_HEVC_REXT8_444;
       }
     }
-    if (video::active_hevc_mode >= 3) {
+    if (capabilities.hevc_mode >= 3) {
       codec_mode_flags |= SCM_HEVC_MAIN10;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[1]) {
+      if (capabilities.yuv444_for_codec[1]) {
         codec_mode_flags |= SCM_HEVC_REXT10_444;
       }
     }
-    if (video::active_av1_mode >= 2) {
+    if (capabilities.av1_mode >= 2) {
       codec_mode_flags |= SCM_AV1_MAIN8;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[2]) {
+      if (capabilities.yuv444_for_codec[2]) {
         codec_mode_flags |= SCM_AV1_HIGH8_444;
       }
     }
-    if (video::active_av1_mode >= 3) {
+    if (capabilities.av1_mode >= 3) {
       codec_mode_flags |= SCM_AV1_MAIN10;
-      if (video::last_encoder_probe_supported_yuv444_for_codec[2]) {
+      if (capabilities.yuv444_for_codec[2]) {
         codec_mode_flags |= SCM_AV1_HIGH10_444;
       }
     }
     tree.put("root.ServerCodecModeSupport", codec_mode_flags);
-    tree.put("root.BeamIndependentDisplays", video::beam_independent_displays_supported() ? 1 : 0);
+    tree.put("root.BeamIndependentDisplays", capabilities.independent_displays ? 1 : 0);
 
     tree.put("root.PairStatus", pair_status);
 
@@ -1684,6 +1686,8 @@ namespace nvhttp {
   void applist(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
+    const auto capabilities = video::encoder_capabilities();
+
     pt::ptree tree;
 
     auto g = util::fail_guard([&]() {
@@ -1704,7 +1708,7 @@ namespace nvhttp {
       const auto user = beam_user_of(*named_cert_p);
       for (const auto &display : beam::displays::list_for(user)) {
         pt::ptree app;
-        app.put("IsHdrSupported"s, video::active_hevc_mode >= 3 ? 1 : 0);
+        app.put("IsHdrSupported"s, capabilities.hevc_mode >= 3 ? 1 : 0);
         if (display.is_virtual) {
           // Created at the resolution and frame rate the client asks for
           app.put("AppTitle"s, display.name);
@@ -1764,7 +1768,7 @@ namespace nvhttp {
 
         pt::ptree app_node;
 
-        app_node.put("IsHdrSupported"s, video::active_hevc_mode == 3 ? 1 : 0);
+        app_node.put("IsHdrSupported"s, capabilities.hevc_mode == 3 ? 1 : 0);
         app_node.put("AppTitle"s, app_name);
         app_node.put("UUID", app.uuid);
         app_node.put("IDX", app.idx);
@@ -1790,12 +1794,12 @@ namespace nvhttp {
 
   }
 
-  /// Beam: a client asked to launch or resume; the launch path now owns encoder probing.
-  std::atomic<bool> beam_launch_requested {false};
+  /// Beam: the early probe must finish before a launch can change display or encoder state.
+  beam::encoder_warmup::gate_t beam_encoder_warmup;
 
   void launch(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
-    beam_launch_requested = true;
+    beam_encoder_warmup.begin_launch();
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
@@ -1827,7 +1831,9 @@ namespace nvhttp {
       }
       auxiliary = true;
     }
-    if (independent && (!beam::screens::valid_channel(channel) || !video::beam_independent_displays_supported())) {
+    const beam::encoder_capabilities::independent_launch_t independent_launch {
+      independent, beam::screens::valid_channel(channel), video::encoder_capabilities()};
+    if (!independent_launch.preflight_allowed()) {
       tree.put("root.<xmlattr>.status_code", 409);
       tree.put("root.<xmlattr>.status_message", "Сервер не поддерживает независимые экраны");
       return;
@@ -2090,6 +2096,15 @@ namespace nvhttp {
       tree.put("root.gamesession", 0);
     }
 
+    // The early probe may have failed since the last advertisement. Let the authorized
+    // launch restore an encoder normally, then require its actual parallel-capture support.
+    if (independent && !independent_launch.stream_allowed(video::beam_independent_displays_supported())) {
+      tree.put("root.<xmlattr>.status_code", 409);
+      tree.put("root.<xmlattr>.status_message", "Сервер не поддерживает независимые экраны");
+      tree.put("root.gamesession", 0);
+      return;
+    }
+
     tree.put("root.<xmlattr>.status_code", 200);
     tree.put(
       "root.sessionUrl0",
@@ -2107,7 +2122,7 @@ namespace nvhttp {
 
   void resume(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
-    beam_launch_requested = true;
+    beam_encoder_warmup.begin_launch();
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
@@ -2748,14 +2763,19 @@ namespace nvhttp {
       if (warmup_changed.wait_for(lock, beam::encoder_warmup::delay(uptime, std::chrono::milliseconds::zero()), [&] { return warmup_stop; })) {
         return;
       }
-      lock.unlock();
-      if (!beam::encoder_warmup::allowed(beam_launch_requested, rtsp_stream::session_count())) {
+      if (shutdown_event->peek()) {
         return;
       }
-      const auto started = std::chrono::steady_clock::now();
-      const auto result = video::probe_encoders_ahead();
-      BOOST_LOG(info) << "Beam: encoder check ahead of the first session "sv << (result ? "failed"sv : "done"sv) << " in "sv
-                      << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms"sv;
+      lock.unlock();
+      beam_encoder_warmup.probe_if_idle([] { return rtsp_stream::session_count(); }, [&] {
+        if (shutdown_event->peek()) {
+          return;
+        }
+        const auto started = std::chrono::steady_clock::now();
+        const auto result = video::probe_encoders_ahead();
+        BOOST_LOG(info) << "Beam: encoder check ahead of the first session "sv << (result ? "failed"sv : "done"sv) << " in "sv
+                        << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms"sv;
+      });
     });
 
     // Wait for any event

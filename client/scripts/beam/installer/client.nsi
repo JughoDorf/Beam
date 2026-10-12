@@ -80,6 +80,14 @@ Section "Клиент Beam" SecClient
   RMDir /r "$INSTDIR\Client\qml\QtQuick\NativeStyle"
   RMDir /r "$INSTDIR\Client\translations"
   Delete "$INSTDIR\Client\avformat-63.dll"
+  ; Keep upgrades as small as a fresh install: the package's PE import check
+  ; verifies these obsolete vendor DLLs are unused before pruning them.
+  Delete "$INSTDIR\Client\libssl-3-x64.dll"
+  Delete "$INSTDIR\Client\vccorlib140.dll"
+  Delete "$INSTDIR\Client\concrt140.dll"
+  Delete "$INSTDIR\Client\msvcp140_atomic_wait.dll"
+  Delete "$INSTDIR\Client\vcruntime140_threads.dll"
+  Delete "$INSTDIR\Client\msvcp140_codecvt_ids.dll"
   SetOutPath "$INSTDIR\Client"
   File /r "${STAGE}\client\*"
   SetOutPath "$INSTDIR"

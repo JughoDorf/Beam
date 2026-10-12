@@ -94,6 +94,10 @@ Section "Сервер Beam" SecServer
   DetailPrint "Остановка работающего сервера Beam..."
   Call StopService
 
+  ; These vendor images are absent from the new package and have no web/tray
+  ; reader on Windows. Remove their old copies on upgrade; keep used icons.
+  Delete "$INSTDIR\Server\assets\web\images\logo-beam.svg"
+  Delete "$INSTDIR\Server\assets\web\images\beam.png"
   File /r "${STAGE}\server\*"
 
   DetailPrint "Разрешение сервера в брандмауэре Windows..."

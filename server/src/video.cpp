@@ -2936,6 +2936,18 @@ namespace video {
   /// Beam: launches and the early probe before the first session (beam/encoder_warmup.h)
   /// never test encoders at the same time.
   static std::mutex probe_lock;
+  static beam::encoder_capabilities::publication_t advertised_encoder_capabilities;
+  static bool encoder_capabilities_initialized = false;  ///< Accessed only under probe_lock.
+
+  beam::encoder_capabilities::snapshot_t encoder_capabilities() {
+    return advertised_encoder_capabilities.load();
+  }
+
+  /// Read probing state only while probe_lock is held; HTTP readers use the publication above.
+  static beam::encoder_capabilities::snapshot_t encoder_capabilities_unlocked() {
+    return {active_hevc_mode, active_av1_mode, last_encoder_probe_supported_ref_frames_invalidation,
+            last_encoder_probe_supported_yuv444_for_codec, beam_independent_displays_supported()};
+  }
 
   static int probe_encoders_unlocked() {
     if (!allow_encoder_probing()) {
@@ -3127,9 +3139,21 @@ namespace video {
     return 0;
   }
 
+  static int probe_encoders_and_publish_unlocked() {
+    if (!encoder_capabilities_initialized) {
+      // Configuration is parsed before the first startup probe. Preserve that original
+      // initial advertisement even when no connected display can be probed yet.
+      advertised_encoder_capabilities.publish_after_probe(0, encoder_capabilities_unlocked());
+      encoder_capabilities_initialized = true;
+    }
+    const auto result = probe_encoders_unlocked();
+    advertised_encoder_capabilities.publish_after_probe(result, encoder_capabilities_unlocked());
+    return result;
+  }
+
   int probe_encoders() {
     std::lock_guard probe_guard {probe_lock};
-    return probe_encoders_unlocked();
+    return probe_encoders_and_publish_unlocked();
   }
 
   int probe_encoders_ahead() {
@@ -3138,7 +3162,7 @@ namespace video {
     const auto av1_mode = active_av1_mode;
     const auto ref_frames_invalidation = last_encoder_probe_supported_ref_frames_invalidation;
     const auto yuv444 = last_encoder_probe_supported_yuv444_for_codec;
-    const auto result = probe_encoders_unlocked();
+    const auto result = probe_encoders_and_publish_unlocked();
     if (result) {
       // Keep advertising what the last good probe found; no encoder is chosen now,
       // so the next launch probes again exactly as without the early probe.

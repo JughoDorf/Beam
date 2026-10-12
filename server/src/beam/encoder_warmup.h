@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
+#include <utility>
 
 namespace beam::encoder_warmup {
   /// System uptime after which boot-time driver initialization is considered finished.
@@ -42,4 +44,42 @@ namespace beam::encoder_warmup {
   inline bool allowed(bool launch_requested, int sessions) {
     return !launch_requested && sessions == 0;
   }
+
+  /**
+   * @brief Serialize the early probe with the beginning of a launch or resume.
+   *
+   * A launch must claim this gate before changing display or encoder state. If a
+   * probe is already running, it finishes first. Once a launch has claimed the
+   * gate, no early probe may start, even if there are not yet active RTSP sessions.
+   * The idle check and the complete probe share the same lock; a separate atomic
+   * check before acquiring the encoder-probe lock would leave a launch race.
+   */
+  class gate_t {
+  public:
+    /// Call at the start of both launch and resume, before display preparation.
+    void begin_launch() {
+      std::lock_guard lock {mutex_};
+      launch_requested_ = true;
+    }
+
+    /**
+     * @brief Run the probe under the gate only if no launch or session exists.
+     * @param session_count Callable returning the current active session count.
+     * @param probe Callable running the entire early encoder probe.
+     * @return True if the probe ran, false if it was skipped.
+     */
+    template<class SessionCount, class Probe>
+    bool probe_if_idle(SessionCount &&session_count, Probe &&probe) {
+      std::lock_guard lock {mutex_};
+      if (launch_requested_ || std::forward<SessionCount>(session_count)() != 0) {
+        return false;
+      }
+      std::forward<Probe>(probe)();
+      return true;
+    }
+
+  private:
+    std::mutex mutex_;
+    bool launch_requested_ {false};
+  };
 }  // namespace beam::encoder_warmup
