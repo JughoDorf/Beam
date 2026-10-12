@@ -5,7 +5,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 RequestExecutionLevel admin
 !ifndef VERSION
-  !define VERSION "2.1.8"
+  !define VERSION "2.2.1"
 !endif
 !ifndef STAGE
   !error "STAGE is required"
@@ -113,7 +113,7 @@ SectionEnd
 !include "${__FILEDIR__}\..\..\..\..\common\easytier\install-module.nsh"
 ; The network starts only when the user connects by ID and confirms the Windows prompt.
 Section "Подключение по ID через интернет" SecEasyTier
-  !insertmacro InstallBeamEasyTier "${EASYTIER_STAGE}" "$INSTDIR\Client" Client
+  !insertmacro InstallBeamEasyTierPayload "${EASYTIER_STAGE}" "$INSTDIR\Client" Client
   ${GetSize} "$INSTDIR\Client" "/S=0K" $0 $1 $2
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
 SectionEnd

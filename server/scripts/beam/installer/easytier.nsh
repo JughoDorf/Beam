@@ -4,7 +4,7 @@
 ; not copy VPN files or add its firewall rule as part of the base server.
 Section /o "Интернет через EasyTier" SecEasyTier
   ${If} ${SectionIsSelected} ${SecServer}
-    !insertmacro InstallBeamEasyTier "${STAGE}\easytier" "$INSTDIR\Server" Server
+    !insertmacro InstallBeamEasyTierPayload "${STAGE}\easytier" "$INSTDIR\Server" Server
   ${EndIf}
 SectionEnd
 

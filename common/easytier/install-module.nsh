@@ -22,4 +22,30 @@
     !insertmacro ConfigureBeamEasyTierFirewall "${Directory}" "${Component}"
   ${EndIf}
 !macroend
+
+; The server and client installers inside BeamSetup are built with BEAM_EXTERNAL_EASYTIER:
+; they carry no module. BeamSetup unpacks its single copy and passes /EASYTIERFROM=<folder>;
+; the installer copies it at the usual moment (the server service is stopped then).
+; Standalone installers keep their own payload. Needs LogicLib and FileFunc.
+!macro InstallBeamEasyTierPayload Payload Directory Component
+  !ifdef BEAM_EXTERNAL_EASYTIER
+    ${GetParameters} $R8
+    ClearErrors
+    ${GetOptions} $R8 "/EASYTIERFROM=" $R9
+    ${If} ${Errors}
+    ${OrIfNot} ${FileExists} "$R9\beam-easytier-host.exe"
+      DetailPrint "EasyTier: модуль не передан установщику, прежний модуль не менялся."
+    ${ElseIf} ${Directory} != ""
+      CreateDirectory "${Directory}\easytier"
+      ClearErrors
+      CopyFiles /SILENT "$R9\*.*" "${Directory}\easytier"
+      ${If} ${Errors}
+        MessageBox MB_ICONEXCLAMATION "Не удалось обновить модуль EasyTier в ${Directory}\easytier. Закройте Beam и повторите установку." /SD IDOK
+      ${EndIf}
+      !insertmacro ConfigureBeamEasyTierFirewall "${Directory}" "${Component}"
+    ${EndIf}
+  !else
+    !insertmacro InstallBeamEasyTier "${Payload}" "${Directory}" "${Component}"
+  !endif
+!macroend
 !endif

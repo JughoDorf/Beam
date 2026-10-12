@@ -90,11 +90,16 @@ $before = @{}
 foreach ($component in $components) {
     $before[$component] = (Get-ChildItem -LiteralPath (Get-StagedPath $component) -File -Recurse | Measure-Object Length -Sum).Sum
 }
-$unusedDll = 'avformat-63.dll'
-$dllPath = Get-StagedPath ('client/' + $unusedDll)
-if (Test-Path -LiteralPath $dllPath) {
-    foreach ($binary in Get-ChildItem -LiteralPath (Get-StagedPath 'client') -File -Recurse | Where-Object {$_.Extension -in '.exe','.dll' -and $_.Name -ne $unusedDll}) {
-        if ([BeamPackageImports]::Read($binary.FullName) -contains $unusedDll) {throw "Cannot remove $unusedDll; imported by $($binary.Name)"}
+# Deployed but never loaded on Windows: FFmpeg's demuxer library; libssl (Qt uses Schannel and
+# ships no OpenSSL TLS plugin; libcrypto stays); VC++ runtime parts no binary imports
+# (C++/CX, Concurrency Runtime, C++20 atomic wait, C11 threads, codecvt IDs).
+$unusedDlls = @('avformat-63.dll','libssl-3-x64.dll','vccorlib140.dll','concrt140.dll',
+    'msvcp140_atomic_wait.dll','vcruntime140_threads.dll','msvcp140_codecvt_ids.dll')
+if (Test-Path -LiteralPath (Get-StagedPath 'client/tls/qopensslbackend.dll')) {throw 'The OpenSSL TLS plugin would load libssl'}
+$binaries = Get-ChildItem -LiteralPath (Get-StagedPath 'client') -File -Recurse | Where-Object {$_.Extension -in '.exe','.dll'}
+foreach ($binary in $binaries | Where-Object {$_.Name -notin $unusedDlls}) {
+    foreach ($import in [BeamPackageImports]::Read($binary.FullName)) {
+        if ($import -in $unusedDlls) {throw "Cannot remove $import; imported by $($binary.Name)"}
     }
 }
 # Match Moonlight's deployment: Material with Basic fallback, no other styles.
@@ -112,13 +117,21 @@ foreach ($file in Get-ChildItem -LiteralPath (Get-StagedPath 'client/qml') -File
     $relative=$file.FullName.Substring($stage.Length+1)
     Remove-Item -LiteralPath (Get-StagedPath $relative) -Force
 }
-if (Test-Path -LiteralPath $dllPath) {Remove-Item -LiteralPath $dllPath -Force}
-# Windows tray uses ICO; these status SVG/PNG variants belong to Linux/macOS.
+foreach ($name in $unusedDlls) {
+    $path=Get-StagedPath ('client/'+$name)
+    if (Test-Path -LiteralPath $path) {Remove-Item -LiteralPath $path -Force}
+}
+# Windows tray uses ICO; these status SVG/PNG variants belong to Linux/macOS. The web panel
+# serves only beam.ico and logo-beam-45.png: the 1 MB raster SVG and the large PNG are unused.
 foreach ($name in $(if (!$clientOnly) {@('beam-playing','beam-pausing','beam-locked')})) {
     foreach ($suffix in @('.svg','.png','-16.png','-45.png')) {
         $path=Get-StagedPath ('server/assets/web/images/'+$name+$suffix)
         if (Test-Path -LiteralPath $path) {Remove-Item -LiteralPath $path -Force}
     }
+}
+foreach ($name in $(if (!$clientOnly) {@('logo-beam.svg','beam.png')})) {
+    $path=Get-StagedPath ('server/assets/web/images/'+$name)
+    if (Test-Path -LiteralPath $path) {Remove-Item -LiteralPath $path -Force}
 }
 foreach ($component in $components) {
     $after=(Get-ChildItem -LiteralPath (Get-StagedPath $component) -File -Recurse | Measure-Object Length -Sum).Sum

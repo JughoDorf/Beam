@@ -495,10 +495,13 @@ namespace proc {
     auto resetHDRThread = std::thread([this, enable_hdr = launch_session->enable_hdr]{
       // Windows doesn't seem to be able to set HDR correctly when a display is just connected / changed resolution,
       // so we have tooggle HDR for the virtual display manually after a delay.
+      // Beam: wait for the display first. The access check below validates the whole display
+      // configuration (0.5-1.7 s here) and held back the launch reply; sessions that never name
+      // a display (independent windows) now skip it, the virtual display checks as before.
       auto retryInterval = 200ms;
-      while (is_changing_settings_going_to_fail()) {
+      while (this->display_name.empty()) {
         if (retryInterval > 2s) {
-          BOOST_LOG(warning) << "Restoring HDR settings failed due to retry timeout!";
+          BOOST_LOG(warning) << "Not getting current display in time! HDR will not be toggled.";
           return;
         }
         std::this_thread::sleep_for(retryInterval);
@@ -506,9 +509,9 @@ namespace proc {
       }
 
       retryInterval = 200ms;
-      while (this->display_name.empty()) {
+      while (is_changing_settings_going_to_fail()) {
         if (retryInterval > 2s) {
-          BOOST_LOG(warning) << "Not getting current display in time! HDR will not be toggled.";
+          BOOST_LOG(warning) << "Restoring HDR settings failed due to retry timeout!";
           return;
         }
         std::this_thread::sleep_for(retryInterval);

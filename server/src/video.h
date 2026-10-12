@@ -383,4 +383,13 @@ namespace video {
    * @warning This is only safe to call when there is no client actively streaming.
    */
   int probe_encoders();
+
+  /**
+   * @brief Beam: the first session's encoder probe, run ahead of time while nobody connects.
+   *
+   * Same as probe_encoders(), but a failure (for example no display yet) leaves the codec
+   * modes from the last good probe advertised in /serverinfo; the next launch probes again.
+   * Serialized with probe_encoders().
+   */
+  int probe_encoders_ahead();
 }  // namespace video

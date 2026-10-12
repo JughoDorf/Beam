@@ -6,12 +6,16 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 // standard includes
+#include <atomic>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <format>
 #include <optional>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <string>
 
@@ -50,6 +54,7 @@
 #include "src/beam/access.h"
 #include "src/beam/preview.h"
 #include "src/beam/connections.h"
+#include "src/beam/encoder_warmup.h"
 
 #ifdef _WIN32
   #include "platform/windows/virtual_display.h"
@@ -1785,8 +1790,12 @@ namespace nvhttp {
 
   }
 
+  /// Beam: a client asked to launch or resume; the launch path now owns encoder probing.
+  std::atomic<bool> beam_launch_requested {false};
+
   void launch(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
+    beam_launch_requested = true;
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
@@ -2098,6 +2107,7 @@ namespace nvhttp {
 
   void resume(bool &host_audio, resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
+    beam_launch_requested = true;
 
     pt::ptree tree;
     auto g = util::fail_guard([&]() {
@@ -2723,8 +2733,40 @@ namespace nvhttp {
       });
     }
 
+    // Beam: run Sunshine's first-session encoder probe while nobody is connecting, once the
+    // system is past its boot phase, so the first connection does not wait for it.
+    std::mutex warmup_lock;
+    std::condition_variable warmup_changed;
+    bool warmup_stop = false;
+    std::thread warmup([&]() {
+#ifdef _WIN32
+      const auto uptime = std::chrono::milliseconds(GetTickCount64());
+#else
+      const auto uptime = beam::encoder_warmup::boot_settled;  // the first-session re-probe is Windows-only
+#endif
+      std::unique_lock lock {warmup_lock};
+      if (warmup_changed.wait_for(lock, beam::encoder_warmup::delay(uptime, std::chrono::milliseconds::zero()), [&] { return warmup_stop; })) {
+        return;
+      }
+      lock.unlock();
+      if (!beam::encoder_warmup::allowed(beam_launch_requested, rtsp_stream::session_count())) {
+        return;
+      }
+      const auto started = std::chrono::steady_clock::now();
+      const auto result = video::probe_encoders_ahead();
+      BOOST_LOG(info) << "Beam: encoder check ahead of the first session "sv << (result ? "failed"sv : "done"sv) << " in "sv
+                      << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms"sv;
+    });
+
     // Wait for any event
     shutdown_event->view();
+
+    {
+      std::lock_guard lock {warmup_lock};
+      warmup_stop = true;
+    }
+    warmup_changed.notify_all();
+    warmup.join();
 
     {
       std::lock_guard lock {pairing_mutex};

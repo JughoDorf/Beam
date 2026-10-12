@@ -1,18 +1,23 @@
 ; Beam combined installer: one wizard for the server, the client and the EasyTier module.
 ;
-; It carries the very same BeamServerSetup and BeamClientSetup that are offered separately and
-; runs them silently with the chosen options. Installs, updates, settings and the two uninstall
-; entries ("Beam Server", "Beam Client") therefore stay exactly as with the separate installers.
+; It carries BeamServerSetup and BeamClientSetup built from the same stage as the separate ones,
+; only without their copy of the EasyTier module (BEAM_EXTERNAL_EASYTIER), and runs them silently
+; with the chosen options. The module is stored here once and handed to them as /EASYTIERFROM.
+; Installs, updates, settings and the two uninstall entries ("Beam Server", "Beam Client")
+; therefore stay exactly as with the separate installers.
 ;
 ; Built by scripts/beam/package.sh after the two separate installers:
 ;   makensis -DVERSION=<bundle> -DSERVER_VERSION=... -DCLIENT_VERSION=... -DSERVER_SETUP=<exe>
-;            -DCLIENT_SETUP=<exe> -DICON=<ico> [-DOUTFILE=<exe>] beam-setup.nsi
+;            -DCLIENT_SETUP=<exe> -DEASYTIER_STAGE=<verified module folder> -DICON=<ico>
+;            [-DOUTFILE=<exe>] beam-setup.nsi
 ; -DPREVIEW builds a look-only copy for screenshots: no admin rights, nothing is installed.
 
 Unicode true
 ManifestDPIAware true
-; Not solid: the two setups are already LZMA archives and are stored as they are.
-SetCompressor zlib
+; Not solid: the two setups are already LZMA archives and are stored as they are;
+; the EasyTier module is compressed once here.
+SetCompressor lzma
+SetCompressorDictSize 32
 !ifdef PREVIEW
   RequestExecutionLevel user
 !else
@@ -36,6 +41,11 @@ SetCompressor zlib
 !endif
 !ifndef ICON
   !error "ICON must point at beam.ico"
+!endif
+!ifndef PREVIEW
+  !ifndef EASYTIER_STAGE
+    !error "EASYTIER_STAGE must point at the verified EasyTier module folder"
+  !endif
 !endif
 !ifndef OUTFILE
   !define OUTFILE "BeamSetup-${VERSION}.exe"
@@ -234,6 +244,15 @@ Function ComponentsLeave
 FunctionEnd
 
 !ifndef PREVIEW
+; The verified EasyTier module, stored once for both components.
+Function ExtractEasyTier
+  ${IfNot} ${FileExists} "$PLUGINSDIR\easytier\beam-easytier-host.exe"
+    SetOutPath "$PLUGINSDIR\easytier"
+    File /r "${EASYTIER_STAGE}\*"
+    SetOutPath "$PLUGINSDIR"
+  ${EndIf}
+FunctionEnd
+
 ; Runs the separate server installer silently with the chosen options. The admin password
 ; travels in a file in this installer's private temporary folder, never on a command line.
 Function InstallServer
@@ -270,7 +289,8 @@ Function InstallServer
     StrCpy $2 "$2 /NOVIRTUAL"
   ${EndIf}
   ${If} ${SectionIsSelected} ${SecEasyTier}
-    StrCpy $2 "$2 /EASYTIER"
+    Call ExtractEasyTier
+    StrCpy $2 '$2 /EASYTIER /EASYTIERFROM="$PLUGINSDIR\easytier"'
   ${Else}
     StrCpy $2 "$2 /NOEASYTIER"
   ${EndIf}
@@ -304,7 +324,10 @@ Function InstallClient
   File "/oname=$PLUGINSDIR\BeamClientSetup.exe" "${CLIENT_SETUP}"
   SetCompress auto
   StrCpy $2 "/S"
-  ${IfNot} ${SectionIsSelected} ${SecClientId}
+  ${If} ${SectionIsSelected} ${SecClientId}
+    Call ExtractEasyTier
+    StrCpy $2 '$2 /EASYTIERFROM="$PLUGINSDIR\easytier"'
+  ${Else}
     StrCpy $2 "$2 /NOEASYTIER"
   ${EndIf}
   ; /D must come last and unquoted.

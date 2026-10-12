@@ -46,12 +46,21 @@ for component in Server Client; do
   makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$component_version" -DSTAGE="$(cygpath -w "$STAGE")" -DOUTFILE="$(cygpath -w "$OUT")" "$installer"
   echo "INSTALLER OK: $OUT"
 done
-# One wizard for everything: BeamSetup carries the two installers above, byte for byte, and runs
-# them silently with the chosen options, so both stay available and behave the same separately.
+# One wizard for everything: BeamSetup carries the same two installers, built from the same stage
+# without their own copy of the EasyTier module, plus that module once; it runs them silently
+# with the chosen options, so both behave exactly as the separate installers above.
+INNER="$(pwd)/$BUILD/beam-setup-inner"
+case "$INNER" in "$(pwd)/cmake-build-release/beam-setup-inner") ;; *) exit 1 ;; esac
+rm -rf -- "$INNER"; mkdir -p "$INNER"
+makensis -V2 -INPUTCHARSET UTF8 -DBEAM_EXTERNAL_EASYTIER -DVERSION="$VERSION" -DSTAGE="$(cygpath -w "$STAGE")" \
+  -DOUTFILE="$(cygpath -w "$INNER/BeamServerSetup-$VERSION.exe")" scripts/beam/installer/server.nsi
+makensis -V2 -INPUTCHARSET UTF8 -DBEAM_EXTERNAL_EASYTIER -DVERSION="$CLIENT_VERSION" -DSTAGE="$(cygpath -w "$STAGE")" \
+  -DOUTFILE="$(cygpath -w "$INNER/BeamClientSetup-$CLIENT_VERSION.exe")" "$CLIENT_INSTALLER"
 BUNDLE_VERSION="${BUNDLE_VERSION:-$(printf '%s\n%s\n' "$VERSION" "$CLIENT_VERSION" | sort -V | tail -1)}"
 SETUP="$(pwd)/$BUILD/BeamSetup-$BUNDLE_VERSION.exe"
 makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$BUNDLE_VERSION" -DSERVER_VERSION="$VERSION" -DCLIENT_VERSION="$CLIENT_VERSION" \
-  -DSERVER_SETUP="$(cygpath -w "$(pwd)/$BUILD/BeamServerSetup-$VERSION.exe")" \
-  -DCLIENT_SETUP="$(cygpath -w "$(pwd)/$BUILD/BeamClientSetup-$CLIENT_VERSION.exe")" \
+  -DSERVER_SETUP="$(cygpath -w "$INNER/BeamServerSetup-$VERSION.exe")" \
+  -DCLIENT_SETUP="$(cygpath -w "$INNER/BeamClientSetup-$CLIENT_VERSION.exe")" \
+  -DEASYTIER_STAGE="$(cygpath -w "$STAGE/easytier")" \
   -DICON="$(cygpath -w "$(pwd)/beam.ico")" -DOUTFILE="$(cygpath -w "$SETUP")" scripts/beam/installer/beam-setup.nsi
 echo "INSTALLER OK: $SETUP"

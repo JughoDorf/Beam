@@ -2933,7 +2933,11 @@ namespace video {
     return true;
   }
 
-  int probe_encoders() {
+  /// Beam: launches and the early probe before the first session (beam/encoder_warmup.h)
+  /// never test encoders at the same time.
+  static std::mutex probe_lock;
+
+  static int probe_encoders_unlocked() {
     if (!allow_encoder_probing()) {
       // Error already logged
       return -1;
@@ -3121,6 +3125,29 @@ namespace video {
     }
 
     return 0;
+  }
+
+  int probe_encoders() {
+    std::lock_guard probe_guard {probe_lock};
+    return probe_encoders_unlocked();
+  }
+
+  int probe_encoders_ahead() {
+    std::lock_guard probe_guard {probe_lock};
+    const auto hevc_mode = active_hevc_mode;
+    const auto av1_mode = active_av1_mode;
+    const auto ref_frames_invalidation = last_encoder_probe_supported_ref_frames_invalidation;
+    const auto yuv444 = last_encoder_probe_supported_yuv444_for_codec;
+    const auto result = probe_encoders_unlocked();
+    if (result) {
+      // Keep advertising what the last good probe found; no encoder is chosen now,
+      // so the next launch probes again exactly as without the early probe.
+      active_hevc_mode = hevc_mode;
+      active_av1_mode = av1_mode;
+      last_encoder_probe_supported_ref_frames_invalidation = ref_frames_invalidation;
+      last_encoder_probe_supported_yuv444_for_codec = yuv444;
+    }
+    return result;
   }
 
   // Linux only declaration
