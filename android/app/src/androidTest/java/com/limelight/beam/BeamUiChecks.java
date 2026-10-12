@@ -267,22 +267,35 @@ public final class BeamUiChecks extends Instrumentation {
         return null;
     }
     private void internetSettings() throws Exception {
-        Activity internet = launch(BeamEasyTierActivity.class, new Intent(getTargetContext(), BeamEasyTierActivity.class));
+        ActivityMonitor internetMonitor = addMonitor(BeamEasyTierActivity.class.getName(), null, false);
+        AtomicReference<Activity> current = new AtomicReference<>(launch(BeamEasyTierActivity.class,
+                new Intent(getTargetContext(), BeamEasyTierActivity.class)));
         String invite = BeamEasyTierChecks.fixtureInvitation();
         // The ActivityMonitor observes creation before the window is focused.
         // On a phone's orientation transition, injecting D-pad keys earlier
         // sends them to the previous window rather than this settings page.
         boolean windowReady = false;
-        for (int attempt=0; attempt<150; attempt++) {
-            AtomicReference<Boolean> ready = new AtomicReference<>(false);
-            onUi(() -> {
-                View decor = internet.getWindow().getDecorView();
-                ready.set(decor.hasWindowFocus() && decor.getWidth()>0 && decor.getHeight()>0);
-            });
-            if (ready.get()) { windowReady = true; break; }
-            settle();
+        try {
+            for (int attempt=0; attempt<150; attempt++) {
+                // Rotation can recreate this activity after launch() observes onCreate.
+                // Keep checking the current instance instead of a destroyed decor view.
+                Activity observed = internetMonitor.getLastActivity();
+                if (observed != null) current.set(observed);
+                AtomicReference<Boolean> ready = new AtomicReference<>(false);
+                onUi(() -> {
+                    Activity candidate = current.get();
+                    View decor = candidate.getWindow().getDecorView();
+                    ready.set(!candidate.isFinishing() && !candidate.isDestroyed() &&
+                            decor.hasWindowFocus() && decor.getWidth()>0 && decor.getHeight()>0);
+                });
+                if (ready.get()) { windowReady = true; break; }
+                settle();
+            }
+        } finally {
+            removeMonitor(internetMonitor);
         }
         check(windowReady, "Internet settings window did not gain focus");
+        final Activity internet = current.get();
         onUi(() -> {
             ViewGroup content = internet.findViewById(android.R.id.content);
             android.widget.ScrollView scroll = (android.widget.ScrollView)content.getChildAt(0);
