@@ -13,21 +13,21 @@ SetCompressorDictSize 32
 !ifndef OUTFILE
   !error "OUTFILE is required"
 !endif
-Name "Beam EasyTier 0.1.3"
+Name "Beam EasyTier 0.1.4"
 OutFile "${OUTFILE}"
 BrandingText "Beam · EasyTier 2.6.4"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_WELCOMEPAGE_TITLE "Модуль интернет-соединения Beam"
-!define MUI_WELCOMEPAGE_TEXT "Модуль EasyTier для Beam Server 2.1.4 и Beam Client 2.1.8: подключение по Beam ID и сеть через интернет без настройки роутера.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в панели сервера или подключитесь по ID в клиенте.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
+!define MUI_WELCOMEPAGE_TEXT "Модуль EasyTier для Beam Server 2.1.5 и Beam Client 2.1.9: подключение по Beam ID и сеть через интернет без настройки роутера.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в панели сервера или подключитесь по ID в клиенте.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "На сервере откройте «Интернет» в веб-панели — там появится ID компьютера. В клиенте введите ID вместо адреса сервера.$\r$\n$\r$\nМодуль пока не подключён к сети. При переносе на другой компьютер установите модуль и там."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
-VIProductVersion "0.1.3.0"
+VIProductVersion "0.1.4.0"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam EasyTier"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Модуль интернет-соединения Beam"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.3"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.4"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "Лицензии и авторские уведомления — в папке licenses"
 Var ServerDirectory
 Var ClientDirectory
