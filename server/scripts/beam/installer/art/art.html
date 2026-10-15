@@ -1,61 +1,21 @@
 <!doctype html>
-<!-- Installer artwork for BeamSetup (rendered by make_art.py at 2x; NSIS scales it to the dialog). -->
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<style>
-  @font-face { font-family: Unbounded; src: url(fonts/unbounded-latin-wght-normal.woff2) format("woff2"); font-weight: 200 900; }
-  @font-face { font-family: Onest; src: url(fonts/onest-cyrillic-wght-normal.woff2) format("woff2"); font-weight: 100 900; unicode-range: U+0400-04FF; }
-  @font-face { font-family: Onest; src: url(fonts/onest-latin-wght-normal.woff2) format("woff2"); font-weight: 100 900; }
-  html, body { margin: 0; padding: 0; overflow: hidden; }
-  body { width: 100vw; height: 100vh; font-family: Onest, "Segoe UI", sans-serif; }
-  .wizard { position: relative; width: 328px; height: 628px; overflow: hidden; color: #ebf2ff;
-    background: linear-gradient(165deg, #0a1733 0%, #050a17 55%, #070d1f 100%); }
-  .aurora { position: absolute; border-radius: 50%; filter: blur(46px); }
-  .a1 { width: 300px; height: 300px; left: -110px; top: -70px; background: rgba(47, 208, 255, .38); }
-  .a2 { width: 320px; height: 320px; right: -170px; top: 150px; background: rgba(46, 104, 255, .42); }
-  .a3 { width: 280px; height: 280px; left: -60px; bottom: -150px; background: rgba(143, 123, 255, .34); }
-  .hex { position: absolute; inset: 0; opacity: .5;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 1 54 16v30L28 61 2 46V16z M28 61v36' fill='none' stroke='rgba(140,185,255,.10)' stroke-width='1.4'/%3E%3C/svg%3E");
-    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%); }
-  .content { position: absolute; left: 34px; right: 30px; top: 72px; }
-  .logo { width: 104px; height: 104px; filter: drop-shadow(0 14px 30px rgba(47, 208, 255, .35)); }
-  .word { margin-top: 26px; font-family: Unbounded, sans-serif; font-weight: 700; font-size: 50px; letter-spacing: -1.5px; line-height: 1; }
-  .tag { margin-top: 14px; font-size: 19px; line-height: 1.35; color: #cddcf5; }
-  .chips { position: absolute; left: 34px; right: 26px; bottom: 54px; display: flex; flex-direction: column; gap: 12px; }
-  .chip { display: flex; align-items: center; gap: 12px; font-size: 16px; color: #cddcf5; }
-  .dot { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; font-size: 15px; font-weight: 700;
-    color: #fff; background: linear-gradient(135deg, #2f7dff, #2fd0ff); box-shadow: 0 6px 18px rgba(47, 160, 255, .35); }
-  .dot.b { background: linear-gradient(135deg, #6b5cff, #2f7dff); }
-  .dot.c { background: linear-gradient(135deg, #12b886, #2fd0ff); }
-  .line { position: absolute; left: 34px; right: 30px; bottom: 30px; height: 2px; border-radius: 2px;
-    background: linear-gradient(90deg, #2fd0ff, #4a8bff 55%, rgba(143, 123, 255, 0)); }
-
-  .header { position: relative; width: 300px; height: 114px; overflow: hidden; background: #ffffff; }
-  .header .glow { position: absolute; right: -40px; top: -60px; width: 260px; height: 230px; border-radius: 50%;
-    background: radial-gradient(closest-side, rgba(47, 208, 255, .22), rgba(74, 139, 255, .10) 60%, rgba(255, 255, 255, 0)); }
-  .header .hexline { position: absolute; inset: 0; opacity: .9;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='69' viewBox='0 0 40 69'%3E%3Cpath d='M20 1 38 11.5v21L20 43 2 32.5v-21z M20 43v26' fill='none' stroke='rgba(20,99,229,.07)' stroke-width='1.2'/%3E%3C/svg%3E");
-    -webkit-mask-image: linear-gradient(90deg, transparent 10%, #000 70%); }
-  .header img { position: absolute; right: 26px; top: 17px; width: 80px; height: 80px; filter: drop-shadow(0 8px 16px rgba(20, 99, 229, .25)); }
-</style>
-</head>
-<body>
-  <div class="wizard" id="wizard" hidden>
-    <div class="aurora a1"></div><div class="aurora a2"></div><div class="aurora a3"></div><div class="hex"></div>
-    <div class="content">
-      <img class="logo" src="beam.png" alt="">
-      <div class="word">Beam</div>
-      <div class="tag">Удалённый рабочий стол<br>для своих компьютеров</div>
-    </div>
-    <div class="chips">
-      <div class="chip"><span class="dot">⇆</span>Сервер — к этому ПК</div>
-      <div class="chip"><span class="dot b">▣</span>Клиент — к другим ПК</div>
-      <div class="chip"><span class="dot c">◎</span>Локальная сеть и интернет</div>
-    </div>
-    <div class="line"></div>
-  </div>
-  <div class="header" id="header" hidden><div class="glow"></div><div class="hexline"></div><img src="beam.png" alt=""></div>
-  <script>document.getElementById(location.hash.slice(1) || 'wizard').hidden = false</script>
-</body>
-</html>
+<!-- Shared installer artwork. Render at 2x with make_art.py. -->
+<html lang="ru"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}html,body{margin:0;padding:0;overflow:hidden}body{font-family:"Segoe UI",Arial,sans-serif}
+.wizard{position:relative;width:328px;height:628px;overflow:hidden;color:#fff;background:linear-gradient(160deg,#12366b,#10244a 45%,#08182e)}
+.ribbon{position:absolute;width:440px;height:180px;transform:rotate(-38deg);background:linear-gradient(90deg,rgba(19,181,255,.08),rgba(35,104,255,.16))}
+.ribbon.top{top:105px;left:-120px}.ribbon.bottom{bottom:32px;left:85px;opacity:.45}
+.edge{position:absolute;right:0;top:0;bottom:0;width:2px;background:linear-gradient(#52d5ff,rgba(66,120,255,.25) 55%,transparent)}
+.brand{position:absolute;top:39px;left:34px;color:#d8e9ff;font-size:21px;font-weight:600;letter-spacing:.15px}
+.brand:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:11px;vertical-align:4px;background:#61d6ff}
+.logo{position:absolute;top:146px;left:88px;width:152px;height:152px}
+.word{position:absolute;top:319px;left:32px;right:32px;margin:0;text-align:center;font-size:61px;line-height:1.05;letter-spacing:-2.5px;font-weight:700}
+.tag{position:absolute;top:407px;left:30px;right:30px;text-align:center;color:#cfdef3;font-size:22px;line-height:1.5}
+.footer{position:absolute;bottom:37px;left:34px;right:34px;padding-top:18px;border-top:1px solid rgba(191,221,255,.18);color:#a7c3e5;font-size:17px;letter-spacing:.4px}.footer span{float:right;color:#d1e5ff}
+.header{position:relative;width:300px;height:114px;overflow:hidden;background:#fff}.header:before{content:"";position:absolute;right:-24px;top:-95px;width:210px;height:250px;transform:rotate(-32deg);background:linear-gradient(100deg,#fff,#e9f3ff)}
+.header img{position:absolute;right:24px;top:19px;width:76px;height:76px}.header .brand-name{position:absolute;left:10px;top:44px;font-size:18px;font-weight:600;color:#52667f}
+</style></head><body>
+<div class="wizard" id="wizard" hidden><div class="ribbon top"></div><div class="ribbon bottom"></div><div class="edge"></div>
+<div class="brand">Preject Beam</div><img class="logo" src="beam.png" alt=""><h1 class="word">Beam</h1><div class="tag">Удалённый доступ<br>для работы и игр</div><div class="footer">WINDOWS <span>10 / 11</span></div></div>
+<div class="header" id="header" hidden><span class="brand-name">Preject Beam</span><img src="beam.png" alt=""></div>
+<script>document.getElementById(location.hash.slice(1)||'wizard').hidden=false</script></body></html>

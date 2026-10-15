@@ -13,6 +13,7 @@
 ; offers to remove it first, with its own uninstaller.
 
 Unicode true
+SetFont "Segoe UI" 9
 ManifestDPIAware true
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
@@ -36,7 +37,7 @@ RequestExecutionLevel admin
 Name "Beam Server ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
-BrandingText "Beam ${VERSION}"
+BrandingText "Preject Beam"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -57,6 +58,10 @@ Var AdminPasswordSet
 
 !define MUI_WELCOMEPAGE_TITLE "Установка сервера Beam ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ к рабочему столу по локальной сети, VPN и интернету.$\r$\n$\r$\nСервер Beam ставится на компьютер, к которому подключаются. Для прямого интернет-доступа настройте роутер в разделе «Интернет» веб-панели Beam. Клиент устанавливается отдельно программой BeamClientSetup.$\r$\n$\r$\nНажмите «Далее», чтобы продолжить."
+!define MUI_WELCOMEFINISHPAGE_BITMAP "art\wizard.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "art\header.bmp"
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Выберите компоненты Beam. EasyTier нужен для соединения через интернет без настройки портов на роутере; сеть включается в веб-панели после установки."
 !insertmacro MUI_PAGE_COMPONENTS
@@ -82,7 +87,7 @@ VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Beam"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "GPL-3.0. Основано на Sunshine и Moonlight"
 
 
@@ -222,7 +227,7 @@ Section "-Registration"
 
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Server"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Beam"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Preject Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-server-${VERSION}.ico",0'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Server"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-server.exe"'

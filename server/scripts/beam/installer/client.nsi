@@ -1,5 +1,6 @@
 ; Standalone Beam client installer. No server, driver or service operations.
 Unicode true
+SetFont "Segoe UI" 9
 ManifestDPIAware true
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
@@ -21,12 +22,16 @@ RequestExecutionLevel admin
 Name "Beam Client ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
-BrandingText "Beam ${VERSION}"
+BrandingText "Preject Beam"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_UNICON "${STAGE}\beam.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Установка клиента Beam ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Клиент Beam подключается к удалённому компьютеру по локальной сети или VPN.$\r$\n$\r$\nНа удалённом компьютере установите сервер отдельной программой BeamServerSetup."
+!define MUI_WELCOMEFINISHPAGE_BITMAP "art\wizard.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "art\header.bmp"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -38,6 +43,7 @@ BrandingText "Beam ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Client"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка клиента Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
@@ -82,7 +88,7 @@ Section "Клиент Beam"
   Pop $0
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Beam"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Preject Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-client-${VERSION}.ico",0'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-client.exe"'

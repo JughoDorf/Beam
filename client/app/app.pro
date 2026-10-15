@@ -573,7 +573,7 @@ unix:!macx: {
 }
 win32 {
     RC_ICONS = moonlight.ico
-    QMAKE_TARGET_COMPANY = Beam
+    QMAKE_TARGET_COMPANY = Preject Beam
     QMAKE_TARGET_DESCRIPTION = Beam Client
     QMAKE_TARGET_PRODUCT = Beam
 

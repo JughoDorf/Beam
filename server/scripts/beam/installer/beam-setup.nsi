@@ -13,6 +13,7 @@
 ; -DPREVIEW builds a look-only copy for screenshots: no admin rights, nothing is installed.
 
 Unicode true
+SetFont "Segoe UI" 9
 ManifestDPIAware true
 ; Not solid: the two setups are already LZMA archives and are stored as they are;
 ; the EasyTier module is compressed once here.
@@ -59,7 +60,7 @@ Name "Beam ${VERSION}"
 Caption "Установка Beam ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
-BrandingText "Beam · сервер ${SERVER_VERSION} · клиент ${CLIENT_VERSION}"
+BrandingText "Preject Beam"
 ShowInstDetails show
 
 !include "MUI2.nsh"
@@ -86,7 +87,7 @@ Var Problems
 Var FreshServer
 
 !define MUI_WELCOMEPAGE_TITLE "Установка Beam ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ к рабочему столу по локальной сети, VPN и интернету.$\r$\n$\r$\nЗдесь можно поставить всё сразу или только нужное:$\r$\n$\r$\n•  сервер ${SERVER_VERSION} — чтобы подключались к этому компьютеру;$\r$\n•  клиент ${CLIENT_VERSION} — чтобы подключаться к другим;$\r$\n•  модуль «Beam Connect» — связь без настройки роутера.$\r$\n$\r$\nУже установленный Beam обновится, пользователи и настройки сохранятся. Отдельные установщики сервера и клиента по-прежнему доступны."
+!define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ для работы и игр.$\r$\n$\r$\nУстановите сервер, клиент или оба компонента. Интернет-модуль Beam Connect можно выбрать отдельно.$\r$\n$\r$\nЕсли Beam уже установлен, мастер обновит его с сохранением учётных записей и настроек."
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Выберите, что установить. Сервер нужен на компьютере, к которому подключаются; клиент — на том, с которого подключаются. Можно поставить оба."
 !define MUI_COMPONENTSPAGE_TEXT_COMPLIST "Компоненты:"
@@ -120,7 +121,7 @@ VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка Beam: сервер и клиент"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Beam"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "GPL-3.0. Основано на Sunshine, Apollo и Moonlight"
 
 InstType "Всё: сервер и клиент"

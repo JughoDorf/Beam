@@ -24,6 +24,13 @@ cmd /c scripts\beam\build.bat
 Результат: `client/build/deploy-x64-release/Beam.exe`.
 `BEAM_JOBS` управляет числом заданий сборки (по умолчанию 2).
 
+Издатель в ресурсах и установщиках — Preject Beam, названия программ — Beam.
+Идентификаторы профилей, служб и путей установки сохраняют имя Beam для обновления
+существующих установок. Общая обложка установщиков находится в
+`server/scripts/beam/installer/art/`; исходник — `art.html`.
+Для изменения обложки выполните `python server/scripts/beam/installer/art/make_art.py`:
+нужны Chrome и Windows PowerShell, дополнительные шрифты не требуются.
+
 ## Сервер
 
 Нужны MSYS2 UCRT64, CMake, Ninja, GCC, Node.js/npm и NSIS для установщиков.

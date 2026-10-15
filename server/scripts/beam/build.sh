@@ -11,8 +11,8 @@ export PATH="/c/Program Files/nodejs:$PATH"
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_DOCS=OFF \
     -DBUILD_TESTS=OFF \
-    -DSUNSHINE_PUBLISHER_NAME=Beam \
-    -DSUNSHINE_PUBLISHER_WEBSITE= \
+    -DSUNSHINE_PUBLISHER_NAME="Preject Beam" \
+    -DSUNSHINE_PUBLISHER_WEBSITE=https://jughodorf.github.io/beam-site/ \
     -DSUNSHINE_PUBLISHER_ISSUE_URL= \
     -DNPM="C:/Program Files/nodejs/npm.cmd"
 # Few jobs: with 16 GB RAM and a small page file more parallel compilers run out

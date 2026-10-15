@@ -1,5 +1,6 @@
 ; Optional Windows x64 runtime. Installs files only; joining a network remains explicit.
 Unicode true
+SetFont "Segoe UI" 9
 ManifestDPIAware true
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -16,16 +17,21 @@ SetCompressorDictSize 32
 !endif
 Name "Beam Connect 0.1.5"
 OutFile "${OUTFILE}"
-BrandingText "Beam · EasyTier 2.6.4"
+BrandingText "Preject Beam"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_WELCOMEPAGE_TITLE "Модуль интернет-соединения Beam"
 !define MUI_WELCOMEPAGE_TEXT "Модуль Beam Connect для Beam Server и Beam Client: подключение по Beam ID и сеть через интернет без настройки роутера.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в панели сервера или подключитесь по ID в клиенте.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
+!define MUI_WELCOMEFINISHPAGE_BITMAP "..\..\server\scripts\beam\installer\art\wizard.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "..\..\server\scripts\beam\installer\art\header.bmp"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "На сервере откройте «Интернет» в веб-панели — там появится ID компьютера. В клиенте введите ID вместо адреса сервера.$\r$\n$\r$\nМодуль пока не подключён к сети. При переносе на другой компьютер установите модуль и там."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
 VIProductVersion "0.1.5.0"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Connect"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Модуль интернет-соединения Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.5"

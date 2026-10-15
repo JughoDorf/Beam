@@ -3,7 +3,7 @@
   python make_art.py [preview-folder]   (needs Google Chrome and Windows PowerShell; run when the design changes)
 
 Writes wizard.bmp (welcome/finish side panel, 328x628 = 2x of 164x314) and header.bmp
-(inner page header, 300x114 = 2x of 150x57). Fonts and the logo are copied next to a temporary
+(inner page header, 300x114 = 2x of 150x57). The logo is copied next to a temporary
 copy of the page, so the repository path (which may contain non-ASCII characters) is not used
 in file URLs.
 """
@@ -12,7 +12,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SERVER = HERE.parents[3]
-SITE_FONTS = SERVER.parent.parent / 'Beam-Site' / 'assets' / 'fonts'
 CHROME = Path(r'C:\Program Files\Google\Chrome\Application\chrome.exe')
 TARGETS = {'wizard': (328, 628), 'header': (300, 114)}
 
@@ -36,7 +35,6 @@ def main():
         temp = Path(temp)
         shutil.copy(HERE / 'art.html', temp / 'art.html')
         shutil.copy(SERVER / 'beam.png', temp / 'beam.png')
-        shutil.copytree(SITE_FONTS, temp / 'fonts')
         script = temp / 'to-bmp.ps1'
         script.write_text(TO_BMP, encoding='utf-8')
         for name, (width, height) in TARGETS.items():

@@ -1,11 +1,12 @@
 ; Standalone Beam client installer. No server, driver or service operations.
 Unicode true
+SetFont "Segoe UI" 9
 ManifestDPIAware true
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 RequestExecutionLevel admin
 !ifndef VERSION
-  !define VERSION "2.2.1"
+  !define VERSION "2.2.2"
 !endif
 !ifndef STAGE
   !error "STAGE is required"
@@ -28,12 +29,16 @@ RequestExecutionLevel admin
 Name "Beam Client ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
-BrandingText "Beam ${VERSION}"
+BrandingText "Preject Beam"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_UNICON "${STAGE}\beam.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Установка клиента Beam ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "Клиент Beam подключается к удалённому компьютеру по локальной сети или VPN.$\r$\n$\r$\nНа удалённом компьютере установите сервер отдельной программой BeamServerSetup."
+!define MUI_WELCOMEFINISHPAGE_BITMAP "..\..\..\..\server\scripts\beam\installer\art\wizard.bmp"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "..\..\..\..\server\scripts\beam\installer\art\header.bmp"
 !insertmacro MUI_PAGE_WELCOME
 !ifdef WITH_EASYTIER
   !define MUI_COMPONENTSPAGE_SMALLDESC
@@ -50,6 +55,7 @@ BrandingText "Beam ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 VIProductVersion "${VERSION}.0"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Client"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка клиента Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
@@ -106,7 +112,7 @@ Section "Клиент Beam" SecClient
   Pop $0
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Beam"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Preject Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-client-${VERSION}.ico",0'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-client.exe"'
