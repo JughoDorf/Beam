@@ -18,7 +18,7 @@ BEGIN
     BEGIN
         BLOCK "040904E4"
         BEGIN
-            VALUE "CompanyName",      "Beam"
+            VALUE "CompanyName",      TOSTRING(PROJECT_VENDOR)
             VALUE "FileDescription",  "Beam Server"
             VALUE "FileVersion",      TOSTRING(PROJECT_VERSION)
             VALUE "InternalName",     "beam-server"
