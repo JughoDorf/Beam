@@ -52,6 +52,7 @@
 #ifdef _WIN32
   #include "platform/windows/utils.h"
   #include "platform/windows/process_audio.h"
+  #include "platform/windows/routed_audio.h"
 #endif
 
 using namespace std::literals;
@@ -1575,14 +1576,25 @@ namespace confighttp {
       std::stringstream config_stream;
       nlohmann::json output_tree;
       nlohmann::json input_tree = nlohmann::json::parse(ss);
+      const auto exclusion_mode = input_tree.value("beam_audio_exclude_mode", std::string("native"));
+      if (exclusion_mode != "native" && exclusion_mode != "devices")
+        throw std::invalid_argument("Неизвестный режим исключения звука");
       if (input_tree.contains("beam_audio_exclude_app")) {
         const auto &value = input_tree.at("beam_audio_exclude_app");
         if (!value.is_string() || !beam::audio_exclusion::valid(value.get<std::string>()))
           throw std::invalid_argument("Укажите только имя файла программы, например Discord.exe");
         if (!value.get<std::string>().empty()) {
 #ifdef _WIN32
-          if (!platf::process_audio::supported())
-            throw std::invalid_argument("Исключение звука приложения требует Windows сборки 20348 или новее (Windows 11)");
+          if (exclusion_mode == "devices") {
+            const auto device = input_tree.value("beam_audio_capture_device", std::string());
+            if (!beam::audio_route::valid_device(device) || input_tree.value("audio_sink", std::string()) != device ||
+                input_tree.value("virtual_sink", std::string()) != device)
+              throw std::invalid_argument("Выберите отдельное устройство трансляции и нажмите «Использовать устройство»");
+            const auto devices = beam::routed_audio::devices();
+            if (std::none_of(devices.begin(), devices.end(), [&](const auto &d) { return d.id == device; }))
+              throw std::invalid_argument("Устройство трансляции недоступно. Проверьте аудиодрайвер и обновите список");
+          } else if (!platf::process_audio::supported())
+            throw std::invalid_argument("Исключение без драйвера требует обновлённой Windows 10 2004 или Windows 11. Для более старой Windows 10 выберите раздельные аудиоустройства");
 #else
           throw std::invalid_argument("Исключение звука приложения доступно только в Windows");
 #endif
@@ -2076,9 +2088,18 @@ namespace confighttp {
       if (!authenticate(response, request)) return;
 #ifdef _WIN32
       const bool supported = platf::process_audio::supported();
+      nlohmann::json devices = nlohmann::json::array();
+      for (const auto &d : beam::routed_audio::devices())
+        devices.push_back({{"id", d.id}, {"name", d.name}, {"default", d.is_default}});
+      const auto query = request->parse_query_string();
+      const auto app = query.find("app"), device = query.find("device");
+      int route_status = static_cast<int>(beam::audio_route::status::unavailable);
+      if (app != query.end() && device != query.end())
+        route_status = static_cast<int>(beam::routed_audio::inspect(app->second, device->second));
       send_response(response, {{"status", true}, {"supported", supported},
+        {"routing_supported", true}, {"devices", devices}, {"route_status", route_status},
         {"applications", platf::process_audio::applications()},
-        {"audio", supported ? platf::process_audio::audible_applications() : std::vector<std::string> {}}});
+        {"audio", platf::process_audio::audible_applications()}});
 #else
       send_response(response, {{"status", true}, {"supported", false}, {"applications", nlohmann::json::array()},
         {"audio", nlohmann::json::array()}});

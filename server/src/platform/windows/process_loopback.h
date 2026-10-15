@@ -11,6 +11,7 @@
 #include <cstring>
 #include <cstdint>
 #include <vector>
+#include "src/beam/process_audio_version.h"
 
 namespace beam::process_loopback {
   using Microsoft::WRL::ComPtr;
@@ -20,7 +21,7 @@ namespace beam::process_loopback {
     const auto fn = reinterpret_cast<version_fn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
     OSVERSIONINFOW version {};
     version.dwOSVersionInfoSize = sizeof(version);
-    return fn && fn(&version) == 0 && version.dwBuildNumber >= 20348;
+    return fn && fn(&version) == 0 && process_audio_version::eligible(version.dwMajorVersion, version.dwBuildNumber);
   }
 
   // Documented audioclientactivationparams.h ABI; older MinGW SDKs omit this header.

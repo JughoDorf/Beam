@@ -36,8 +36,10 @@ int main() {
         assert(ring.size() <= History::Capacity);
     }
     assert(ring.size() == 120 && ring.at(0).elapsedMs == 86281000);
+    assert(ring.startupSize() == 30 && ring.startupAt(0).elapsedMs == 1000 && ring.startupAt(29).elapsedMs == 30000);
     sample.elapsedMs += 180000; ring.push(sample);
     assert(ring.size() == 1); // A long stall does not retain history older than 2 minutes.
+    assert(ring.startupSize() == 30 && ring.startupAt(0).elapsedMs == 1000);
     History incidents;
     sample.maxEventMs = 100;
     sample.elapsedMs = 4000; incidents.push(sample); assert(!incidents.automaticReportDue());

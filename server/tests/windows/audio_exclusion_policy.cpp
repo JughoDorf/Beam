@@ -1,4 +1,6 @@
 #include "src/beam/audio_exclusion.h"
+#include "src/beam/audio_route.h"
+#include "src/beam/process_audio_version.h"
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -10,6 +12,10 @@ static void require(bool ok, const char *what) {
 }
 
 int main() {
+  require(!beam::process_audio_version::eligible(6, 7601), "Windows 7 is not native-loopback eligible");
+  require(!beam::process_audio_version::eligible(10, 18363), "Windows 10 1909 uses split devices");
+  for (auto build : {19041u, 19042u, 19043u, 19044u, 19045u, 20348u, 22000u, 26100u})
+    require(beam::process_audio_version::eligible(10, build), "updated Windows 10 and Windows 11 eligible");
   for (const auto *name : {"", "Beam.exe", "Discord.exe", "Telegram.exe", "My Chat.exe"}) require(valid(name), name);
   for (const auto *name : {"exe", ".exe", "app", "../App.exe", "C:\\App.exe", "App.exe\nfoo=bar", "App;exe.exe", " App.exe",
                            "C#App.exe", "App.exe ", "App\t.exe"})
@@ -50,5 +56,16 @@ int main() {
   require(roots(p, "Beam.exe").size() == 1 && in_tree(p, p[0], 9), "self-parented process");
   p = {{10, 1, 0, "Beam.exe"}};
   require(choose(p, "Beam.exe", {}, none).blocked, "unknown creation time is never trusted");
+  using beam::audio_route::status;
+  const char *device = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}";
+  require(beam::audio_route::valid_device(device) && !beam::audio_route::valid_device("Speakers"), "exact endpoint ID");
+  require(!beam::audio_route::valid_device(std::string(device) + "\nstream_audio = false"), "route config injection rejected");
+  p = {{1, 0, 1, "explorer.exe"}, {2, 1, 2, "Beam.exe"}, {3, 2, 3, "helper.exe"}, {4, 1, 4, "Beam.exe"}};
+  require(beam::audio_route::classify(p, "Beam.exe", {1}) == status::ready, "unrelated game session remains audible");
+  require(beam::audio_route::classify(p, "Beam.exe", {3}) == status::application_on_capture, "child on capture endpoint blocked");
+  require(beam::audio_route::classify(p, "Beam.exe", {4}) == status::application_on_capture, "all independent instances checked");
+  require(beam::audio_route::classify(p, "Discord.exe", {1, 2}) == status::ready, "absent excluded application permits original audio");
+  p[1].created = 0;
+  require(beam::audio_route::classify(p, "Beam.exe", {}) == status::unavailable, "unknown identity never enables routed capture");
   std::cout << "AUDIO EXCLUSION POLICY PASS\n";
 }

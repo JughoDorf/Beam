@@ -60,7 +60,7 @@ Name "Beam ${VERSION}"
 Caption "Установка Beam ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
-BrandingText "Preject Beam"
+BrandingText "Project Beam"
 ShowInstDetails show
 
 !include "MUI2.nsh"
@@ -121,7 +121,7 @@ VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка Beam: сервер и клиент"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Project Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "GPL-3.0. Основано на Sunshine, Apollo и Moonlight"
 
 InstType "Всё: сервер и клиент"

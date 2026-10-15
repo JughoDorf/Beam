@@ -39,11 +39,10 @@ QJsonArray flags(uint32_t bits) {
     return result;
 }
 QJsonValue optional(bool present, double value) { return present ? QJsonValue(value) : QJsonValue(QJsonValue::Null); }
-QByteArray serialize(const BeamDiagnostics::History& history, const QJsonObject& metadata) {
-    QJsonObject result = metadata;
+QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startup) {
     QJsonArray samples;
-    for (size_t i = 0; i < history.size(); ++i) {
-        const auto& s = history.at(i);
+    for (size_t i = 0; i < (startup ? history.startupSize() : history.size()); ++i) {
+        const auto& s = startup ? history.startupAt(i) : history.at(i);
         QJsonObject row{{"elapsed_ms", double(s.elapsedMs)}, {"max_event_processing_ms", int(s.maxEventMs)},
             {"flags", flags(s.flags)}, {"video_age_ms", optional(s.hasVideoAge, s.videoAgeMs)},
             {"client_cpu_one_core_percent", optional(s.resources.cpuAvailable, s.resources.cpuOneCorePercent)},
@@ -63,7 +62,12 @@ QByteArray serialize(const BeamDiagnostics::History& history, const QJsonObject&
         } else row.insert("video", QJsonValue(QJsonValue::Null));
         samples.append(row);
     }
-    result.insert("samples", samples);
+    return samples;
+}
+QByteArray serialize(const BeamDiagnostics::History& history, const QJsonObject& metadata) {
+    QJsonObject result = metadata;
+    result.insert("samples", serializeSamples(history, false));
+    result.insert("startup_samples", serializeSamples(history, true));
     return QJsonDocument(result).toJson(QJsonDocument::Compact);
 }
 }
@@ -147,11 +151,12 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const auto history = m_History; // Fixed-size copy; JSON and file work stay off the SDL thread.
     const QString suffix = reason == "incident" ? QString("incident-%1").arg(history.automaticReports()) : reason;
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
-    const QJsonObject metadata{{"schema", 1}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
+    const QJsonObject metadata{{"schema", 2}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},
         {"history_limit_ms", double(BeamDiagnostics::History::RetentionMs)},
+        {"startup_limit_ms", double(BeamDiagnostics::History::StartupMs)},
         {"interpretation", "Interval averages, not per-frame percentiles. Flags are clues, not a proven cause. Low FPS on static content is not flagged. CPU is percent of one logical core; video frame losses are not packet losses. No GPU or server resource measurements."}};
     reportPool().start([history, metadata, folder, name] {
         const QByteArray data = serialize(history, metadata);

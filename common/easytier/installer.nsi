@@ -17,7 +17,7 @@ SetCompressorDictSize 32
 !endif
 Name "Beam Connect 0.1.5"
 OutFile "${OUTFILE}"
-BrandingText "Preject Beam"
+BrandingText "Project Beam"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_WELCOMEPAGE_TITLE "Модуль интернет-соединения Beam"
 !define MUI_WELCOMEPAGE_TEXT "Модуль Beam Connect для Beam Server и Beam Client: подключение по Beam ID и сеть через интернет без настройки роутера.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в панели сервера или подключитесь по ID в клиенте.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
@@ -31,7 +31,7 @@ BrandingText "Preject Beam"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
 VIProductVersion "0.1.5.0"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Project Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Connect"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Модуль интернет-соединения Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.5"

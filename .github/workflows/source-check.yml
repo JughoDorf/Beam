@@ -48,6 +48,10 @@ jobs:
           if errorlevel 1 exit /b 1
           audio-exclusion-policy.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++20 /EHsc /W4 /Iserver server\tests\windows\audio_route_live.cpp /Fe:audio-route-live.exe /link ole32.lib oleaut32.lib uuid.lib
+          if errorlevel 1 exit /b 1
+          audio-route-live.exe
+          if errorlevel 1 exit /b 1
           rem Compile only: checks the process-loopback and process-snapshot layouts against this Windows SDK.
           cl /nologo /utf-8 /std:c++20 /EHsc /W4 /c /Iserver server\tests\windows\process_audio_live.cpp /Fo:process-audio-live.obj
           if errorlevel 1 exit /b 1

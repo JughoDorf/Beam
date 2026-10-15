@@ -528,6 +528,8 @@ namespace config {
     true, // keep_sink_default
     true, // auto_capture
     {}, // beam_audio_exclude_app: opt-in process-tree exclusion
+    "native", // beam_audio_exclude_mode: native process loopback or explicitly routed devices
+    {}, // beam_audio_capture_device: exact endpoint ID for the routed mode
   };
 
   stream_t stream {
@@ -1237,6 +1239,8 @@ namespace config {
     bool_f(vars, "keep_sink_default", audio.keep_default);
     bool_f(vars, "auto_capture_sink", audio.auto_capture);
     string_f(vars, "beam_audio_exclude_app", audio.excluded_audio_app);
+    string_restricted_f(vars, "beam_audio_exclude_mode", audio.audio_exclusion_mode, {"native", "devices"});
+    string_f(vars, "beam_audio_capture_device", audio.audio_capture_device);
 
     string_restricted_f(vars, "origin_web_ui_allowed", nvhttp.origin_web_ui_allowed, {"pc"sv, "lan"sv, "wan"sv});
 

@@ -1,5 +1,5 @@
 # Publisher Metadata
-set(SUNSHINE_PUBLISHER_NAME "Preject Beam"
+set(SUNSHINE_PUBLISHER_NAME "Project Beam"
         CACHE STRING "The name of the publisher (or fork developer) of the application.")
 set(SUNSHINE_PUBLISHER_WEBSITE "https://jughodorf.github.io/beam-site/"
         CACHE STRING "The URL of the publisher's website.")

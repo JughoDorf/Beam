@@ -50,7 +50,8 @@ int main(int argc, char** argv) {
     auto files = waitFiles(output.path(), 1);
     QFile saved(output.filePath(files[0])); assert(saved.open(QIODevice::ReadOnly));
     auto data = QJsonDocument::fromJson(saved.readAll()).object(); saved.close();
-    assert(data["schema"].toInt() == 1 && data["requested_fps"].toInt() == 120);
+    assert(data["schema"].toInt() == 2 && data["requested_fps"].toInt() == 120);
+    assert(data["startup_limit_ms"].toInt() == 30000 && data["startup_samples"].toArray().size() == 2);
     auto samples = data["samples"].toArray(); assert(samples.size() == 2);
     assert(samples[0].toObject()["video"].toObject()["received_fps"].toDouble() == 119.8);
     assert(samples[1].toObject()["video"].isNull());

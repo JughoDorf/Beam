@@ -37,7 +37,7 @@ RequestExecutionLevel admin
 Name "Beam Server ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
-BrandingText "Preject Beam"
+BrandingText "Project Beam"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -87,7 +87,7 @@ VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Project Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "GPL-3.0. Основано на Sunshine и Moonlight"
 
 
@@ -227,7 +227,7 @@ Section "-Registration"
 
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Server"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Preject Beam"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Project Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-server-${VERSION}.ico",0'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Server"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-server.exe"'

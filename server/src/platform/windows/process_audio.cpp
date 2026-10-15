@@ -2,6 +2,7 @@
 #include "process_audio.h"
 #include "process_loopback.h"
 #include "process_snapshot.h"
+#include "routed_audio.h"
 #include <audiopolicy.h>
 #include <avrt.h>
 #include <algorithm>
@@ -169,7 +170,8 @@ namespace platf::process_audio {
         } else if (target.id) {
           const auto hr = filtered.start(target.id, channels, rate, true, target.created);
           if (FAILED(hr)) {
-            if (!logged) BOOST_LOG(error) << "Beam audio exclusion: activation failed (" << hr << "); audio paused";
+            if (!logged) BOOST_LOG(error) << "Beam audio exclusion: activation failed (" << hr
+              << "); audio paused. Install Windows updates or select split audio devices in Audio settings";
             retry = true;
             retry_at = now + std::chrono::seconds(5);
           } else {
@@ -198,9 +200,60 @@ namespace platf::process_audio {
       clock::time_point retry_at {};
       HANDLE mmcss_task = nullptr;
     };
+
+    /** Never performs session/process enumeration on the capture thread. */
+    class routed_mic final : public mic_t {
+    public:
+      routed_mic(std::string executable, std::string device, std::unique_ptr<mic_t> original) :
+          normal(std::move(original)), stop_event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+        if (!stop_event) return; // Remain silent if a monitoring thread cannot be stopped safely.
+        thread = std::thread([this, executable = std::move(executable), device = std::move(device)] {
+          beam::process_snapshot::reader reader; // Reuse the snapshot buffer for the lifetime of this stream.
+          do {
+            state.store(beam::routed_audio::inspect(executable, device, reader), std::memory_order_release);
+          } while (WaitForSingleObject(stop_event, 500) == WAIT_TIMEOUT);
+        });
+      }
+      ~routed_mic() override {
+        if (stop_event) SetEvent(stop_event);
+        if (thread.joinable()) thread.join();
+        if (stop_event) CloseHandle(stop_event);
+      }
+      capture_e sample(std::vector<float> &out) override {
+        // Drain the original capture even while blocked: never replay an old buffered sound.
+        const auto result = normal->sample(out);
+        const auto current = state.load(std::memory_order_acquire);
+        if (!logged || current != last_logged) {
+          BOOST_LOG(info) << "Beam routed audio: " << static_cast<int>(current)
+            << " (0=ready, 1=wrong default device, 2=excluded app on capture device, 3=inspection unavailable)";
+          logged = true; last_logged = current;
+        }
+        if (current != beam::audio_route::status::ready && result == capture_e::ok)
+          std::fill(out.begin(), out.end(), 0.0f);
+        return result;
+      }
+    private:
+      std::unique_ptr<mic_t> normal;
+      HANDLE stop_event;
+      std::thread thread;
+      std::atomic<beam::audio_route::status> state {beam::audio_route::status::unavailable};
+      beam::audio_route::status last_logged {};
+      bool logged = false;
+    };
   }
 
   bool supported() { return beam::process_loopback::supported(); }
+
+  std::unique_ptr<mic_t> routed_microphone(const std::string &executable, const std::string &capture_device,
+      std::function<std::unique_ptr<mic_t>()> unfiltered) {
+    if (executable.empty() || !beam::audio_exclusion::valid(executable) || !beam::audio_route::valid_device(capture_device)) {
+      BOOST_LOG(error) << "Beam routed audio: select an application and a capture endpoint before connecting";
+      return nullptr;
+    }
+    auto normal = unfiltered();
+    if (!normal) return nullptr;
+    return std::make_unique<routed_mic>(executable, capture_device, std::move(normal));
+  }
 
   std::vector<std::string> applications() {
     std::set<std::string> names;

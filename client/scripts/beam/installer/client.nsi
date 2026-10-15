@@ -29,7 +29,7 @@ RequestExecutionLevel admin
 Name "Beam Client ${VERSION}"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
-BrandingText "Preject Beam"
+BrandingText "Project Beam"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_UNICON "${STAGE}\beam.ico"
 !define MUI_ABORTWARNING
@@ -55,7 +55,7 @@ BrandingText "Preject Beam"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Preject Beam"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Project Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Client"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Установка клиента Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "${VERSION}"
@@ -112,7 +112,7 @@ Section "Клиент Beam" SecClient
   Pop $0
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Preject Beam"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Project Beam"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Client"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-client-${VERSION}.ico",0'
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-client.exe"'

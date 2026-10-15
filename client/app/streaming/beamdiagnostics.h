@@ -38,6 +38,8 @@ class History {
 public:
     static constexpr size_t Capacity = 120;
     static constexpr uint64_t RetentionMs = 120000;
+    static constexpr size_t StartupCapacity = 30;
+    static constexpr uint64_t StartupMs = 30000;
     static constexpr unsigned MaxAutomaticReports = 6;
 
     void push(Sample sample) {
@@ -45,11 +47,15 @@ public:
             m_First = (m_First + 1) % Capacity; --m_Count;
         }
         sample.flags = classify(sample);
+        if (sample.elapsedMs <= StartupMs && m_StartupCount < StartupCapacity)
+            m_Startup[m_StartupCount++] = sample;
         if (m_Count == Capacity) { m_First = (m_First + 1) % Capacity; --m_Count; }
         m_Samples[(m_First + m_Count++) % Capacity] = sample;
     }
     size_t size() const { return m_Count; }
     const Sample& at(size_t index) const { return m_Samples[(m_First + index) % Capacity]; }
+    size_t startupSize() const { return m_StartupCount; }
+    const Sample& startupAt(size_t index) const { return m_Startup[index]; }
 
     /** Capture at most six automatic incidents, at least 30 seconds apart.
      * Five seconds of startup are excluded; manual/final reports remain available. */
@@ -78,6 +84,8 @@ public:
     }
 private:
     std::array<Sample, Capacity> m_Samples{};
+    std::array<Sample, StartupCapacity> m_Startup{};
+    size_t m_StartupCount = 0;
     size_t m_First = 0, m_Count = 0;
     uint64_t m_LastReportMs = 0;
     unsigned m_AutomaticReports = 0;

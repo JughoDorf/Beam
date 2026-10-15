@@ -1,12 +1,12 @@
-# Preject Beam · Beam
+# Project Beam · Beam
 
-Бренд — **Preject Beam**, программа — **Beam**. Сервер и клиенты удалённого
+Бренд — **Project Beam**, программа — **Beam**. Сервер и клиенты удалённого
 рабочего стола находятся в одном репозитории.
 Основной стабильный выпуск: **Beam 2.2.2** для Windows и Android,
 дополнительный интернет-модуль **Beam Connect 0.1.5**.
 Общий `BeamSetup-2.2.2.exe` — основной вариант установки Windows; отдельные
 `BeamServerSetup-2.2.2.exe` и `BeamClientSetup-2.2.2.exe` доступны дополнительно.
-Скачивания и соответствующие исходники — на [сайте Preject Beam](https://jughodorf.github.io/beam-site/#beam-installer).
+Скачивания и соответствующие исходники — на [сайте Project Beam](https://jughodorf.github.io/beam-site/#beam-installer).
 Изменения и границы проверки — [RELEASE_2.2.2.md](RELEASE_2.2.2.md).
 Инструкция по интернет-подключению: [docs/EASYTIER.md](docs/EASYTIER.md).
 

@@ -161,6 +161,8 @@ namespace config {
     bool keep_default;
     bool auto_capture;
     std::string excluded_audio_app;
+    std::string audio_exclusion_mode;
+    std::string audio_capture_device;
   };
 
   constexpr int ENCRYPTION_MODE_NEVER = 0;  // Never use video encryption, even if the client supports it

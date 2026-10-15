@@ -765,6 +765,9 @@ namespace platf::audio {
     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {
       // Beam opt-in application exclusion; the original backend remains the default.
       if (!config::audio.excluded_audio_app.empty()) {
+        if (config::audio.audio_exclusion_mode == "devices")
+          return process_audio::routed_microphone(config::audio.excluded_audio_app, config::audio.audio_capture_device,
+            [this, channels, sample_rate, frame_size] { return microphone_unfiltered(nullptr, channels, sample_rate, frame_size); });
         return process_audio::microphone(config::audio.excluded_audio_app, channels, sample_rate, frame_size,
           [this, channels, sample_rate, frame_size] { return microphone_unfiltered(nullptr, channels, sample_rate, frame_size); });
       }
