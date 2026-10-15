@@ -240,6 +240,7 @@ Section "-Registration"
   IntOp $0 $0 + $3
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" "$0"
+  !insertmacro UpdateBeamConnectSize
 
   ${If} ${SectionIsSelected} ${SecServer}
     Call WaitForServer
@@ -482,6 +483,8 @@ Section "Uninstall"
   Delete "$INSTDIR\beam-server-*.ico"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   Delete "$INSTDIR\uninstall-server.exe"
+  !insertmacro RemoveUnusedBeamConnect
+  !insertmacro UpdateBeamConnectSize
   RMDir "$INSTDIR"
 
   DeleteRegKey HKLM "${UNINSTALL_KEY}"

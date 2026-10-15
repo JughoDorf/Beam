@@ -19,7 +19,7 @@ Item {
         { title: qsTr("Звук"), description: qsTr("Каналы и воспроизведение звука"), page: audioPage },
         { title: qsTr("Управление"), description: qsTr("Мышь, клавиатура, касания и геймпады"), page: inputPage },
         { title: qsTr("Сеанс"), description: qsTr("Кнопка Beam, растяжение и поведение сеанса"), page: sessionPage },
-        { title: qsTr("Сеть и интернет"), description: qsTr("EasyTier и обнаружение компьютеров"), page: networkPage },
+        { title: qsTr("Сеть и интернет"), description: qsTr("Beam Connect и обнаружение компьютеров"), page: networkPage },
         { title: qsTr("Приложение"), description: qsTr("Язык, окно клиента и уведомления"), page: applicationPage }
     ]
     signal languageChanged()
@@ -1713,7 +1713,7 @@ Item {
             GroupBox {
                 width: parent.width
                 padding: 12
-                title: qsTr("Интернет через EasyTier")
+                title: qsTr("Beam Connect")
                 font.pointSize: 12
                 Column {
                     anchors.fill: parent
@@ -1721,12 +1721,12 @@ Item {
                     Label {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: qsTr("Соединяйте свои компьютеры через частную сеть EasyTier. После подключения сети используются обычные пароль или PIN Beam.")
+                        text: qsTr("Соединяйте свои компьютеры через частную сеть Beam Connect. После подключения сети используются обычные пароль или PIN Beam.")
                     }
                     Button {
                         id: easyTierButton
                         objectName: "easyTierButton"
-                        text: qsTr("Открыть EasyTier")
+                        text: qsTr("Открыть Beam Connect")
                         visible: Qt.platform.os === "windows"
                         onClicked: easyTierDialog.open()
                     }

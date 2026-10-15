@@ -1,16 +1,16 @@
 <template>
   <section v-if="state.supported || !loaded || error || loadError" class="card card-body">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-      <h2 class="h4 mb-0">Сеть Beam через интернет</h2><span class="badge text-bg-warning">Тестовый режим · EasyTier</span>
+      <h2 class="h4 mb-0">Beam Connect</h2><span class="badge text-bg-secondary">На основе EasyTier</span>
     </div>
     <p class="text-body-secondary">Нажмите «Создать сеть» — Beam выдаст этому компьютеру ID, проверит общие узлы и включит соединение. По ID к компьютеру можно подключиться из интернета без проброса портов.</p>
     <p v-if="!loaded" role="status">Получаем состояние сети…</p>
     <div v-if="error || loadError || setup.error" class="alert alert-danger" role="alert">{{ error || loadError || setup.error }}</div>
-    <p v-if="loaded && !state.installed" class="alert alert-info mb-3">Для подключения выберите компонент «Интернет через EasyTier» в установщике Beam Server.</p>
-    <p v-else-if="loaded && state.id_supported === false" class="alert alert-info mb-3">Для подключения по ID обновите модуль EasyTier до версии 0.1.3. Существующая сеть по приглашению продолжает работать.</p>
+    <p v-if="loaded && !state.installed" class="alert alert-info mb-3">Для подключения выберите компонент «Beam Connect» в установщике Beam Server.</p>
+    <p v-else-if="loaded && state.id_supported === false" class="alert alert-info mb-3">Для подключения по ID обновите модуль Beam Connect до версии 0.1.3. Существующая сеть по приглашению продолжает работать.</p>
     <div class="d-flex flex-wrap align-items-center gap-2">
       <button class="btn btn-primary" data-action="create-network" :disabled="!loaded || busy || checking || setup.busy || state.running || !state.installed || settingsChanged" @click="createNetwork">{{ primaryLabel }}</button>
-      <button class="btn btn-outline-secondary" data-action="stop-network" :disabled="busy || !canStop" @click="act('stop')">{{ setup.busy || checking ? 'Отменить настройку' : 'Отключить EasyTier' }}</button>
+      <button class="btn btn-outline-secondary" data-action="stop-network" :disabled="busy || !canStop" @click="act('stop')">{{ setup.busy || checking ? 'Отменить настройку' : 'Отключить Beam Connect' }}</button>
       <span class="ms-sm-auto fw-semibold" :class="state.ready && state.running ? 'text-success' : 'text-body-secondary'" role="status">{{ phaseText }}<span v-if="state.running && state.ready && state.address"> · {{ state.address }}</span></span>
     </div>
     <p v-if="setup.busy" class="form-text mt-2 mb-0">{{ setup.phase === 'checking' ? 'Проверяем реальные соединения. Это может занять около минуты.' : 'Создаём адаптер. Подтвердите запрос Windows, если он появится.' }}</p>
@@ -36,7 +36,7 @@
       <label for="easyTierInvite" class="form-label fw-semibold">{{ state.id ? 'Ссылка для Android и подключения без ID' : 'Ссылка для подключения клиента Beam' }}</label>
       <textarea id="easyTierInvite" class="form-control" rows="2" :value="invitation" readonly spellcheck="false"></textarea>
       <div class="d-flex flex-wrap gap-2 mt-2"><button class="btn btn-primary" data-action="copy-invitation" @click="copy(invitation, 'invitation')">{{ copied === 'invitation' ? 'Скопировано' : 'Скопировать ссылку' }}</button><button class="btn btn-outline-secondary" @click="hideInvitation">Скрыть</button></div>
-      <p class="form-text mb-0">На Windows или Android вставьте её в настройках Beam «Интернет через EasyTier». Ссылка содержит ключ сети — передавайте её только своим устройствам. Далее действуют обычный вход или PIN и права пользователя.</p>
+      <p class="form-text mb-0">На Windows или Android вставьте её в настройках Beam «Beam Connect». Ссылка содержит ключ сети — передавайте её только своим устройствам. Далее действуют обычный вход или PIN и права пользователя.</p>
     </div>
     <button v-else-if="state.configured && !working" class="btn btn-outline-primary align-self-start mt-3" :disabled="settingsChanged" @click="invite()">Показать ссылку для клиента</button>
     <details class="mt-4 beam-internet-details">
@@ -64,7 +64,7 @@
         <div class="form-check form-switch my-3"><input id="easyTierDirect" class="form-check-input" type="checkbox" v-model="settings.direct_only" :disabled="state.running || working"><label for="easyTierDirect" class="form-check-label">Только прямое P2P, без передачи видео через ретранслятор</label></div>
         <button class="btn btn-outline-primary" :disabled="working || state.running" @click="act('configure')">Сохранить ручные настройки</button>
         <div class="mt-3" v-if="state.configured"><label for="easyTierJoin" class="form-label">Прямой адрес своей ноды для клиента (необязательно)</label><input id="easyTierJoin" class="form-control" v-model="joinAddress" placeholder="udp://mybeam.keenetic.link:11010" spellcheck="false" :disabled="working"><div class="form-text">Пустое поле использует сохранённые общие узлы. Для своей ноды укажите её доступный адрес.</div><button class="btn btn-outline-secondary mt-2" :disabled="working || settingsChanged" @click="invite(joinAddress)">Обновить ссылку с этим адресом</button></div>
-        <div v-if="state.running && remotePeers.length" class="table-responsive mt-3"><table class="table"><thead><tr><th>Устройство</th><th>Адрес</th><th>Маршрут</th><th>Пинг</th></tr></thead><tbody><tr v-for="peer in remotePeers" :key="peer.id"><td>{{ peer.hostname }}</td><td>{{ peer.ipv4 || 'Общий узел' }}</td><td>{{ peer.cost === 'p2p' ? 'Прямое P2P' : 'Через ретранслятор' }}</td><td>{{ peer.lat_ms }} мс</td></tr></tbody></table></div>
+        <div v-if="state.running && remotePeers.length" class="table-responsive mt-3"><table class="table"><thead><tr><th>Устройство</th><th>Адрес</th><th>Маршрут</th><th>Пинг</th></tr></thead><tbody><tr v-for="peer in remotePeers" :key="peer.id"><td>{{ peer.hostname }}</td><td>{{ peer.ipv4 || 'Общий узел' }}</td><td>{{ peer.cost === 'p2p' ? 'Прямое P2P' + (String(peer.tunnel_proto || '').toLowerCase().includes('udp') ? (String(peer.tunnel_proto || '').toLowerCase().includes('tcp') ? ' · UDP/TCP' : ' · UDP') : String(peer.tunnel_proto || '').toLowerCase().includes('tcp') ? ' · TCP' : '') : 'Через ретранслятор' }}</td><td>{{ peer.lat_ms }} мс</td></tr></tbody></table></div>
         <p v-if="state.external_ips && state.external_ips.length" class="small text-body-secondary mt-3 mb-0">Внешние адреса этого ПК: {{ state.external_ips.join(', ') }}. Они определены сетевой проверкой и не подтверждают доступность входящих соединений.</p>
         <p class="small text-body-secondary mt-3 mb-0">Beam автоматически устанавливает прямую связь и использует ретранслятор при необходимости, если не включено «Только прямое P2P». Готовность адаптера не подтверждает доступность клиента и качество видео. Включённая сеть восстанавливается при запуске сервера; клиенты Windows и Android подключаются по кнопке.</p>
       </div>
@@ -86,12 +86,12 @@ export default {
     settingsChanged() { const saved = this.state.settings; const list = s => s.trim().split(/\s+/).join(' '); return !!saved && (list(saved.peers) !== list(this.settings.peers) || saved.listen !== this.settings.listen || saved.direct_only !== this.settings.direct_only) },
     fingerprint() { return JSON.stringify([this.state.settings, this.state.address, this.state.id]) }
   },
-  mounted() { this.load(true); this.timer = setInterval(() => { if (!this.busy && !this.loading) this.load(false) }, 2000) },
+  mounted() { this.load(true); this.timer = setInterval(() => { if (!document.hidden && !this.busy && !this.loading) this.load(false) }, 2000) },
   beforeUnmount() { clearInterval(this.timer); clearTimeout(this.copyTimer) },
   methods: {
     async request(body) {
       const response = await fetch('./api/beam/easytier', { credentials: 'include', cache: 'no-store', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
-      const result = await response.json(); if (!response.ok || !result.status) throw new Error(result.error || 'Не удалось выполнить операцию EasyTier'); return result
+      const result = await response.json(); if (!response.ok || !result.status) throw new Error(result.error || 'Не удалось выполнить операцию Beam Connect'); return result
     },
     async load(initial) {
       if (this.loading) return;
@@ -125,7 +125,7 @@ export default {
     hideInvitation() { this.invitation = ''; this.hiddenInvitation = true },
     async exportClient() {
       this.busy = true; this.error = '';
-      try { const result = await this.request({ operation: 'export', peers: this.joinAddress }); const url = URL.createObjectURL(new Blob([result.configuration], { type: 'application/toml;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = 'Beam-EasyTier-client.toml'; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000) }
+      try { const result = await this.request({ operation: 'export', peers: this.joinAddress }); const url = URL.createObjectURL(new Blob([result.configuration], { type: 'application/toml;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = 'Beam-Connect-client.toml'; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000) }
       catch (e) { this.error = e.message } finally { this.busy = false }
     },
     async copy(value, kind) { try { await navigator.clipboard.writeText(value); this.copied = kind; clearTimeout(this.copyTimer); this.copyTimer = setTimeout(() => { this.copied = '' }, 1500) } catch { this.error = 'Выделите ссылку или адрес и скопируйте вручную' } }

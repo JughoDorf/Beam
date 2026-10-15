@@ -260,7 +260,7 @@ ApplicationWindow {
         id: toolBar
         ToolTip.toolTip.contentWidth: Math.min(tooltipTextLayoutHelper.width, 400)
         property bool showModes: stackView.currentItem instanceof PcView || stackView.currentItem instanceof AppView
-        height: showModes ? 48 + modesFlow.height + 4 : 48
+        height: showModes ? 54 + modesFlow.height + 10 : 54
         background: Rectangle {
             color: beamStyle.toolbar
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: beamStyle.toolbarBorder }
@@ -269,7 +269,7 @@ ApplicationWindow {
             id: navigationRow
             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
             anchors.leftMargin: 12; anchors.rightMargin: 12
-            height: 48; spacing: 8
+            height: 54; spacing: 6
             BeamIconButton {
                 visible: stackView.depth > 1
                 Layout.preferredWidth: 38; Layout.preferredHeight: 38
@@ -281,22 +281,52 @@ ApplicationWindow {
                 Image { source: "qrc:/res/moonlight.svg"; width: 26; height: 26 }
                 Label { text: "Beam"; color: beamStyle.text; font.pixelSize: 19; font.bold: true }
             }
+            TextField {
+                id: serverSearch
+                objectName: "beamServerSearch"
+                visible: stackView.currentItem instanceof PcView
+                Layout.fillWidth: true; Layout.minimumWidth: 80; Layout.maximumWidth: 600
+                Layout.preferredHeight: 34
+                leftPadding: 32; rightPadding: 36; topPadding: 6; bottomPadding: 6
+                font.pixelSize: 13; color: beamStyle.text
+                placeholderText: toolBar.width < 760 ? qsTr("Поиск или ID…") : qsTr("Поиск сервера или ID…")
+                placeholderTextColor: beamStyle.textSecondary
+                selectByMouse: true; maximumLength: 256
+                background: Rectangle {
+                    radius: 9; color: beamStyle.background
+                    border.width: 1; border.color: serverSearch.activeFocus ? beamStyle.accent : beamStyle.border
+                }
+                Image { x: 9; anchors.verticalCenter: parent.verticalCenter; width: 17; height: 17; source: "qrc:/res/search.svg"; opacity: 0.65 }
+                BeamIconButton {
+                    anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                    width: 32; height: 32; icon.width: 17; icon.height: 17
+                    iconSource: "qrc:/res/ic_add_to_queue_white_48px.svg"
+                    Accessible.name: qsTr("Найти компьютеры в LAN и VPN")
+                    ToolTip.visible: hovered; ToolTip.text: qsTr("Поиск в LAN и VPN"); ToolTip.delay: 600
+                    onClicked: stackView.currentItem.openDiscoveryDialog()
+                }
+                onTextChanged: if (stackView.currentItem instanceof PcView && stackView.currentItem.search) stackView.currentItem.search(text)
+                onAccepted: if (text.trim() !== "") stackView.currentItem.openConnectDialog(text.trim())
+                Accessible.name: qsTr("Поиск компьютера по имени, адресу или пользователю. Enter — добавить адрес или Beam ID.")
+                Shortcut { sequence: "Ctrl+F"; enabled: serverSearch.visible; onActivated: { serverSearch.forceActiveFocus(); serverSearch.selectAll() } }
+                Connections {
+                    target: stackView
+                    function onCurrentItemChanged() {
+                        serverSearch.text = stackView.currentItem && stackView.currentItem.searchText !== undefined ? stackView.currentItem.searchText : ""
+                    }
+                }
+            }
             Label {
+                visible: !(stackView.currentItem instanceof PcView)
                 Layout.fillWidth: true; Layout.minimumWidth: 0
                 text: stackView.currentItem ? stackView.currentItem.objectName : ""
                 color: beamStyle.text; font.pixelSize: 17; font.bold: true
                 horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
             }
+            Item { visible: stackView.currentItem instanceof PcView; Layout.fillWidth: true; Layout.maximumWidth: toolBar.width > 1000 ? 100 : 0 }
             Label {
                 visible: stackView.currentItem instanceof SettingsView
                 text: SystemProperties.versionString; color: beamStyle.textSecondary; font.pixelSize: 12
-            }
-            BeamIconButton {
-                visible: stackView.currentItem instanceof PcView
-                Layout.preferredWidth: 38; Layout.preferredHeight: 38
-                iconSource: "qrc:/res/search.svg"
-                onClicked: stackView.currentItem.openDiscoveryDialog()
-                ToolTip.visible: hovered; ToolTip.text: qsTr("Поиск в LAN и VPN"); ToolTip.delay: 600
             }
             BeamIconButton {
                 id: refreshComputersButton
@@ -345,36 +375,47 @@ ApplicationWindow {
             objectName: "beamModesFlow"
             visible: toolBar.showModes
             anchors.left: parent.left; anchors.right: parent.right; anchors.top: navigationRow.bottom
-            anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 8
+            anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 6
             Row {
                 id: beamModeSwitch
                 height: 34; spacing: 2
                 Repeater {
                     model: [
-                        { mode: StreamingPreferences.BM_FULL, text: qsTr("Полный захват") },
-                        { mode: StreamingPreferences.BM_WORK, text: qsTr("Рабочий") }
+                        { mode: StreamingPreferences.BM_FULL, text: qsTr("Полный захват"), icon: "qrc:/res/ic_videogame_asset_white_48px.svg" },
+                        { mode: StreamingPreferences.BM_WORK, text: qsTr("Рабочий"), icon: "qrc:/res/desktop_windows-48px.svg" }
                     ]
                     delegate: AbstractButton {
                         id: modeButton
                         property bool current: StreamingPreferences.beamMode === modelData.mode
-                        implicitHeight: 34; implicitWidth: modeLabel.implicitWidth + 20; hoverEnabled: true
+                        implicitHeight: 34; implicitWidth: modeLabel.implicitWidth + 42; hoverEnabled: true
+                        leftPadding: 8; rightPadding: 8
                         onClicked: StreamingPreferences.beamMode = modelData.mode
                         background: Rectangle {
                             radius: 9; color: modeButton.current ? beamStyle.accent : modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface
                             border.width: 1; border.color: modeButton.activeFocus ? beamStyle.accentHover : modeButton.current ? beamStyle.accent : beamStyle.border
                         }
-                        contentItem: Label {
-                            id: modeLabel; text: modelData.text; font.pixelSize: 12; font.bold: modeButton.current
-                            color: modeButton.current ? "white" : beamStyle.text
-                            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                        contentItem: Row {
+                            spacing: 6
+                            Image { width: 17; height: 17; source: modelData.icon; sourceSize.width: 17; sourceSize.height: 17; anchors.verticalCenter: parent.verticalCenter }
+                            Label {
+                                id: modeLabel; text: modelData.text; font.pixelSize: 12; font.weight: Font.DemiBold
+                                color: modeButton.current ? "white" : beamStyle.text
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
                         }
                         ToolTip.visible: hovered; ToolTip.delay: 600
                         ToolTip.text: qsTr("У каждого режима свои настройки разрешения и FPS. Настройки открываются кнопкой справа вверху.")
                     }
                 }
             }
+            Item {
+                objectName: "beamModesDivider"
+                width: 12; height: 34
+                Rectangle { anchors.centerIn: parent; width: 1; height: 22; color: beamStyle.monitorBorder }
+            }
             BeamFeatureButton {
                 id: viewOnlyCheckBox
+                iconSource: "qrc:/res/beam-eye.svg"
                 text: toolBar.width < 760 ? qsTr("Просмотр") : qsTr("Только просмотр")
                 font.pixelSize: 12; checked: StreamingPreferences.beamViewOnly
                 onToggled: { StreamingPreferences.beamViewOnly = checked; StreamingPreferences.save() }
@@ -382,7 +423,8 @@ ApplicationWindow {
             }
             BeamFeatureButton {
                 id: stretchSwitch
-                text: toolBar.width < 760 ? qsTr("Растянуть") : qsTr("Растянуть на весь экран")
+                iconSource: "qrc:/res/beam-expand.svg"
+                text: toolBar.width < 760 ? qsTr("Растянуть") : qsTr("Во весь экран")
                 font.pixelSize: 12
                 checked: StreamingPreferences.beamStretch
                 onToggled: { StreamingPreferences.beamStretch = checked; StreamingPreferences.save() }
@@ -390,6 +432,7 @@ ApplicationWindow {
             }
             BeamFeatureButton {
                 id: beamPipSwitch
+                iconSource: "qrc:/res/beam-pip.svg"
                 objectName: "beamPipSwitch"
                 text: "BeamPiP"; font.pixelSize: 12
                 checked: StreamingPreferences.beamPip
@@ -398,20 +441,62 @@ ApplicationWindow {
             }
             BeamFeatureButton {
                 id: beamStartAudioSwitch
+                iconSource: "qrc:/res/beam-sound.svg"
                 objectName: "beamStartAudioSwitch"
                 text: qsTr("Звук"); font.pixelSize: 12
                 checked: StreamingPreferences.beamStartAudio
                 onToggled: { StreamingPreferences.beamStartAudio = checked; StreamingPreferences.save() }
                 hint: qsTr("Начинать основной сеанс со звуком или без звука. Во время сеанса звук можно переключить через меню Beam. Миниатюра и дополнительные окна всегда без звука.")
             }
-            Label {
-                height: 34; verticalAlignment: Text.AlignVCenter
-                // Flow wraps this summary instead of hiding the selected stream settings.
-                text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
-                color: beamStyle.accentText; font.pixelSize: 12
-                ToolTip.visible: modeInfoHover.hovered; ToolTip.delay: 600
-                ToolTip.text: qsTr("Параметры следующего подключения в выбранном режиме. Статистика работающего потока: Ctrl+Alt+Shift+S.")
-                HoverHandler { id: modeInfoHover }
+            AbstractButton {
+                objectName: "beamStreamParameters"
+                height: 34; implicitWidth: modeSummary.implicitWidth + 36
+                hoverEnabled: true; activeFocusOnTab: true
+                onClicked: streamParameters.open()
+                background: Rectangle {
+                    radius: 9; color: parent.hovered ? beamStyle.surfaceHover : beamStyle.surface
+                    border.width: 1; border.color: parent.activeFocus ? beamStyle.accent : beamStyle.border
+                }
+                contentItem: Row {
+                    spacing: 6
+                    Label {
+                        id: modeSummary; anchors.verticalCenter: parent.verticalCenter
+                        text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
+                        color: beamStyle.text; font.pixelSize: 12; font.weight: Font.DemiBold
+                    }
+                    Image { source: "qrc:/res/beam-chevron.svg"; width: 14; height: 14; anchors.verticalCenter: parent.verticalCenter }
+                }
+                ToolTip.visible: hovered; ToolTip.delay: 600
+                ToolTip.text: qsTr("Параметры следующего подключения. Фактические FPS — в статистике сеанса.")
+                Menu {
+                    id: streamParameters
+                    y: parent.height
+                    Repeater {
+                        model: [
+                            { w: 1280, h: 720, fps: 60 }, { w: 1280, h: 720, fps: 120 },
+                            { w: 1920, h: 1080, fps: 60 }, { w: 1920, h: 1080, fps: 120 },
+                            { w: 2560, h: 1440, fps: 60 }, { w: 2560, h: 1440, fps: 120 }
+                        ]
+                        delegate: MenuItem {
+                            text: modelData.w + " × " + modelData.h + " · " + modelData.fps + " FPS"
+                            checkable: true
+                            checked: StreamingPreferences.width === modelData.w && StreamingPreferences.height === modelData.h && StreamingPreferences.fps === modelData.fps
+                            onTriggered: {
+                                var changed = StreamingPreferences.width !== modelData.w || StreamingPreferences.height !== modelData.h || StreamingPreferences.fps !== modelData.fps
+                                StreamingPreferences.width = modelData.w; StreamingPreferences.height = modelData.h
+                                StreamingPreferences.fps = modelData.fps
+                                if (changed && StreamingPreferences.autoAdjustBitrate)
+                                    StreamingPreferences.bitrateKbps = StreamingPreferences.getDefaultBitrate(modelData.w, modelData.h, modelData.fps, StreamingPreferences.enableYUV444)
+                                StreamingPreferences.save()
+                            }
+                        }
+                    }
+                    MenuSeparator { }
+                    MenuItem {
+                        text: qsTr("Все параметры…")
+                        onTriggered: { navigateTo("qrc:/gui/SettingsView.qml", SettingsView); if (stackView.currentItem.selectSection) stackView.currentItem.selectSection(0) }
+                    }
+                }
             }
         }
     }

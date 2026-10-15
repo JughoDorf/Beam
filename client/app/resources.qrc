@@ -13,6 +13,12 @@
         <file>res/settings.svg</file>
         <file>res/search.svg</file>
         <file>res/refresh.svg</file>
+        <file>res/beam-eye.svg</file>
+        <file>res/beam-expand.svg</file>
+        <file>res/beam-pip.svg</file>
+        <file>res/beam-sound.svg</file>
+        <file>res/beam-more.svg</file>
+        <file>res/beam-chevron.svg</file>
         <file>res/arrow_left.svg</file>
         <file>res/question_mark.svg</file>
         <file>res/moonlight.svg</file>

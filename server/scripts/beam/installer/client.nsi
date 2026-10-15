@@ -102,6 +102,8 @@ Function un.onInit
   SetShellVarContext all
 FunctionEnd
 
+!include "${__FILEDIR__}\..\..\..\..\common\easytier\install-module.nsh"
+
 Section "Uninstall"
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam EasyTier Client"'
   Pop $0
@@ -116,6 +118,8 @@ Section "Uninstall"
   Delete "$INSTDIR\beam-client.ico"
   Delete "$INSTDIR\beam-client-*.ico"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  !insertmacro RemoveUnusedBeamConnect
+  !insertmacro UpdateBeamConnectSize
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
 SectionEnd

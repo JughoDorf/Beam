@@ -16,14 +16,15 @@ with tempfile.TemporaryDirectory(prefix='beam-nsis-') as temporary:
     stage = root / 'stage/easytier'
     stage.mkdir(parents=True)
     payload = {'beam-easytier-host.exe': b'new helper', 'easytier-core.exe': b'new core',
-               'licenses/Beam-GPL-3.0.txt': b'fixture license'}
+               'easytier-cli.exe': b'new CLI', 'wintun.dll': b'driver library', 'WinDivert64.sys': b'optional driver',
+               'manifest.json': b'{"module_version":"0.1.4"}', 'licenses/Beam-GPL-3.0.txt': b'fixture license'}
     for name, data in payload.items():
         file = stage / name
         file.parent.mkdir(exist_ok=True)
         file.write_bytes(data)
     installer = root / 'test.exe'
     subprocess.run([args.makensis, '-V2', '-INPUTCHARSET', 'UTF8', '-DSTAGE=' + str(stage.parent),
-                    '-DOUTFILE=' + str(installer), str(Path(__file__).with_suffix('.nsi'))], check=True)
+                    '-DTEST_DIRECTORY=' + str(root/'default'), '-DOUTFILE=' + str(installer), str(Path(__file__).with_suffix('.nsi'))], check=True)
     for case in ['fresh', 'selected', 'without-server', 'update', 'update-declined']:
         target = root / case
         config = target / 'Server/config/easytier/profile'
@@ -43,6 +44,7 @@ with tempfile.TemporaryDirectory(prefix='beam-nsis-') as temporary:
         assert config.read_bytes() == b'keep private configuration', case
         assert not (target / 'Client').exists(), case
         if selected:
+            module = target / 'Connect'
             for name, data in payload.items():
                 assert (module / name).read_bytes() == data, case + ':' + name
             assert report['firewall']['component'] == 'Server', case

@@ -12,6 +12,7 @@
 #include <QMetaProperty>
 #include <QFile>
 #include <QTest>
+#include "gui/beamcomputerfilter.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -64,6 +65,8 @@ public:
     Q_INVOKABLE void start() {}
     Q_INVOKABLE void stop() {}
     Q_INVOKABLE void checkNodes() {}
+    Q_INVOKABLE QString idForAddress(const QString&) { return {}; }
+    Q_INVOKABLE QString addressForId(const QString&) { return {}; }
 signals:
     void refreshChanged();
 private:
@@ -133,6 +136,7 @@ int main(int argc, char** argv) {
     qmlRegisterSingletonInstance("AutoUpdateChecker", 1, 0, "AutoUpdateChecker", &updates);
     for (const char* module : {"SystemProperties", "ComputerManager", "SdlGamepadKeyNavigation", "BeamEasyTier"})
         qmlRegisterSingletonInstance(module, 1, 0, module, &services);
+    qmlRegisterType<BeamComputerFilter>("ComputerModel",1,0,"BeamComputerFilter");
     QQmlApplicationEngine engine;
     auto prefs = StreamingPreferences::get(&engine);
     qmlRegisterSingletonInstance("StreamingPreferences", 1, 0, "StreamingPreferences", prefs);
@@ -268,7 +272,7 @@ int main(int argc, char** argv) {
         ApplicationWindow {
             width: 900; height: 600; visible: true
             Material.theme: Material.Dark
-            component PcView: Item { objectName: "Серверы" }
+            component PcView: Item { objectName: "Серверы"; property string searchText: ""; property string added: ""; function search(text) { searchText=text } function openConnectDialog(address) { added=address || "" } }
             component AppView: Item {}
             component SettingsView: Item {}
             BeamStyle { id: beamStyle }
@@ -302,6 +306,15 @@ int main(int argc, char** argv) {
         require(window->grabWindow().save(QString("toolbar-%1.png").arg(width)), "toolbar screenshot saved");
         std::printf("PASS production toolbar %d: BeamPiP visible, bounded and no overlap\n",width);
     }
+    auto search=window->findChild<QQuickItem*>("beamServerSearch");
+    require(search,"search field exists");
+    search->forceActiveFocus();
+    search->setProperty("text","482 913 557");
+    QTest::keyClick(window,Qt::Key_Return);
+    search->setProperty("text","");
+    auto summary=window->findChild<QQuickItem*>("beamStreamParameters");
+    require(summary && window->findChild<QQuickItem*>("beamModesDivider"),"presets and mode divider exist");
+    click(window,summary); QTest::keyClick(window,Qt::Key_Escape);
     click(window,pipSwitch);
     require(!prefs->beamPip,"preconnection BeamPiP can be disabled");
     prefs->reload(); require(!prefs->beamPip,"preconnection BeamPiP change is saved");
@@ -322,12 +335,90 @@ int main(int argc, char** argv) {
     require(services.refreshCalls==2&&services.refreshing(),"F5 uses same refresh action");
     services.cancelRefresh();
 
+    // Render the real cards and header with local fixtures; actions record their source row.
+    QFile cardsFile(QString::fromLocal8Bit(argv[1])+"/PcView.qml");
+    require(cardsFile.open(QFile::ReadOnly),"production cards exist");
+    const auto cards=QString::fromUtf8(cardsFile.readAll()).replace("\r\n","\n");
+    const int buttonBegin=cards.indexOf("    component BeamButton:");
+    const int buttonEnd=cards.indexOf("\n    Component.onCompleted:",buttonBegin);
+    const int cardBegin=cards.indexOf("    delegate: NavigableItemDelegate {");
+    const int cardEnd=cards.indexOf("\n    ErrorMessageDialog {",cardBegin);
+    const auto cardScene=QString(R"(
+        import QtQuick 2.15
+        import QtQuick.Controls 2.5
+        import QtQuick.Controls.Material 2.5
+        import QtQuick.Layouts 1.3
+        import QtQuick.Window 2.15
+        import StreamingPreferences 1.0
+        import AutoUpdateChecker 1.0
+        import SystemProperties 1.0
+        import ComputerManager 1.0
+        import ComputerModel 1.0
+        import BeamEasyTier 1.0
+        ApplicationWindow {
+            id: window; width:1040;height:720;visible:true
+            Material.theme:Material.Dark; color:beamStyle.background
+            property int lastAction:-1
+            BeamStyle { id:beamStyle }
+            Label { id:tooltipTextLayoutHelper;visible:false }
+            component PcView: Item {}
+            component AppView: Item {}
+            component SettingsView: Item {}
+            Item { id:stackView;property int depth:1;property Item currentItem:pcGrid }
+            function goBack() {}
+            function navigateTo(url,view) {}
+            ListModel {
+                id:fixture
+                function wakeComputer(row) { window.lastAction=row }
+                Component.onCompleted: {
+                    for (var i=0;i<4;i++) append({name:["Office","Studio","Gaming","Offline"][i],
+                        address:"192.168.100."+(10+i),online:i<3,paired:i===1||i===2,statusUnknown:false,
+                        beamServer:true,beamUser:i===1||i===2?"admin":"",beamPingMs:14+i*8,
+                        beamPreview:"",busy:false,beamControl:true,beamScreenCount:2,beamTarget:{refresh:120},
+                        beamMainApp:1,wakeable:true,serverSupported:true,details:"fixture"})
+                }
+            }
+            property var computerModel:fixture
+            %1
+            GridView {
+                id:pcGrid;objectName:"cardGrid";anchors.fill:parent;clip:true
+                topMargin:16;leftMargin:16;cellWidth:width-32;cellHeight:132
+                property string searchText:""
+                function search(text) { searchText=text }
+                function quickLaunch(row,appId,name) { window.lastAction=row }
+                function openDisplays(row,name) { window.lastAction=row }
+                function openConnectDialog(address) {}
+                model:BeamComputerFilter { sourceModel:fixture;query:pcGrid.searchText }
+                %2
+            }
+            %3
+        })").arg(cards.mid(buttonBegin,buttonEnd-buttonBegin),cards.mid(cardBegin,cardEnd-cardBegin),headerSource).toUtf8();
+    engine.loadData(cardScene,QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])+"/cards_test.qml"));
+    QTest::qWait(150);window=qobject_cast<QQuickWindow*>(engine.rootObjects().last());
+    auto grid=window->findChild<QQuickItem*>("cardGrid");require(grid,"real card grid loads");
+    for (int width:{640,760,900,1040,1280}) {
+        window->resize(width,720);QTest::qWait(150);
+        require(window->grabWindow().save(QString("computers-%1.png").arg(width)),"cards screenshot saved");
+    }
+    grid->setProperty("searchText","Studio");QTest::qWait(100);
+    auto card=grid->property("currentItem").value<QQuickItem*>();
+    if (!card) { grid->setProperty("currentIndex",0);QTest::qWait(50);card=grid->property("currentItem").value<QQuickItem*>(); }
+    require(card && card->property("pcIndex").toInt()==1,"filtered visible row points to original computer");
+    auto lazyMenu=card->findChild<QObject*>("beamCardContext");
+    require(lazyMenu && !lazyMenu->property("active").toBool(),"context menu is not constructed during list rendering");
+    click(window,card->findChild<QQuickItem*>("beamCardAction"));
+    require(window->property("lastAction").toInt()==1,"filtered connect opens the selected source computer");
+    click(window,card->findChild<QQuickItem*>("beamCardMore"));
+    require(lazyMenu->property("active").toBool(),"context menu loads on explicit request");
+    QTest::keyClick(window,Qt::Key_Escape);
+    grid->setProperty("searchText","");
+
     // Render the production empty-list form, including its new scroll viewport.
     QFile pcFile(QString::fromLocal8Bit(argv[1])+"/PcView.qml");
     require(pcFile.open(QIODevice::ReadOnly),"production PC page source exists");
     const auto pcSource=QString::fromUtf8(pcFile.readAll()).replace("\r\n","\n");
     const int emptyBegin=pcSource.indexOf("    Flickable {\n        id: emptyViewport");
-    const int emptyEnd=pcSource.indexOf("\n    model: computerModel",emptyBegin);
+    const int emptyEnd=pcSource.indexOf("\n    Label {\n        anchors.centerIn: parent",emptyBegin);
     require(emptyBegin>=0&&emptyEnd>emptyBegin,"production empty viewport boundaries exist");
     const auto emptySource=QString(R"(
         import QtQuick 2.15
@@ -341,7 +432,7 @@ int main(int argc, char** argv) {
             width:640;height:480;visible:true
             Material.theme:Material.Dark
             BeamStyle { id:beamStyle }
-            Item { id:pcGrid;property int count:0 }
+            Item { id:pcGrid;property int count:0;property string searchText:"" }
             function connectTo(address,user,password) {}
             %1
         })").arg(pcSource.mid(emptyBegin,emptyEnd-emptyBegin)).toUtf8();

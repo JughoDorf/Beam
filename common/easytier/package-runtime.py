@@ -34,17 +34,17 @@ shutil.copyfile(repo/'docs/EASYTIER.md',module/'README.md')
 testing=(repo/'docs/EASYTIER-TESTING.md').read_text(encoding='utf-8').replace('](EASYTIER.md)', '](README.md)')
 (module/'EASYTIER-TESTING.md').write_text(testing,encoding='utf-8')
 shutil.copyfile(repo/'server/beam.ico',stage/'beam.ico')
-manifest={'module_version':'0.1.4','easytier_version':'2.6.4','upstream_commit':'8428a89d',
-          'modifications':'Windows pnet adapter enumeration uses IP Helper; raw Ethernet capture unsupported. Local RPC is read-only and excludes private configuration. UDP receive buffers use a 512 KiB floor on Windows. No Beam streaming changes. Beam helper 0.1.4 reads Beam ID profiles, adds inbound ACL filters constrained to the ID subnet, and queries status every 30 seconds when hidden. Only status CLI processes have below-normal priority. The helper observes native external addresses at most every 30 seconds; private configuration is excluded from RPC responses.',
+manifest={'module_version':'0.1.5','easytier_version':'2.6.4','upstream_commit':'8428a89d',
+          'modifications':'Windows pnet adapter enumeration uses IP Helper; raw Ethernet capture unsupported. Local RPC is read-only and excludes private configuration. UDP receive buffers use a 512 KiB floor on Windows. No Beam streaming changes. Beam Connect integration 0.1.5 reads Beam ID profiles, adds inbound ACL filters constrained to the ID subnet, and queries status every 30 seconds when hidden. Only status CLI processes have below-normal priority. The helper observes native external addresses at most every 30 seconds; private configuration is excluded from RPC responses. Client and server share an installed Connect directory; legacy module paths and invitation tokens are compatible. Native tunnel binaries are unchanged from module 0.1.4.',
           'source':'https://github.com/EasyTier/EasyTier/tree/v2.6.4','files':[]}
 for file in sorted(module.rglob('*')):
     if file.is_file():manifest['files'].append({'name':file.relative_to(module).as_posix(),'bytes':file.stat().st_size,'sha256':digest(file.read_bytes())})
 (module/'manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 assert not any(p.name.lower()=='packet.dll' or p.suffix.lower()=='.toml' for p in module.rglob('*'))
-archive=args.output/'BeamEasyTier-0.1.4-windows-x64.zip'
+archive=args.output/'BeamConnect-0.1.5-windows-x64.zip'
 with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     for file in sorted(module.rglob('*')):
         if file.is_file():z.write(file,file.relative_to(stage))
-setup=args.output/'BeamEasyTierSetup-0.1.4.exe'
+setup=args.output/'BeamConnectSetup-0.1.5.exe'
 subprocess.run([args.makensis,'-V2','-INPUTCHARSET','UTF8','-DSTAGE='+str(stage),'-DOUTFILE='+str(setup.resolve()),str(source/'installer.nsi')],check=True)
 for file in [archive,setup]:print(file.name,file.stat().st_size,digest(file.read_bytes()),flush=True)

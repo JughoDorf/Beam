@@ -83,6 +83,10 @@ jobs:
           if errorlevel 1 exit /b 1
           internet-policy.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc /W4 common\easytier\test_module_location.cpp /Fe:module-location.exe
+          if errorlevel 1 exit /b 1
+          module-location.exe "%RUNNER_TEMP%\beam-module-location"
+          if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++17 /EHsc common\easytier\test_profile.cpp /Fe:easytier-profile.exe
           if errorlevel 1 exit /b 1
           easytier-profile.exe

@@ -86,7 +86,7 @@ Var Problems
 Var FreshServer
 
 !define MUI_WELCOMEPAGE_TITLE "Установка Beam ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ к рабочему столу по локальной сети, VPN и интернету.$\r$\n$\r$\nЗдесь можно поставить всё сразу или только нужное:$\r$\n$\r$\n•  сервер ${SERVER_VERSION} — чтобы подключались к этому компьютеру;$\r$\n•  клиент ${CLIENT_VERSION} — чтобы подключаться к другим;$\r$\n•  модуль «Интернет через EasyTier» — связь без настройки роутера.$\r$\n$\r$\nУже установленный Beam обновится, пользователи и настройки сохранятся. Отдельные установщики сервера и клиента по-прежнему доступны."
+!define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ к рабочему столу по локальной сети, VPN и интернету.$\r$\n$\r$\nЗдесь можно поставить всё сразу или только нужное:$\r$\n$\r$\n•  сервер ${SERVER_VERSION} — чтобы подключались к этому компьютеру;$\r$\n•  клиент ${CLIENT_VERSION} — чтобы подключаться к другим;$\r$\n•  модуль «Beam Connect» — связь без настройки роутера.$\r$\n$\r$\nУже установленный Beam обновится, пользователи и настройки сохранятся. Отдельные установщики сервера и клиента по-прежнему доступны."
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Выберите, что установить. Сервер нужен на компьютере, к которому подключаются; клиент — на том, с которого подключаются. Можно поставить оба."
 !define MUI_COMPONENTSPAGE_TEXT_COMPLIST "Компоненты:"
@@ -148,7 +148,7 @@ SectionGroup /e "Сервер Beam ${SERVER_VERSION}" GrpServer
     SectionIn 1 2
     AddSize 1000
   SectionEnd
-  Section /o "Интернет через EasyTier" SecEasyTier
+  Section /o "Beam Connect" SecEasyTier
     AddSize 35000
   SectionEnd
 SectionGroupEnd
@@ -193,7 +193,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Необязательный модуль интернет-соединения (около 34 МБ): ID этого компьютера для подключения через интернет. Сеть включается в панели сервера → «Интернет»."
   !insertmacro MUI_DESCRIPTION_TEXT ${GrpClient} "Программа Beam для подключения к другим компьютерам."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecClient} "Программа Beam для подключения к другим компьютерам: ярлыки в меню «Пуск» и на рабочем столе."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecClientId} "Модуль EasyTier для клиента (около 34 МБ): вход на компьютер по Beam ID через интернет, без настройки роутера. Сеть включается только при подключении по ID."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecClientId} "Модуль Beam Connect для клиента (около 34 МБ): вход на компьютер по Beam ID через интернет, без настройки роутера. Сеть включается только при подключении по ID."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ------------------------------------------------------------------ setup
@@ -219,6 +219,7 @@ Function .onInit
     ${EndIf}
   ${EndIf}
   ${If} ${FileExists} "$INSTDIR\Server\easytier\beam-easytier-host.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\Connect\beam-easytier-host.exe"
     !insertmacro SelectSection ${SecEasyTier}
   ${EndIf}
 FunctionEnd

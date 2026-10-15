@@ -40,7 +40,7 @@ def verify_module(directory):
         raise ValueError('Runtime files differ from the allowed payload')
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
     # 0.1.4: Beam ID support and bounded external-address observations.
-    if manifest.get('module_version') != '0.1.4' or manifest.get('easytier_version') != '2.6.4':
+    if manifest.get('module_version') not in {'0.1.4', '0.1.5'} or manifest.get('easytier_version') != '2.6.4':
         raise ValueError('Unsupported runtime version')
     entries = manifest.get('files', [])
     if len(entries) != len(FILES) or {entry['name'] for entry in entries} != FILES:
@@ -75,4 +75,5 @@ if __name__ == '__main__':
         stage_module(args.source, args.destination)
     else:
         verify_module(args.source)
-    print('Verified EasyTier 0.1.4: 12 files; no profiles or keys')
+    version = json.loads((args.source / 'manifest.json').read_text(encoding='utf-8'))['module_version']
+    print(f'Verified Beam Connect {version}: 12 files; no profiles or keys')

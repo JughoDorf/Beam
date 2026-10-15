@@ -7,27 +7,28 @@ SetCompressorDictSize 32
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 !ifndef STAGE
   !error "STAGE is required"
 !endif
 !ifndef OUTFILE
   !error "OUTFILE is required"
 !endif
-Name "Beam EasyTier 0.1.4"
+Name "Beam Connect 0.1.5"
 OutFile "${OUTFILE}"
 BrandingText "Beam · EasyTier 2.6.4"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_WELCOMEPAGE_TITLE "Модуль интернет-соединения Beam"
-!define MUI_WELCOMEPAGE_TEXT "Модуль EasyTier для Beam Server 2.1.5 и Beam Client 2.1.9: подключение по Beam ID и сеть через интернет без настройки роутера.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в панели сервера или подключитесь по ID в клиенте.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
+!define MUI_WELCOMEPAGE_TEXT "Модуль Beam Connect для Beam Server и Beam Client: подключение по Beam ID и сеть через интернет без настройки роутера.$\r$\n$\r$\nОн будет добавлен к установленным компонентам Beam. После установки включите сеть в панели сервера или подключитесь по ID в клиенте.$\r$\n$\r$\nБудут добавлены правила брандмауэра Windows для UDP-соединений EasyTier. Роутер не перенастраивается."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TEXT "На сервере откройте «Интернет» в веб-панели — там появится ID компьютера. В клиенте введите ID вместо адреса сервера.$\r$\n$\r$\nМодуль пока не подключён к сети. При переносе на другой компьютер установите модуль и там."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
-VIProductVersion "0.1.4.0"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam EasyTier"
+VIProductVersion "0.1.5.0"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Connect"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Модуль интернет-соединения Beam"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.4"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.5"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "Лицензии и авторские уведомления — в папке licenses"
 Var ServerDirectory
 Var ClientDirectory
@@ -47,12 +48,20 @@ Function .onInit
   ${EndIf}
   ${If} $ServerDirectory == ""
   ${AndIf} $ClientDirectory == ""
-    MessageBox MB_ICONSTOP "Сначала установите Beam Server 2.0.14 или Beam Client 2.0.10. Для переносной версии используйте ZIP-пакет модуля." /SD IDOK
+    MessageBox MB_ICONSTOP "Сначала установите Beam Server или Beam Client. Для переносной версии используйте ZIP-пакет модуля." /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
 !include "install-module.nsh"
-Section "Модуль EasyTier"
+Section "Модуль Beam Connect"
   !insertmacro InstallBeamEasyTier "${STAGE}\easytier" $ServerDirectory Server
   !insertmacro InstallBeamEasyTier "${STAGE}\easytier" $ClientDirectory Client
+  ${If} $ServerDirectory != ""
+    ${GetParent} "$ServerDirectory" $INSTDIR
+    !insertmacro UpdateBeamConnectSize
+  ${EndIf}
+  ${If} $ClientDirectory != ""
+    ${GetParent} "$ClientDirectory" $INSTDIR
+    !insertmacro UpdateBeamConnectSize
+  ${EndIf}
 SectionEnd

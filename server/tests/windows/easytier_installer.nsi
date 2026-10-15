@@ -3,6 +3,7 @@
 Unicode true
 RequestExecutionLevel user
 SilentInstall silent
+InstallDir "${TEST_DIRECTORY}"
 OutFile "${OUTFILE}"
 !include "LogicLib.nsh"
 !include "Sections.nsh"
@@ -11,7 +12,7 @@ Var TestCase
 
 !macro ConfigureBeamEasyTierFirewall Directory Component
   WriteINIStr "$INSTDIR\report.ini" "firewall" "component" "${Component}"
-  WriteINIStr "$INSTDIR\report.ini" "firewall" "program" "${Directory}\easytier\easytier-core.exe"
+  WriteINIStr "$INSTDIR\report.ini" "firewall" "program" "${Directory}\easytier-core.exe"
 !macroend
 
 Section "Server" SecServer

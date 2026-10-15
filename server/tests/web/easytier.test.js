@@ -88,7 +88,7 @@ test('External TOML export downloads the API configuration under a fixed filenam
   ctx.joinAddress = 'udp://home.example:11010'
   ctx.request = async body => { assert.deepEqual(plain(body), { operation: 'export', peers: ctx.joinAddress }); return { configuration: 'dhcp = true\n', filename: '../../unsafe' } }
   await ctx.exportClient()
-  assert.deepEqual(downloads, [['blob:private', 'Beam-EasyTier-client.toml']]); assert.equal(contents, 'dhcp = true\n'); assert.equal(revoked, 'blob:private'); assert.equal(ctx.busy, false)
+  assert.deepEqual(downloads, [['blob:private', 'Beam-Connect-client.toml']]); assert.equal(contents, 'dhcp = true\n'); assert.equal(revoked, 'blob:private'); assert.equal(ctx.busy, false)
 })
 test('Export failure creates no file; private API requests include credentials and disable caching', async () => {
   const ctx = fixture({ document: { createElement() { assert.fail('No download on API failure') } } })

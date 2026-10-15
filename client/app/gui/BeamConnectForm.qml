@@ -10,6 +10,7 @@ ColumnLayout {
     signal submitted(string address, string user, string password)
 
     property bool showButton: true
+    property alias address: addressField.text
 
     spacing: 6
 

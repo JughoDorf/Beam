@@ -14,6 +14,9 @@ import SdlGamepadKeyNavigation 1.0
 // Beam: compact computer cards with status and idle-only previews
 GridView {
     property ComputerModel computerModel : createModel()
+    property string searchText: ""
+    function search(text) { searchText = text }
+    BeamComputerFilter { id: computerFilter; sourceModel: computerModel; query: pcGrid.searchText; addressMatch: BeamEasyTier.addressForId(pcGrid.searchText) }
 
     id: pcGrid
     property bool previewsActive: StackView.status === StackView.Active && Qt.application.state === Qt.ApplicationActive
@@ -23,8 +26,9 @@ GridView {
     activeFocusOnTab: true
     topMargin: 20
     bottomMargin: 8
-    cellWidth: Math.min(900, width - 32)
-    cellHeight: 120
+    cellWidth: Math.min(1200, width - 32)
+    cellHeight: 132
+    clip: true
     leftMargin: (width - cellWidth) / 2
     rightMargin: leftMargin
     boundsBehavior: Flickable.OvershootBounds
@@ -152,8 +156,9 @@ GridView {
 
     BeamDiscoveryDialog { id: discoveryDialog; parent: Overlay.overlay }
 
-    function openConnectDialog()
+    function openConnectDialog(address)
     {
+        if (address) connectForm.address = address
         connectDialog.open()
     }
 
@@ -195,7 +200,7 @@ GridView {
     Flickable {
         id: emptyViewport
         anchors.fill: parent
-        visible: pcGrid.count === 0
+        visible: pcGrid.count === 0 && pcGrid.searchText.trim() === ""
         clip: true
         contentWidth: width
         contentHeight: Math.max(height, startPanel.height + 32)
@@ -297,17 +302,30 @@ GridView {
         }
     }
 
-    model: computerModel
+    Label {
+        anchors.centerIn: parent
+        visible: pcGrid.count === 0 && pcGrid.searchText.trim() !== ""
+        text: qsTr("Компьютеры не найдены. Измените поиск или добавьте сервер кнопкой +.")
+        width: parent.width - 48; wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignHCenter
+        color: beamStyle.textSecondary
+    }
+
+    model: computerFilter
 
     delegate: NavigableItemDelegate {
         id: pcCard
-        width: pcGrid.cellWidth; height: 108;
+        width: pcGrid.cellWidth; height: 120;
         grid: pcGrid
         padding: 0
 
-        property alias pcContextMenu : pcContextMenuLoader.item
+        function showContext(atCursor) {
+            pcContextMenuLoader.active = true
+            if (atCursor && pcContextMenuLoader.item.popup) pcContextMenuLoader.item.popup()
+            else pcContextMenuLoader.item.open()
+        }
         property bool emphasized: hovered || highlighted
-        property int pcIndex: index
+        property int pcIndex: model.sourceRow
         property string pcName: model.name
         property bool waking: false
         property var targetScreen: model.beamTarget
@@ -339,8 +357,8 @@ GridView {
             Rectangle {
                 id: previewTile
                 x: 14
-                width: pcCard.width < 600 ? 104 : 144
-                height: 80
+                width: pcCard.width < 700 ? 108 : 152
+                height: 90
                 anchors.verticalCenter: parent.verticalCenter
                 radius: 8
                 color: beamStyle.background
@@ -350,6 +368,8 @@ GridView {
                     source: model.beamPreview
                     fillMode: Image.PreserveAspectFit
                     cache: false
+                    asynchronous: true
+                    sourceSize.width: 304; sourceSize.height: 180
                     visible: model.online && model.paired && source.toString() !== ""
                 }
                 Column {
@@ -428,8 +448,9 @@ GridView {
             // One action for the row: connect, log in or wake the computer up
             BeamButton {
                 id: actionButton
+                objectName: "beamCardAction"
                 anchors.right: parent.right
-                anchors.rightMargin: 16
+                anchors.rightMargin: 48
                 anchors.verticalCenter: parent.verticalCenter
                 visible: pcCard.ready || (model.online && model.beamServer && !model.paired) ||
                          (!model.online && !model.statusUnknown && pcCard.beamId !== "") ||
@@ -462,6 +483,17 @@ GridView {
                 }
             }
 
+            BeamIconButton {
+                objectName: "beamCardMore"
+                anchors.right: parent.right; anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: 34; height: 38
+                iconSource: "qrc:/res/beam-more.svg"
+                Accessible.name: qsTr("Действия с компьютером %1").arg(pcCard.pcName)
+                onClicked: pcCard.showContext(false)
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Действия с компьютером"); ToolTip.delay: 600
+            }
+
             Timer {
                 id: wakeTimer
                 interval: 60000
@@ -471,7 +503,8 @@ GridView {
 
         Loader {
             id: pcContextMenuLoader
-            asynchronous: true
+            objectName: "beamCardContext"
+            active: false
             sourceComponent: NavigableMenu {
                 id: pcContextMenu
                 initiator: pcContextMenuLoader.parent
@@ -487,27 +520,27 @@ GridView {
                 }
                 NavigableMenuItem {
                     text: qsTr("Выйти")
-                    onTriggered: computerModel.logoutComputer(index)
+                    onTriggered: computerModel.logoutComputer(pcCard.pcIndex)
                     visible: model.online && model.paired
                 }
                 NavigableMenuItem {
                     text: qsTr("Экраны сервера")
                     onTriggered: {
                         var component = Qt.createComponent("AppView.qml")
-                        var appView = component.createObject(stackView, {"computerIndex": index, "objectName": model.name, "showHiddenGames": true})
+                        var appView = component.createObject(stackView, {"computerIndex": pcCard.pcIndex, "objectName": model.name, "showHiddenGames": true})
                         stackView.push(appView)
                     }
                     visible: model.online && model.paired
                 }
                 NavigableMenuItem {
                     text: qsTr("Wake PC")
-                    onTriggered: computerModel.wakeComputer(index)
+                    onTriggered: computerModel.wakeComputer(pcCard.pcIndex)
                     visible: !model.online && model.wakeable
                 }
                 NavigableMenuItem {
                     text: qsTr("Test Network")
                     onTriggered: {
-                        computerModel.testConnectionForComputer(index)
+                        computerModel.testConnectionForComputer(pcCard.pcIndex)
                         testConnectionDialog.open()
                     }
                 }
@@ -515,7 +548,7 @@ GridView {
                 NavigableMenuItem {
                     text: qsTr("Rename PC")
                     onTriggered: {
-                        renamePcDialog.pcIndex = index
+                        renamePcDialog.pcIndex = pcCard.pcIndex
                         renamePcDialog.originalName = model.name
                         renamePcDialog.open()
                     }
@@ -523,7 +556,7 @@ GridView {
                 NavigableMenuItem {
                     text: qsTr("Delete PC")
                     onTriggered: {
-                        deletePcDialog.pcIndex = index
+                        deletePcDialog.pcIndex = pcCard.pcIndex
                         deletePcDialog.pcName = model.name
                         deletePcDialog.open()
                     }
@@ -547,7 +580,7 @@ GridView {
                 }
                 else if (model.paired) {
                     // go to the host's displays
-                    openDisplays(index, model.name)
+                    openDisplays(pcCard.pcIndex, model.name)
                 }
                 else if (!model.beamServer) {
                     errorDialog.text = qsTr("%1 не является сервером Beam. Клиент Beam подключается только к серверу Beam.").arg(model.name)
@@ -555,26 +588,17 @@ GridView {
                     errorDialog.open()
                 }
                 else {
-                    loginDialog.pcIndex = index
+                    loginDialog.pcIndex = pcCard.pcIndex
                     loginDialog.pcName = model.name
                     loginDialog.open()
                 }
             } else if (!model.online) {
                 // Using open() here because it may be activated by keyboard
-                pcContextMenu.open()
+                pcCard.showContext(false)
             }
         }
 
-        onPressAndHold: {
-            // popup() ensures the menu appears under the mouse cursor
-            if (pcContextMenu.popup) {
-                pcContextMenu.popup()
-            }
-            else {
-                // Qt 5.9 doesn't have popup()
-                pcContextMenu.open()
-            }
-        }
+        onPressAndHold: pcCard.showContext(true)
 
         MouseArea {
             anchors.fill: parent
@@ -587,11 +611,11 @@ GridView {
         Keys.onMenuPressed: {
             // We must use open() here so the menu is positioned on
             // the ItemDelegate and not where the mouse cursor is
-            pcContextMenu.open()
+            pcCard.showContext(false)
         }
 
         Keys.onDeletePressed: {
-            deletePcDialog.pcIndex = index
+            deletePcDialog.pcIndex = pcCard.pcIndex
             deletePcDialog.pcName = model.name
             deletePcDialog.open()
         }

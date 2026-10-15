@@ -81,7 +81,9 @@ int main(int argc, char **argv) {
       status(R"([{"ipv4":"10.213.91.1","cost":"p2p","lat_ms":"14.5","tunnel_proto":"tcp","loss_rate":"0.3%"},{"ipv4":"10.5.6.7","cost":"p2p","lat_ms":"1","tunnel_proto":"udp","loss_rate":"0.0%"}])");
       check(backend.state().value("tcp_only").toBool() && backend.state().value("probe_loss").toString() == "0.3%" && backend.state().value("ping").toString() == "14.5", "Diagnostics describe the server route, not a bootstrap peer");
       status(R"([{"ipv4":"10.213.91.1","cost":"p2p","lat_ms":"12","tunnel_proto":"udp,tcp","loss_rate":"0.0%"}])");
-      check(!backend.state().value("tcp_only").toBool(), "Multiple tunnel protocols do not claim TCP-only");
+      check(!backend.state().value("tcp_only").toBool() && backend.state().value("route").toString().contains("UDP/TCP"), "Multiple available tunnel protocols do not claim a single active transport");
+      status(R"([{"ipv4":"10.213.91.1","cost":"unknown","tunnel_proto":"udp"}])");
+      check(!backend.state().value("server_connected").toBool() && !backend.state().value("direct").toBool(), "Unknown route cost cannot masquerade as a connected relay or P2P");
       status("[]");
       check(!backend.state().contains("transport") && !backend.state().contains("probe_loss") && !backend.state().value("server_connected").toBool(), "Lost server route clears stale transport and loss");
       {
@@ -124,8 +126,9 @@ int main(int argc, char **argv) {
       const auto stale = std::filesystem::path((root + "/status.json").toStdWString());
       std::filesystem::last_write_time(stale, std::filesystem::file_time_type::clock::now() - std::chrono::seconds(20));
       backend.setActive(true);
-      check(!backend.state().value("ready").toBool(), "Reopening cannot treat a cached old route as a fresh connection");
+      check(!backend.state().value("ready").toBool() && !backend.state().value("server_connected").toBool() && !backend.state().value("direct").toBool() && !backend.state().contains("ping"), "Reopening clears stale P2P route and latency until helper status is fresh");
       check(beam::easytier::status_observed(std::filesystem::path(root.toStdWString())), "The open interface requests fresh helper status");
+      const auto closedState = backend.state();
       backend.setActive(false);
       {
         QFile file(root + "/status.json"); check(file.open(QFile::WriteOnly), "Status fixture opens");
@@ -133,7 +136,7 @@ int main(int argc, char **argv) {
       }
       changes = 0; ticks.restart();
       while (ticks.elapsed() < 2500) { app.processEvents(); QThread::msleep(10); }
-      check(!changes && backend.state().value("ping").toString() == "5", "No status reads after the window closed");
+      check(!changes && backend.state() == closedState, "No status reads after the window closed");
       QObject::disconnect(counter);
     }
     // Beam ID: typed IDs are recognised, addresses are not; nothing starts without the module.
@@ -147,7 +150,7 @@ int main(int argc, char **argv) {
           "Default-port and differently grouped IDs match the canonical network status");
     const auto before = contents(profile);
     backend.connectId("482 913 557");
-    check(backend.state().value("error").toString().contains("EasyTier") && !backend.state().value("busy").toBool() &&
+    check(backend.state().value("error").toString().contains("Beam Connect") && !backend.state().value("busy").toBool() &&
           contents(profile) == before && backend.idForAddress("10.200.122.1").isEmpty(),
           "Without the module an ID connection explains it and changes nothing");
     {

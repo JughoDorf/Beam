@@ -1,6 +1,7 @@
 #ifdef _WIN32
 // WinHTTP and Winsock must precede windows.h, which Qt headers may pull in.
 #include "../../../common/easytier/nodes_windows.h"
+#include "../../../common/easytier/module_location.h"
 #endif
 #include "beameasytier.h"
 #include <QCoreApplication>
@@ -27,11 +28,8 @@ static et::fs::path directory() {
 // The client's own module, else the one the Beam server installed next to it
 // (Program Files\Beam\Client and Program Files\Beam\Server). Empty when neither exists.
 static et::fs::path module() {
-  const auto own = et::executable_directory() / "easytier";
-  if (et::fs::is_regular_file(own / "beam-easytier-host.exe")) return own;
-  const auto server = et::executable_directory().parent_path() / "Server" / "easytier";
-  if (et::fs::is_regular_file(server / "beam-easytier-host.exe")) return server;
-  return {};
+  const auto path = et::resolve_module(et::executable_directory(), true);
+  return et::fs::is_regular_file(path / "beam-easytier-host.exe") ? path : et::fs::path {};
 }
 // Helpers before 0.1.3 cannot read an ID profile and would fail to start.
 static bool idSupported(const et::fs::path &folder) {
@@ -89,22 +87,34 @@ void BeamEasyTier::refresh() {
       const auto target = state.value("address").toString().section(':', 0, 0);
       state["route"] = tr("Ожидаем сервер");
       state["server_connected"] = false;
+      state["direct"] = false;
       for (const auto &peer : json.value("peers").toArray()) {
+        if (!state["ready"].toBool()) break;
         const auto row = peer.toObject();
         if (row.value("ipv4").toString() != target) continue;
         const auto cost = row.value("cost").toString();
+        bool hopCount = false;
+        const auto hops = cost.toInt(&hopCount);
+        if (cost != "Local" && cost != "p2p" && (!hopCount || hops < 2)) continue;
         state["server_connected"] = cost != "Local";
+        state["direct"] = cost == "p2p";
         state["route"] = cost == "p2p" ? tr("Прямое P2P") : cost == "Local" ? tr("На этом компьютере") : tr("Через ретранслятор");
         state["ping"] = row.value("lat_ms").toString();
         state["transport"] = row.value("tunnel_proto").toString();
+        if (cost == "p2p") {
+          const auto protocol = state["transport"].toString();
+          if (protocol.contains("udp", Qt::CaseInsensitive) && protocol.contains("tcp", Qt::CaseInsensitive)) state["route"] = tr("Прямое P2P · UDP/TCP");
+          else if (protocol.contains("udp", Qt::CaseInsensitive)) state["route"] = tr("Прямое P2P · UDP");
+          else if (protocol.contains("tcp", Qt::CaseInsensitive)) state["route"] = tr("Прямое P2P · TCP");
+        }
         // This is EasyTier's tunnel probe loss, not lost video frames.
         state["probe_loss"] = row.value("loss_rate").toString();
         state["tcp_only"] = cost == "p2p" &&
             state["transport"].toString().contains("tcp", Qt::CaseInsensitive) &&
             !state["transport"].toString().contains("udp", Qt::CaseInsensitive);
       }
-    } else if (m_Error.isEmpty() && json.contains("error")) state["error"] = tr("EasyTier остановился. Проверьте права администратора и доступность виртуального адаптера.");
-  } catch (...) { state["error"] = tr("Не удалось прочитать настройки EasyTier"); }
+    } else if (m_Error.isEmpty() && json.contains("error")) state["error"] = tr("Beam Connect остановился. Проверьте права администратора и доступность виртуального адаптера.");
+  } catch (...) { state["error"] = tr("Не удалось прочитать настройки Beam Connect"); }
 #endif
   if (state != m_State) { m_State = state; emit changed(); }
 }
@@ -128,7 +138,7 @@ void BeamEasyTier::importInvitation(QString invitation) {
     et::validate(p); et::private_directory(directory()); et::write(directory() / "profile", et::serialize(p));
     std::error_code ignored; et::fs::remove(directory() / "status.json", ignored);
     m_Error.clear();
-  } catch (...) { m_Error = tr("Приглашение недействительно либо EasyTier ещё подключён. Отключите сеть и скопируйте приглашение заново."); }
+  } catch (...) { m_Error = tr("Приглашение недействительно либо Beam Connect ещё подключён. Отключите сеть и скопируйте приглашение заново."); }
 #else
   Q_UNUSED(invitation);
 #endif
@@ -144,7 +154,7 @@ void BeamEasyTier::start() {
   QThreadPool::globalInstance()->start([self, path, folder] {
     QString error;
     try { et::parse(et::read(path / "profile", 4096)); et::launch(folder, path, true); }
-    catch (...) { error = tr("Не удалось запустить EasyTier. Проверьте установку модуля и подтвердите запрос Windows."); }
+    catch (...) { error = tr("Не удалось запустить Beam Connect. Проверьте установку модуля и подтвердите запрос Windows."); }
     if (self) QMetaObject::invokeMethod(self, [self, error] { if (self) { self->m_Busy = false; self->m_Error = error; self->refresh(); } }, Qt::QueuedConnection);
   });
 #endif
@@ -173,14 +183,22 @@ QString BeamEasyTier::idForAddress(const QString &address) const {
   settings.beginGroup(kIdGroup);
   return settings.value(address).toString();
 }
+QString BeamEasyTier::addressForId(const QString &text) const {
+  const auto id = canonicalId(text);
+  if (id.isEmpty()) return {};
+  QSettings settings; settings.beginGroup(kIdGroup);
+  for (const auto &address : settings.childKeys())
+    if (canonicalId(settings.value(address).toString()) == id) return address;
+  return {};
+}
 void BeamEasyTier::connectId(const QString &text) {
 #ifdef _WIN32
   std::string digits; int port = 0;
   if (m_Busy || text.size() >= 64 || !et::parse_id(text.toStdString(), digits, port)) return;
   const auto folder = module();
   if (folder.empty() || !idSupported(folder)) {
-    m_Error = folder.empty() ? tr("Для подключения по ID нужен модуль EasyTier: установите клиент Beam с компонентом «Подключение по ID».")
-                             : tr("Для подключения по ID обновите модуль EasyTier до версии 0.1.3 или новее.");
+    m_Error = folder.empty() ? tr("Для подключения по ID нужен модуль Beam Connect: установите клиент Beam с компонентом «Подключение по ID».")
+                             : tr("Для подключения по ID обновите модуль Beam Connect до версии 0.1.3 или новее.");
     refresh(); return;
   }
   et::Profile p; p.id = digits; p.port = port; p.server = false; p.listen = 0; p.rpc = 18888;
@@ -233,7 +251,7 @@ void BeamEasyTier::checkNodes() {
     // Check exactly the server's invitation; never replace the common pool.
     et::launch_node_check(module(), directory(), profile.peers);
     m_Error.clear();
-  } catch (...) { m_Error = tr("Отключите сеть и установите обновлённый модуль Beam EasyTier для проверки узлов."); }
+  } catch (...) { m_Error = tr("Отключите сеть и установите обновлённый модуль Beam Connect для проверки узлов."); }
 #endif
   refresh();
 }

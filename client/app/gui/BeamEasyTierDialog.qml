@@ -6,7 +6,7 @@ import ComputerManager 1.0
 
 NavigableDialog {
     id: dialog
-    title: qsTr("Интернет через EasyTier")
+    title: qsTr("Beam Connect")
     property real viewportWidth: 620
     property real viewportHeight: 700
     readonly property var nodeCheck: BeamEasyTier.state.node_check || ({})
@@ -27,8 +27,8 @@ NavigableDialog {
         id: form
         width: dialog.availableWidth
         spacing: 12
-        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Проще всего подключиться по ID: введите ID компьютера на главном экране вместо адреса сервера. Приглашение из веб-панели сервера («Интернет → EasyTier») нужно для сетей без ID.") }
-        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !BeamEasyTier.state.installed; text: qsTr("Установите клиент Beam с компонентом «Подключение по ID» или модуль BeamEasyTierSetup.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Проще всего подключиться по ID: введите ID компьютера на главном экране вместо адреса сервера. Приглашение из веб-панели сервера («Интернет → Beam Connect») нужно для сетей без ID.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !BeamEasyTier.state.installed; text: qsTr("Установите клиент Beam с компонентом «Подключение по ID» или модуль BeamConnectSetup.") }
         TextArea {
             id: invitation
             Layout.fillWidth: true; Layout.preferredHeight: 100
@@ -67,7 +67,7 @@ NavigableDialog {
                 text: modelData.uri + " · " + (modelData.reachable ? qsTr("Доступен") + (modelData.latency_ms > 0 ? " · " + Math.round(modelData.latency_ms) + " мс" : "") : qsTr("Не отвечает"))
             }
         }
-        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#ff9393"; visible: !!dialog.nodeCheck.error; text: qsTr("Установите обновлённый модуль Beam EasyTier для проверки узлов.") }
+        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: "#ff9393"; visible: !!dialog.nodeCheck.error; text: qsTr("Установите обновлённый модуль Beam Connect для проверки узлов.") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !dialog.checking && !!dialog.nodeCheck.nodes && dialog.nodeCheck.nodes.length > 0 && !dialog.nodeCheck.recommended; text: qsTr("Узлы приглашения не ответили. На сервере подберите рабочие узлы, сохраните сеть и импортируйте новое приглашение.") }
         Label { Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Приглашение содержит ключ частной сети. Передавайте его своим устройствам. Запуск виртуального адаптера требует подтверждения Windows. При закрытии клиента сеть отключается.") }
     }

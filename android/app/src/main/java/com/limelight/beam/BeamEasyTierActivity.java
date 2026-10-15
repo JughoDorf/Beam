@@ -39,8 +39,8 @@ public final class BeamEasyTierActivity extends Activity {
         LinearLayout form = new LinearLayout(this); form.setOrientation(LinearLayout.VERTICAL);
         int padding = BeamUi.dp(this, 20); form.setPadding(padding, padding, padding, padding);
         scroll.setBackgroundColor(Color.rgb(16, 20, 29)); scroll.addView(form); setContentView(scroll);
-        form.addView(BeamUi.text(this, "Интернет через EasyTier", 24), BeamUi.row(this));
-        form.addView(BeamUi.text(this, "Проще всего подключиться по ID: на главном экране нажмите «+» и введите ID компьютера вместо адреса. Приглашение из «Интернет → EasyTier» веб-панели сервера нужно для сетей без ID.", 16), BeamUi.row(this));
+        form.addView(BeamUi.text(this, "Beam Connect", 24), BeamUi.row(this));
+        form.addView(BeamUi.text(this, "Проще всего подключиться по ID: на главном экране нажмите «+» и введите ID компьютера вместо адреса. Приглашение из «Интернет → Beam Connect» веб-панели сервера нужно для сетей без ID.", 16), BeamUi.row(this));
         invitation = new EditText(this); invitation.setHint("beam-easytier:v1:…"); invitation.setTextColor(Color.WHITE);
         invitation.setHintTextColor(Color.LTGRAY); invitation.setMinLines(2); invitation.setMaxLines(4);
         invitation.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -112,7 +112,7 @@ public final class BeamEasyTierActivity extends Activity {
         if (active && !state.optString("ping").isEmpty()) text += "\nПинг: " + state.optString("ping") + " мс";
         if (active && !state.optString("transport").isEmpty()) text += "\nДоступные транспорты: " + state.optString("transport") + " · Потери проверочных пакетов: " + state.optString("probe_loss", "—");
         if (!active && state.has("error")) text += "\n" + state.optString("error");
-        if (Build.VERSION.SDK_INT < 24) text = "EasyTier требует Android 7.0 или новее. Обычные подключения Beam и подключение через внешний VPN продолжают работать.";
+        if (Build.VERSION.SDK_INT < 24) text = "Beam Connect требует Android 7.0 или новее. Обычные подключения Beam и подключение через внешний VPN продолжают работать.";
         status.setText(text);
     }
     @Override protected void onResume() { super.onResume(); visible = true; ui.post(refresh); }

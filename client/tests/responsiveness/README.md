@@ -57,3 +57,8 @@ encoding, transport, decoding and pacing remain governed by the existing baselin
 * `poll_wake.pro`: production idle-worker wait with timeout, coalesced refresh,
   a refresh pending before sleep, and 200 concurrent refresh/stop races. The
   ordinary three-second polling interval is preserved; no network is accessed.
+
+* `computerfilter.pro`: production search proxy, live name/address/user changes, remembered
+  ID address matching, filtered action indices, hidden-row deletion and model invariants.
+  No network or saved accounts. Settings tests also render real cards with local fixtures,
+  verify lazy context menus and ensure filtered Connect targets the original computer.

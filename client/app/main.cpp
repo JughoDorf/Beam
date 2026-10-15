@@ -48,6 +48,7 @@
 #include "path.h"
 #include "utils.h"
 #include "gui/computermodel.h"
+#include "gui/beamcomputerfilter.h"
 #include "gui/appmodel.h"
 #include "backend/autoupdatechecker.h"
 #include "backend/computermanager.h"
@@ -944,6 +945,7 @@ int main(int argc, char *argv[])
     // Register our C++ types for QML
     qmlRegisterUncreatableType<BeamDiscovery>("BeamDiscovery", 1, 0, "BeamDiscovery", "Created by ComputerManager");
     qmlRegisterType<ComputerModel>("ComputerModel", 1, 0, "ComputerModel");
+    qmlRegisterType<BeamComputerFilter>("ComputerModel", 1, 0, "BeamComputerFilter");
     qmlRegisterSingletonType<BeamEasyTier>("BeamEasyTier", 1, 0, "BeamEasyTier",
         [](QQmlEngine*, QJSEngine*) -> QObject* { return new BeamEasyTier(); });
     qmlRegisterType<AppModel>("AppModel", 1, 0, "AppModel");

@@ -27,6 +27,8 @@ public:
   Q_INVOKABLE void connectId(const QString &text);
   /// The Beam ID remembered for a host address, or an empty string.
   Q_INVOKABLE QString idForAddress(const QString &address) const;
+  /// Resolves a remembered ID locally for list filtering; does not start a network.
+  Q_INVOKABLE QString addressForId(const QString &text) const;
 signals:
   void changed();
   void activeChanged();

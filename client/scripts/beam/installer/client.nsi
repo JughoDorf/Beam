@@ -122,13 +122,12 @@ SectionEnd
 ; The network starts only when the user connects by ID and confirms the Windows prompt.
 Section "Подключение по ID через интернет" SecEasyTier
   !insertmacro InstallBeamEasyTierPayload "${EASYTIER_STAGE}" "$INSTDIR\Client" Client
-  ${GetSize} "$INSTDIR\Client" "/S=0K" $0 $1 $2
-  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
+  !insertmacro UpdateBeamConnectSize
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecClient} "Программа Beam для подключения к другим компьютерам."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Модуль EasyTier (около 34 МБ): вход на компьютер по Beam ID через интернет. Добавляет правило UDP брандмауэра; сеть включается только при подключении по ID."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Beam Connect (общий модуль, около 35 МБ): вход на компьютер по Beam ID через интернет. Добавляет правило UDP брандмауэра; сеть включается только при подключении по ID."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; Switch from the combined installer (BeamSetup): /NOEASYTIER leaves the module out.
@@ -146,6 +145,8 @@ Function RunClient
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\Client\Beam.exe"'
 FunctionEnd
 
+!include "${__FILEDIR__}\..\..\..\..\common\easytier\install-module.nsh"
+
 Function un.onInit
   SetRegView 64
   SetShellVarContext all
@@ -154,7 +155,7 @@ FunctionEnd
 Section "Uninstall"
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Client"'
   Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam EasyTier Client"'
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Connect Client"'
   Pop $0
   RMDir /r "$INSTDIR\Client"
   Delete "$SMPROGRAMS\Beam\Beam.lnk"
@@ -165,6 +166,8 @@ Section "Uninstall"
   Delete "$INSTDIR\beam-client.ico"
   Delete "$INSTDIR\beam-client-*.ico"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  !insertmacro RemoveUnusedBeamConnect
+  !insertmacro UpdateBeamConnectSize
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
 SectionEnd

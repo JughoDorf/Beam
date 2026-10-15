@@ -7,6 +7,7 @@
 #include <algorithm>
 #include "../../../common/easytier/profile.h"
 #include "../../../common/easytier/setup.h"
+#include "../../../common/easytier/module_location.h"
 #include "shared_network.h"
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/asio/ip/address.hpp>
@@ -33,19 +34,19 @@ inline void mark_shared(const Profile &p) {
 /** @brief Refuse an ID profile before an older installed helper can fail its startup. */
 inline void require_id_module() {
 #ifdef _WIN32
-  if (!module_supports_id(executable_directory() / "easytier"))
-    throw std::invalid_argument("Для подключения по ID обновите модуль EasyTier до версии 0.1.3 или новее.");
+  if (!module_supports_id(resolve_module(executable_directory())))
+    throw std::invalid_argument("Для подключения по ID обновите модуль Beam Connect до версии 0.1.3 или новее.");
 #endif
 }
 inline nlohmann::json snapshot() {
 #ifdef _WIN32
   const auto directory = state_directory();
   if (active(directory)) request_status(directory);
-  nlohmann::json result {{"supported", true}, {"installed", fs::is_regular_file(executable_directory() / "easytier/beam-easytier-host.exe")},
+  nlohmann::json result {{"supported", true}, {"installed", fs::is_regular_file(resolve_module(executable_directory()) / "beam-easytier-host.exe")},
     {"running", active(directory)}, {"configured", fs::is_regular_file(directory / "profile")},
     {"enabled", fs::is_regular_file(directory / "enabled")}};
   result["node_defaults"] = fallback_nodes();
-  result["id_supported"] = module_supports_id(executable_directory() / "easytier");
+  result["id_supported"] = module_supports_id(resolve_module(executable_directory()));
   result["setup"] = {{"busy", setup_progress.busy()}, {"phase", setup_phase_name(setup_progress.phase)}, {"error", setup_progress.error}};
   const auto nodes = nlohmann::json::parse(node_check_result(directory), nullptr, false);
   if (!nodes.is_discarded()) result["node_check"] = nodes;
@@ -149,7 +150,7 @@ inline void start() {
   // Encrypt before the first ID member can connect.
   if (!p.id.empty()) require_id_module();
   mark_shared(p);
-  launch(executable_directory() / "easytier", state_directory(), false);
+  launch(resolve_module(executable_directory()), state_directory(), false);
   write(state_directory() / "enabled", "enabled\n");
   if (!setup_progress.busy()) setup_progress = {};
 #else
@@ -171,7 +172,7 @@ inline void disable() {
 }
 inline void check_public_nodes(const std::string &nodes) {
 #ifdef _WIN32
-  launch_node_check(executable_directory() / "easytier", state_directory(), nodes);
+  launch_node_check(resolve_module(executable_directory()), state_directory(), nodes);
 #else
   throw std::invalid_argument("EasyTier недоступен");
 #endif
@@ -263,7 +264,7 @@ struct Lifetime {
   Lifetime() {
 #ifdef _WIN32
     if (fs::is_regular_file(state_directory() / "enabled")) {
-      try { start(); } catch (...) { BOOST_LOG(warning) << "Beam EasyTier: startup failed; use the Internet panel to check the optional module"; }
+      try { start(); } catch (...) { BOOST_LOG(warning) << "Beam Connect: startup failed; use the Internet panel to check the optional module"; }
     }
 #endif
   }

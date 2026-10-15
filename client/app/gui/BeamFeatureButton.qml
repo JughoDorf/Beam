@@ -4,11 +4,12 @@ import QtQuick.Controls 2.5
 CheckBox {
     id: control
     property string hint: ""
+    property url iconSource: ""
     BeamStyle { id: style }
     hoverEnabled: true
     activeFocusOnTab: true
     implicitHeight: 34
-    implicitWidth: label.implicitWidth + 44
+    implicitWidth: label.implicitWidth + 46
     leftPadding: 10; rightPadding: 10
     topPadding: 6; bottomPadding: 6
     spacing: 7
@@ -22,9 +23,19 @@ CheckBox {
     }
     contentItem: Row {
         spacing: control.spacing
-        Rectangle {
+        Image {
+            source: control.iconSource
+            visible: source.toString() !== ""
+            width: visible ? 17 : 0; height: 17
+            sourceSize.width: 17; sourceSize.height: 17
             anchors.verticalCenter: parent.verticalCenter
-            width: 14; height: 14; radius: 7
+            opacity: control.checked ? 1 : 0.8
+        }
+        Rectangle {
+            visible: control.iconSource.toString() === ""
+            width: visible ? 14 : 0
+            anchors.verticalCenter: parent.verticalCenter
+            height: 14; radius: 7
             color: control.checked ? style.accent : "transparent"
             border.width: control.checked ? 0 : 1
             border.color: style.textSecondary

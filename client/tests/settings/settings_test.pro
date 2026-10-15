@@ -7,6 +7,7 @@ INCLUDEPATH += $$CLIENT/app $$CLIENT/libs/windows/include/x64/SDL2
 SOURCES += settings_test.cpp $$CLIENT/app/settings/streamingpreferences.cpp
 SOURCES += $$CLIENT/app/backend/autoupdatechecker.cpp
 SOURCES += $$CLIENT/app/path.cpp
+HEADERS += $$CLIENT/app/gui/beamcomputerfilter.h
 HEADERS += $$CLIENT/app/backend/autoupdatechecker.h $$CLIENT/app/backend/beamupdatefeed.h
 HEADERS += $$CLIENT/app/settings/streamingpreferences.h
 LIBS += $$CLIENT/libs/windows/lib/x64/SDL2.lib
