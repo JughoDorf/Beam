@@ -42,3 +42,10 @@ unchecked sound uses a muted icon and neutral mouse-focus border while keyboard
 focus stays visible. Card fixtures verify filtered actions use the source row,
 lazy menus open next to the three-dot button, and offline cards fade with a sleep
 icon. Screenshots include the quality selectors, context menus and full home page.
+
+The settings refresh also verifies compact resolution/FPS fields in two columns
+or a single column at 480 pixels, numerical resolution labels, separate display
+cards, cancellation of the original custom-mode dialogs, and an explicit return
+from manual to automatic bitrate. Menu width is capped at 248 logical pixels and
+an offline-host menu is rendered separately. Extracted card translations retain
+their production PcView context, so the Russian catalog measures real captions.

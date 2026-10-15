@@ -6,6 +6,7 @@ import { ViteEjsPlugin } from "vite-plugin-ejs";
 import { codecovVitePlugin } from "@codecov/vite-plugin";
 import vue from '@vitejs/plugin-vue'
 import process from 'process'
+import { orderBeamStyles } from './web-style-order.js'
 
 /**
  * Before actually building the pages with Vite, we do an intermediate build step using ejs
@@ -53,6 +54,7 @@ export default defineConfig({
     plugins: [
         vue(),
         ViteEjsPlugin({ header }),
+        { name: 'beam-theme-order', transformIndexHtml: { order: 'post', handler: orderBeamStyles } },
         // The Codecov vite plugin should be after all other plugins
         codecovVitePlugin({
             enableBundleAnalysis: process.env.CODECOV_TOKEN !== undefined,

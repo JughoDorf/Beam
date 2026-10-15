@@ -170,7 +170,7 @@ int main(int argc, char** argv) {
             id: window; width: 900; height: 600; visible: true
             property bool clearOnBack: false
             property bool pollingActive: false
-            Material.theme: Material.Dark; Material.accent: "#3B82F6"; color: "#0F1115"
+            Material.theme: Material.Dark; Material.accent: "#3B82F6"; color: "#161A20"
             Item { id: stackView }
             Beam.SettingsView { id: page; objectName: "settingsPage"; anchors.fill: parent }
         })").arg(QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])).toString()).toUtf8();
@@ -181,6 +181,7 @@ int main(int argc, char** argv) {
     auto scroll = window->findChild<QQuickItem*>("sectionScroll");
     auto loader = window->findChild<QQuickItem*>("sectionLoader");
     require(page && scroll && loader, "adaptive settings shell exists");
+    require(window->findChild<QQuickItem*>("settingsProfileBadge"),"active stream profile is visible in settings");
     unchanged(prefs, original);
     for (auto size : {QSize(900,600), QSize(640,480), QSize(480,360)}) {
         window->resize(size);
@@ -193,6 +194,17 @@ int main(int argc, char** argv) {
             require(content && content->height() > 0, "selected category has content");
             checkHorizontalBounds(content, scroll);
             unchanged(prefs, original);
+            if (section==0) {
+                auto resolution=window->findChild<QQuickItem*>("resolutionComboBox");
+                auto fps=window->findChild<QQuickItem*>("fpsComboBox");
+                require(resolution && fps && resolution->height()<=38 && fps->height()<=38,"quality selectors use compact consistent heights");
+                require(resolution->property("displayText").toString()=="1920 × 1080","settings display the actual pixel dimensions");
+                auto resPos=resolution->mapToItem(content,QPointF());
+                auto fpsPos=fps->mapToItem(content,QPointF());
+                if(size.width()==480) require(fpsPos.y()>resPos.y()+resolution->height(),"quality selectors stack in the smallest window");
+                else require(qAbs(fpsPos.y()-resPos.y())<1 && fpsPos.x()>=resPos.x()+resolution->width(),"quality selectors align in two columns");
+                require(window->findChild<QQuickItem*>("displaySettingsGroup"),"display behavior is in a separate card");
+            }
             auto children = content->childItems();
             for (int i = 1; i < children.size(); ++i)
                 require(children[i]->y() + 1 >= children[i-1]->y() + children[i-1]->height(), "setting groups do not overlap");
@@ -216,12 +228,26 @@ int main(int argc, char** argv) {
     const auto focusedPosition = lastControl->mapToItem(scroll, QPointF());
     require(focusedPosition.y() >= -1 && focusedPosition.y() + lastControl->height() <= scroll->height() + 1, "keyboard focus scrolls the last control into view");
     QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 0)); QTest::qWait(150);
+    for (const char* dialogName:{"customResolutionDialog","customFpsDialog"}) {
+        auto custom=window->findChild<QObject*>(dialogName);
+        require(custom && QMetaObject::invokeMethod(custom,"open"),"custom quality dialog remains accessible");
+        require(QTest::qWaitFor([&]{return custom->property("opened").toBool();},2000),"custom quality dialog opens");
+        QMetaObject::invokeMethod(custom,"reject");QTest::qWait(250);
+        unchanged(prefs,original);
+    }
     auto slider = window->findChild<QObject*>("slider");
     require(slider, "bitrate slider exists");
     slider->setProperty("value", 42000);
     require(prefs->bitrateKbps == 37000, "programmatic slider initialization does not write preference");
     require(QMetaObject::invokeMethod(slider, "moved"), "user slider event available");
     require(prefs->bitrateKbps == 42000 && !prefs->autoAdjustBitrate, "user bitrate change applies");
+    auto automatic=window->findChild<QQuickItem*>("resetBitrateButton");
+    require(automatic && automatic->isVisible() && !automatic->property("checked").toBool(),"automatic bitrate remains available after a manual change");
+    click(window,automatic);
+    require(prefs->autoAdjustBitrate && automatic->property("checked").toBool(),"automatic bitrate can be restored explicitly");
+    require(prefs->bitrateKbps==StreamingPreferences::getDefaultBitrate(prefs->width,prefs->height,prefs->fps,prefs->enableYUV444),"automatic bitrate uses the current video mode");
+    slider->setProperty("value",42000);QMetaObject::invokeMethod(slider,"moved");
+    require(!prefs->autoAdjustBitrate && !automatic->property("checked").toBool(),"manual bitrate clears automatic state");
     prefs->save(); prefs->reload();
     require(prefs->fps == 120 && prefs->bitrateKbps == 42000 && prefs->enableHdr && prefs->framePacing, "video settings persist");
     QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 4)); QTest::qWait(150);
@@ -463,7 +489,8 @@ int main(int argc, char** argv) {
                 %2
             }
             %3
-        })").arg(cards.mid(buttonBegin,buttonEnd-buttonBegin),cards.mid(cardBegin,cardEnd-cardBegin),headerSource).toUtf8();
+        })").arg(cards.mid(buttonBegin,buttonEnd-buttonBegin),
+                 cards.mid(cardBegin,cardEnd-cardBegin).replace("qsTr(","qsTranslate(\"PcView\", "),headerSource).toUtf8();
     engine.loadData(cardScene,QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])+"/cards_test.qml"));
     QTest::qWait(150);window=qobject_cast<QQuickWindow*>(engine.rootObjects().last());
     auto grid=window->findChild<QQuickItem*>("cardGrid");require(grid,"real card grid loads");
@@ -489,6 +516,7 @@ int main(int argc, char** argv) {
         auto more=card->findChild<QQuickItem*>("beamCardMore");
         click(window,more);
         require(context->property("visible").toBool(),"computer menu reopens after resizing");
+        require(context->property("width").toDouble()<=248,"computer menu measures its captions without excess blank width");
         auto menuContent=context->property("contentItem").value<QQuickItem*>();
         auto pos=menuContent->mapToScene(QPointF());
         auto buttonPos=more->mapToScene(QPointF());
@@ -511,6 +539,11 @@ int main(int argc, char** argv) {
             "offline computers have the sleeping monitor icon");
     window->resize(1040,720);QTest::qWait(150);
     QMetaObject::invokeMethod(grid,"positionViewAtBeginning");QTest::qWait(100);
+    click(window,offlineCard->findChild<QQuickItem*>("beamCardMore"));
+    auto offlineMenu=offlineCard->findChild<QObject*>("beamComputerMenu");
+    require(offlineMenu && offlineMenu->property("visible").toBool() && offlineMenu->property("width").toDouble()<=248,"offline computer actions use the compact menu");
+    require(window->grabWindow().save("offline-menu.png"),"offline computer menu screenshot saved");
+    QTest::keyClick(window,Qt::Key_Escape);QTest::qWait(100);
     require(window->grabWindow().save("interface-preview.png"),"final interface screenshot saved");
 
     // Render the production empty-list form, including its new scroll viewport.

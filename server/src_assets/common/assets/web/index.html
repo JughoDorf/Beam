@@ -4,42 +4,60 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <main class="container pb-5">
-    <div class="beam-hero d-flex align-items-center gap-3 my-4">
-      <img src="/images/beam.ico" width="64" height="64" alt="">
-      <div><h1 class="mb-1">Сервер Beam</h1><div class="text-body-secondary">Удалённый рабочий стол · версия {{ version || '…' }}</div><div class="beam-status mt-2"><span class="beam-status-dot"></span>Сервер доступен</div></div>
-    </div>
+    <section class="beam-hero beam-hero-layout" aria-labelledby="server-title">
+      <div class="beam-hero-brand">
+        <img src="/images/beam.ico" width="58" height="58" alt="">
+        <div><div class="beam-kicker">Beam Server · {{ version || '…' }}</div><h1 id="server-title">Ваш сервер Beam</h1>
+          <div class="beam-status"><span class="beam-status-dot"></span>Веб-панель доступна</div></div>
+      </div>
+      <div class="beam-page-actions">
+        <a class="btn btn-primary" href="./internet"><globe :size="17" aria-hidden="true"></globe>Подключение через интернет</a>
+        <a class="btn btn-outline-secondary" href="./troubleshooting"><activity :size="17" aria-hidden="true"></activity>Диагностика</a>
+      </div>
+    </section>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="fatalLogs.length" class="alert alert-danger">
       <h2 class="h5">Сервер обнаружил ошибки при запуске</h2>
       <ul><li v-for="line in fatalLogs" :key="line">{{ line }}</li></ul>
       <a class="btn btn-outline-danger btn-sm" href="./troubleshooting#logs">Открыть журнал</a>
     </div>
-    <div class="row g-4 mb-4">
-      <div class="col-lg-4"><section class="card card-body h-100">
+    <dl class="beam-overview" aria-label="Состояние сервера">
+      <div><dt>Подключённые мониторы</dt><dd>{{ screensSummary }}</dd></div>
+      <div><dt>Учётные записи</dt><dd>{{ userCount }}</dd></div>
+      <div><dt>Виртуальный экран</dt><dd>{{ !version ? '…' : virtualReady ? 'Готов' : 'Требует настройки' }}</dd></div>
+    </dl>
+    <div class="row g-3 mb-4">
+      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
         <div class="beam-feature-icon mb-3"><monitor :size="24" aria-hidden="true"></monitor></div><h2 class="h4">Экраны</h2>
-        <p class="text-body-secondary">{{ screensSummary }} · виртуальный экран {{ virtualReady ? 'готов' : 'не готов' }}</p>
         <p>Расположение экранов, состояние драйвера и настройки виртуального сеанса.</p>
         <a class="btn btn-primary mt-auto" href="./screens">Открыть экраны</a>
       </section></div>
-      <div class="col-lg-4"><section class="card card-body h-100">
+      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
         <div class="beam-feature-icon mb-3"><users :size="24" aria-hidden="true"></users></div><h2 class="h4">Пользователи</h2>
-        <p class="text-body-secondary">Учётных записей: {{ userCount }}</p>
         <p>Пароли, права просмотра и управления, разрешённые экраны, PIN и уведомления.</p>
         <a class="btn btn-primary mt-auto" href="./users">Открыть пользователей</a>
       </section></div>
-      <div class="col-lg-4"><section class="card card-body h-100">
+      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
+        <div class="beam-feature-icon mb-3"><globe :size="24" aria-hidden="true"></globe></div><h2 class="h4">Beam Connect</h2>
+        <p>Подключение по Beam ID из другой сети и прямой доступ через роутер.</p>
+        <a class="btn btn-outline-primary mt-auto" href="./internet">Настроить подключение</a>
+      </section></div>
+      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
         <div class="beam-feature-icon mb-3"><sliders-horizontal :size="24" aria-hidden="true"></sliders-horizontal></div><h2 class="h4">Настройки</h2>
-        <p class="text-body-secondary">Видео, звук, сеть и ввод</p>
         <p>Параметры качества потока и доступа к серверу для вашей сети и компьютера.</p>
         <a class="btn btn-primary mt-auto" href="./config">Открыть настройки</a>
       </section></div>
     </div>
     <section class="card card-body mb-4">
       <h2 class="h4">Как подключиться</h2>
-      <ol class="mb-0"><li>Установите клиент Beam на другом компьютере.</li><li>Добавьте имя или IP-адрес этого компьютера.</li><li>Войдите по имени и паролю из вкладки «Пользователи» и выберите экран.</li></ol>
+      <ol class="beam-help-steps">
+        <li><strong>Установите клиент</strong>Beam работает на компьютерах, смартфонах и Android TV.</li>
+        <li><strong>Добавьте компьютер</strong>В локальной сети используйте имя или IP. Для другой сети откройте раздел «Интернет».</li>
+        <li><strong>Выберите экран</strong>Войдите под своей учётной записью из раздела «Пользователи» и начните сеанс.</li>
+      </ol>
       <p class="mt-3 mb-0">Для клиента Moonlight используйте <a href="./users#pin">сопряжение по PIN</a>.</p>
     </section>
-    <footer class="d-flex flex-wrap gap-3 text-body-secondary small">
+    <footer class="beam-footer">
       <a href="./troubleshooting">Диагностика</a><a href="./assets/licenses/Beam-GPL.txt" target="_blank">Лицензия</a>
       <a href="./assets/licenses/THIRD-PARTY-NOTICES.txt" target="_blank">Сведения об авторах и компонентах</a>
     </footer>
@@ -49,9 +67,9 @@
 import { createApp } from 'vue'
 import { initApp } from './init'
 import Navbar from './Navbar.vue'
-import { Monitor, Users, SlidersHorizontal } from '@lucide/vue'
+import { Monitor, Users, SlidersHorizontal, Globe, Activity } from '@lucide/vue'
 const app = createApp({
-  components: { Navbar, Monitor, Users, SlidersHorizontal },
+  components: { Navbar, Monitor, Users, SlidersHorizontal, Globe, Activity },
   data: () => ({ version: '', screenCount: '…', userCount: '…', virtualReady: false, fatalLogs: [], error: '' }),
   computed: {
     // Beam: "1 физический экран", "2 физических экрана", "5 физических экранов"

@@ -96,7 +96,8 @@ GridView {
     }
 
     component ComputerAction: NavigableMenuItem {
-        implicitHeight: 36
+        implicitHeight: 32
+        leftPadding: 12; rightPadding: 12
         topPadding: 4; bottomPadding: 4
     }
 
@@ -525,12 +526,24 @@ GridView {
                 // actual action button, with its right edge aligned inward.
                 parent: pcMoreButton
                 initiator: pcMoreButton
-                width: Math.min(300, pcGrid.width - 16)
+                width: Math.min(244, pcGrid.width - 16)
                 x: parent.width - width
                 y: parent.height + 4
                 margins: 8
-                padding: 6
+                padding: 4
                 font.pixelSize: 13
+                TextMetrics { id: actionTextMetrics }
+                onAboutToShow: {
+                    var widest = 0
+                    for (var i=0; i<count; ++i) {
+                        var action = itemAt(i)
+                        if (!action.visible) continue
+                        actionTextMetrics.font = action.font
+                        actionTextMetrics.text = action.text
+                        widest = Math.max(widest, actionTextMetrics.width)
+                    }
+                    width = Math.min(pcGrid.width - 16, 248, Math.max(188, Math.ceil(widest) + 40))
+                }
                 background: Rectangle {
                     radius: 10; color: beamStyle.toolbar
                     border.width: 1; border.color: beamStyle.border

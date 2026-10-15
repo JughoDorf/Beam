@@ -5,7 +5,7 @@
   <Navbar></Navbar>
   <main class="container pb-5">
     <header class="beam-page-head">
-      <div><h1>Интернет</h1><p>Подключение к этому компьютеру из другой сети: сеть Beam через EasyTier или прямой доступ через роутер.</p></div>
+      <div><h1>Интернет</h1><p>Подключение к этому компьютеру из другой сети: Beam Connect или прямой доступ через роутер.</p></div>
     </header>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
     <div v-if="!loaded" class="card card-body">{{ error ? 'Настройки недоступны' : 'Получаем настройки…' }}
@@ -15,7 +15,7 @@
         <div class="col-12"><easy-tier></easy-tier></div>
         <div class="col-12"><details class="card card-body">
           <summary class="fw-semibold">Прямой доступ через роутер, KeenDNS и настройка портов</summary>
-          <p class="text-body-secondary mt-3">Альтернативный способ для публичного IP или уже настроенного VPN. При использовании EasyTier эти параметры менять не нужно.</p>
+          <p class="text-body-secondary mt-3">Альтернативный способ для публичного IP или уже настроенного VPN. При использовании Beam Connect эти параметры менять не нужно.</p>
           <div class="row g-4 mt-1">
         <div class="col-lg-6"><section class="card card-body h-100">
           <h2 class="h4">Настроить доступ</h2>

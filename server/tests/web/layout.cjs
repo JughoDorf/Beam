@@ -1,0 +1,100 @@
+// Built pages and synthetic GET-only API; never starts Beam or changes settings.
+// NODE_PATH may point to the bundled Playwright. Pass the Vite output and screenshot directory.
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const http=require('node:http');
+const fs=require('node:fs');
+const path=require('node:path');
+const root=path.resolve(process.argv[2] || 'build/assets/web');
+const output=path.resolve(process.argv[3] || 'web-layout-results');
+const displays=[
+  {id:'fixture-1',number:1,name:'Экран 1',capture_name:'DISPLAY1',x:0,y:0,width:1920,height:1080,refresh:144,primary:true},
+  {id:'fixture-2',number:2,name:'Экран 2',capture_name:'DISPLAY2',x:1920,y:0,width:1920,height:1080,refresh:60,primary:false}
+];
+const settings={fallback_mode:'1920x1080x60',dd_configuration_option:'disabled',dd_resolution_option:'disabled',dd_refresh_rate_option:'disabled',headless_mode:false,isolated_virtual_display_option:false,virtual_display_primary:false,virtual_display_only:false,dd_config_revert_on_disconnect:true};
+const fixtures={
+  '/api/configLocale':{locale:'ru'},
+  '/api/config':{status:true,version:'2.2.2 Preview',platform:'windows',locale:'ru',sunshine_name:'Beam Demo',vdisplayStatus:{ready:true},fallback_mode:settings.fallback_mode},
+  '/api/beam/screens':{status:true,displays,virtual:{ready:true,supported:true,installed:true},active_display:'',settings},
+  '/api/beam/users':{status:true,displays,users:[
+    {name:'demo',enabled:true,control:true,devices:2,displays:[],silent:false},
+    {name:'viewer',enabled:true,control:false,devices:1,displays:[],silent:true}
+  ]},
+  '/api/beam/internet':{status:true,settings:{upnp:false,address_family:'ipv4'},running:{external_ip:''},ports:[],router:{phase:'unknown'},restart_required:false},
+  '/api/beam/easytier':{status:true,easytier:{installed:true,configured:false,running:false,ready:false,enabled:false,settings:{peers:'',listen:11010,direct_only:false},node_check:{nodes:[]},setup:{busy:false}}},
+};
+const writes=[];
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.woff2':'font/woff2','.woff':'font/woff'};
+const server=http.createServer((req,res)=>{
+  const pathname=new URL(req.url,'http://localhost').pathname;
+  if(req.method!=='GET') {writes.push(pathname);res.writeHead(405);res.end('Read-only fixture');return;}
+  if(pathname==='/api/logs') {res.writeHead(200,{'Content-Type':'text/plain'});res.end('[fixture] Beam test page; no live service\n');return;}
+  if(fixtures[pathname]) {res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(fixtures[pathname]));return;}
+  const relative=pathname==='/'?'index.html':pathname.slice(1)+(path.extname(pathname)?'':'.html');
+  const target=path.resolve(root,decodeURIComponent(relative));
+  if(!target.startsWith(root+path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {res.writeHead(404);res.end('Not found');return;}
+  res.writeHead(200,{'Content-Type':types[path.extname(target)]||'application/octet-stream'});fs.createReadStream(target).pipe(res);
+});
+(async()=>{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin=`http://127.0.0.1:${server.address().port}`;
+  const browser=await chromium.launch({headless:true,...(process.env.BEAM_TEST_CHROME?{executablePath:process.env.BEAM_TEST_CHROME}:{})});
+  fs.mkdirSync(output,{recursive:true});
+  const results=[];
+  try {
+    for(const theme of ['light','dark']) {
+      const context=await browser.newContext({reducedMotion:'reduce'});
+      await context.addInitScript(theme=>localStorage.setItem('theme',theme),theme);
+      const page=await context.newPage();
+      const errors=[];
+      page.on('pageerror',error=>errors.push(error.message));
+      page.on('dialog',dialog=>dialog.accept());
+      for(const width of [360,768,1440]) {
+        await page.setViewportSize({width,height:900});
+        for(const name of ['index','screens','users','config','internet','login']) {
+          await page.goto(origin+'/'+(name==='index'?'':name),{waitUntil:'networkidle'});
+          await page.waitForFunction(()=>!document.querySelector('[v-cloak]'));
+          const overflow=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,
+            offenders:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1 && getComputedStyle(e).position!=='absolute').slice(0,5).map(e=>e.tagName+'.'+e.className)}));
+          assert.ok(overflow.scroll<=width+1,`${theme}/${name}/${width}: horizontal overflow ${JSON.stringify(overflow)}`);
+          assert.equal(await page.locator('h1').count(),1,`${name}: one clear page heading`);
+          await page.screenshot({path:path.join(output,`${name}-${theme}-${width}.png`),fullPage:true});
+          if(name==='config') {
+            const save=page.getByRole('button',{name:'Сохранить',exact:true});
+            assert.ok(await save.isDisabled(),'browsing settings does not change them');
+            await page.locator('#sunshine_name').fill('Beam Preview');
+            await page.waitForFunction(()=>!document.querySelector('.beam-savebar .btn-primary').disabled);
+            assert.ok(await save.isEnabled(),'editing settings still enables save');
+          }
+          if(name==='index') {
+            await page.mouse.move(1,1);
+            const palette=await page.locator('.beam-hero .btn-primary').evaluate(button=>{
+              const probe=document.createElement('span');probe.style.background='var(--color-primary)';document.body.append(probe);
+              const result={expected:getComputedStyle(probe).backgroundColor,actual:getComputedStyle(button).backgroundColor};probe.remove();return result;
+            });
+            assert.equal(palette.actual,palette.expected,'built page uses the selected theme instead of Bootstrap blue');
+            assert.equal(await page.locator('.beam-launch-card').count(),4,'home exposes all four main sections');
+            if(width===360) {
+              await page.getByRole('button',{name:'Открыть меню'}).click();
+              await page.locator('#beamNavigation.show').waitFor();
+              const toggle=page.locator('#bd-theme');
+              assert.equal(await toggle.evaluate(e=>e.tagName),'BUTTON','theme selector is keyboard-accessible');
+              await toggle.focus();
+              await page.keyboard.press('Enter');
+              await page.locator('.theme-menu.show').waitFor();
+              const bounds=await page.locator('.theme-menu').boundingBox();
+              assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1,'theme selector fits a phone');
+              assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'expanded theme selector does not widen the page');
+            }
+          }
+          results.push({theme,page:name,width,overflow:overflow.scroll-width});
+        }
+      }
+      assert.deepEqual(errors,[],`${theme}: no browser exceptions`);
+      await context.close();
+    }
+    assert.deepEqual(writes,[],'preview never writes settings or starts a network');
+    fs.writeFileSync(path.join(output,'layout-results.json'),JSON.stringify(results,null,2));
+    console.log(`PASS: ${results.length} built-page layouts; keyboard theme menu, settings dirty state, no writes or browser exceptions`);
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1}).finally(()=>server.close());
