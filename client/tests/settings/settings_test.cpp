@@ -314,7 +314,25 @@ int main(int argc, char** argv) {
     search->setProperty("text","");
     auto summary=window->findChild<QQuickItem*>("beamStreamParameters");
     require(summary && window->findChild<QQuickItem*>("beamModesDivider"),"presets and mode divider exist");
-    click(window,summary); QTest::keyClick(window,Qt::Key_Escape);
+    click(window,summary);
+    QObject* presetMenu=nullptr;
+    QQuickItem* preset=nullptr;
+    for (auto object: window->findChildren<QObject*>())
+        if (QByteArray(object->metaObject()->className()).contains("Menu") && object->property("count").toInt()==8) presetMenu=object;
+    require(presetMenu,"six presets, separator and full settings are in the actual popup");
+    // Repeater delegates belong to its model context; use the popup's public item API.
+    for (int index=0;index<6;++index) {
+        QQuickItem* item=nullptr;
+        require(QMetaObject::invokeMethod(presetMenu,"itemAt",Q_RETURN_ARG(QQuickItem*,item),Q_ARG(int,index)),"popup item API exists");
+        require(item && item->property("text").toString().contains("FPS"),"each preset is a real menu item");
+        if(index==0) preset=item;
+    }
+    require(QMetaObject::invokeMethod(preset,"triggered"),"preset action exists");
+    require(prefs->width==1280 && prefs->height==720 && prefs->fps==60,"preset updates next-connection resolution and FPS");
+    const auto chosenBitrate=prefs->bitrateKbps+1234; prefs->bitrateKbps=chosenBitrate;
+    QMetaObject::invokeMethod(preset,"triggered");
+    require(prefs->bitrateKbps==chosenBitrate,"reselecting current preset preserves explicit bitrate");
+    QMetaObject::invokeMethod(presetMenu,"close");
     click(window,pipSwitch);
     require(!prefs->beamPip,"preconnection BeamPiP can be disabled");
     prefs->reload(); require(!prefs->beamPip,"preconnection BeamPiP change is saved");
