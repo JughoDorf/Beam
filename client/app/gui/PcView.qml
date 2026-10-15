@@ -95,6 +95,11 @@ GridView {
         ToolTip.visible: hovered && tip !== ""
     }
 
+    component ComputerAction: NavigableMenuItem {
+        implicitHeight: 36
+        topPadding: 4; bottomPadding: 4
+    }
+
     Component.onCompleted: {
         // Don't show any highlighted item until interacting with them.
         // We do this here instead of onActivated to avoid losing the user's
@@ -322,9 +327,15 @@ GridView {
         function showContext(atCursor) {
             pcContextMenuLoader.active = true
             if (atCursor && pcContextMenuLoader.item.popup) pcContextMenuLoader.item.popup()
-            else pcContextMenuLoader.item.open()
+            else {
+                pcMoreButton.forceActiveFocus(Qt.PopupFocusReason)
+                pcContextMenuLoader.item.open()
+            }
         }
         property bool emphasized: hovered || highlighted
+        readonly property bool offline: !model.online && !model.statusUnknown
+        opacity: offline ? (emphasized ? 0.85 : 0.62) : 1
+        Behavior on opacity { NumberAnimation { duration: 120 } }
         property int pcIndex: model.sourceRow
         property string pcName: model.name
         property bool waking: false
@@ -375,12 +386,13 @@ GridView {
                 Column {
                     anchors.centerIn: parent
                     spacing: 5
-                    visible: model.beamPreview === ""
+                    visible: !model.online || !model.paired || model.beamPreview === ""
                     Image {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        source: "qrc:/res/desktop_windows-48px.svg"
+                        objectName: "beamCardStatusIcon"
+                        source: pcCard.offline ? "qrc:/res/beam-sleep.svg" : "qrc:/res/desktop_windows-48px.svg"
                         sourceSize.width: 32; sourceSize.height: 32
-                        opacity: 0.4
+                        opacity: pcCard.offline ? 0.9 : 0.4
                     }
                     Label {
                         width: previewTile.width - 10
@@ -484,6 +496,7 @@ GridView {
             }
 
             BeamIconButton {
+                id: pcMoreButton
                 objectName: "beamCardMore"
                 anchors.right: parent.right; anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
@@ -507,23 +520,41 @@ GridView {
             active: false
             sourceComponent: NavigableMenu {
                 id: pcContextMenu
-                initiator: pcContextMenuLoader.parent
-                MenuItem {
+                objectName: "beamComputerMenu"
+                // A Loader belongs to the whole card. Anchor the popup to the
+                // actual action button, with its right edge aligned inward.
+                parent: pcMoreButton
+                initiator: pcMoreButton
+                width: Math.min(300, pcGrid.width - 16)
+                x: parent.width - width
+                y: parent.height + 4
+                margins: 8
+                padding: 6
+                font.pixelSize: 13
+                background: Rectangle {
+                    radius: 10; color: beamStyle.toolbar
+                    border.width: 1; border.color: beamStyle.border
+                }
+                // Keep the menu inside the client window on Qt 6.8+, too.
+                Component.onCompleted: if ("popupType" in pcContextMenu) pcContextMenu.popupType = Popup.Item
+                enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 } }
+                exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 70 } }
+                ComputerAction {
                     text: qsTr("PC Status: %1").arg(model.online ? qsTr("Online") : qsTr("Offline"))
                     font.bold: true
                     enabled: false
                 }
-                MenuItem {
+                ComputerAction {
                     text: qsTr("Пользователь: %1").arg(model.beamUser)
                     enabled: false
                     visible: model.paired && model.beamUser !== ""
                 }
-                NavigableMenuItem {
+                ComputerAction {
                     text: qsTr("Выйти")
                     onTriggered: computerModel.logoutComputer(pcCard.pcIndex)
                     visible: model.online && model.paired
                 }
-                NavigableMenuItem {
+                ComputerAction {
                     text: qsTr("Экраны сервера")
                     onTriggered: {
                         var component = Qt.createComponent("AppView.qml")
@@ -532,12 +563,12 @@ GridView {
                     }
                     visible: model.online && model.paired
                 }
-                NavigableMenuItem {
+                ComputerAction {
                     text: qsTr("Wake PC")
                     onTriggered: computerModel.wakeComputer(pcCard.pcIndex)
                     visible: !model.online && model.wakeable
                 }
-                NavigableMenuItem {
+                ComputerAction {
                     text: qsTr("Test Network")
                     onTriggered: {
                         computerModel.testConnectionForComputer(pcCard.pcIndex)
@@ -545,7 +576,7 @@ GridView {
                     }
                 }
 
-                NavigableMenuItem {
+                ComputerAction {
                     text: qsTr("Rename PC")
                     onTriggered: {
                         renamePcDialog.pcIndex = pcCard.pcIndex
@@ -553,7 +584,7 @@ GridView {
                         renamePcDialog.open()
                     }
                 }
-                NavigableMenuItem {
+                ComputerAction {
                     text: qsTr("Delete PC")
                     onTriggered: {
                         deletePcDialog.pcIndex = pcCard.pcIndex
@@ -561,7 +592,7 @@ GridView {
                         deletePcDialog.open()
                     }
                 }
-                NavigableMenuItem {
+                ComputerAction {
                     text: qsTr("View Details")
                     onTriggered: {
                         showPcDetailsDialog.pcDetails = model.details

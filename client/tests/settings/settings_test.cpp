@@ -116,6 +116,14 @@ static void click(QQuickWindow* window, QQuickItem* control) {
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, position.toPoint());
     QTest::qWait(100);
 }
+static void choose(QQuickWindow* window, QQuickItem* combo, int index) {
+    click(window, combo);
+    QTest::keyClick(window, Qt::Key_Home);
+    QTest::qWait(50);
+    for (int i=0; i<index; ++i) QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTest::qWait(100);
+}
 int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
     require(argc >= 2, "pass production app/gui directory");
@@ -308,36 +316,81 @@ int main(int argc, char** argv) {
     }
     auto search=window->findChild<QQuickItem*>("beamServerSearch");
     require(search,"search field exists");
+    require(search->width()<=340,"search stays compact on a wide window");
+    auto hint=search->findChild<QQuickItem*>("beamSearchHint");
+    require(hint && hint->isVisible(),"empty search has an inline hint");
+    const auto hintPosition=hint->position();
     search->forceActiveFocus();
+    QTest::qWait(150);
+    require(hint->isVisible() && hint->position()==hintPosition && hint->y()>=0,
+            "search hint does not float above the field on focus");
     search->setProperty("text","482 913 557");
+    require(!hint->isVisible(),"search hint hides while typing");
     QTest::keyClick(window,Qt::Key_Return);
     search->setProperty("text","");
     auto summary=window->findChild<QQuickItem*>("beamStreamParameters");
-    require(summary && window->findChild<QQuickItem*>("beamModesDivider"),"presets and mode divider exist");
+    require(summary && window->findChild<QQuickItem*>("beamModesDivider"),"parameters and mode divider exist");
+    prefs->setProperty("width",1600); prefs->setProperty("height",900); prefs->setProperty("fps",117); prefs->save();
     click(window,summary);
-    QObject* presetMenu=nullptr;
-    QQuickItem* preset=nullptr;
-    for (auto object: window->findChildren<QObject*>())
-        if (QByteArray(object->metaObject()->className()).contains("Menu") && object->property("count").toInt()==8) presetMenu=object;
-    require(presetMenu,"six presets, separator and full settings are in the actual popup");
-    // Repeater delegates belong to its model context; use the popup's public item API.
-    for (int index=0;index<6;++index) {
-        QQuickItem* item=nullptr;
-        require(QMetaObject::invokeMethod(presetMenu,"itemAt",Q_RETURN_ARG(QQuickItem*,item),Q_ARG(int,index)),"popup item API exists");
-        require(item && item->property("text").toString().contains("FPS"),"each preset is a real menu item");
-        if(index==0) preset=item;
+    auto panel=summary->findChild<QObject*>("beamParametersPopup");
+    auto resolution=summary->findChild<QQuickItem*>("beamResolutionChoice");
+    auto fps=summary->findChild<QQuickItem*>("beamFpsChoice");
+    require(panel && resolution && fps && panel->property("visible").toBool(),"separate quality selectors open");
+    require(resolution->property("displayText").toString()=="1600 × 900" && fps->property("displayText").toString()=="117 FPS",
+            "custom resolution and FPS remain visible without changing them");
+    require(resolution->y()<fps->y(),"resolution is above FPS");
+    choose(window,resolution,0);
+    require(prefs->width==1280 && prefs->height==720 && prefs->fps==117,"resolution choice preserves FPS");
+    choose(window,fps,4);
+    require(prefs->width==1280 && prefs->height==720 && prefs->fps==117,"reselecting a custom rate is supported");
+    choose(window,fps,1);
+    require(prefs->width==1280 && prefs->height==720 && prefs->fps==60,"FPS choice preserves resolution");
+    auto bitrate=summary->findChild<QQuickItem*>("beamSelectedBitrate");
+    require(bitrate && bitrate->property("text").toString().contains("Авто"),"quality panel shows automatic bitrate");
+    const auto chosenBitrate=prefs->bitrateKbps+1234; prefs->setProperty("bitrateKbps",chosenBitrate);
+    choose(window,resolution,0); choose(window,fps,1);
+    require(prefs->bitrateKbps==chosenBitrate,"reselecting current values preserves explicit bitrate");
+    prefs->setProperty("autoAdjustBitrate",false);
+    choose(window,fps,4);
+    require(prefs->fps==120 && prefs->bitrateKbps==chosenBitrate,"manual bitrate survives a changed FPS");
+    require(bitrate->property("text").toString().contains("Вручную"),"quality panel labels manual bitrate");
+    for (int width:{640,760,900,1040,1280}) {
+        QMetaObject::invokeMethod(panel,"close");
+        window->resize(width,480); QTest::qWait(100); click(window,summary);
+        require(QTest::qWaitFor([&]{ return panel->property("opened").toBool(); },2000),"quality panel finishes opening");
+        auto panelItem=panel->property("contentItem").value<QQuickItem*>();
+        require(panelItem,"parameters have visible content");
+        auto pos=panelItem->mapToScene(QPointF());
+        require(pos.x()>=0 && pos.y()>=0 && pos.x()+panelItem->width()<=width && pos.y()+panelItem->height()<=480,
+                "quality panel remains inside the minimum-height window");
+        require(window->grabWindow().save(QString("parameters-%1.png").arg(width)),"quality screenshot saved");
+        click(window,fps);
+        auto fpsPopup=fps->property("popup").value<QObject*>();
+        require(QTest::qWaitFor([&]{ return fpsPopup->property("opened").toBool(); },2000),"FPS dropdown opens");
+        auto choices=fpsPopup->property("contentItem").value<QQuickItem*>();
+        auto choicesPos=choices->mapToScene(QPointF());
+        require(window->grabWindow().save(QString("fps-%1.png").arg(width)),"FPS dropdown screenshot saved");
+        if (!fpsPopup->property("visible").toBool() || choicesPos.y()<0 || choicesPos.y()+choices->height()>480)
+            std::fprintf(stderr,"FPS POPUP width %d visible %d y %.2f height %.2f\n",width,fpsPopup->property("visible").toBool(),choicesPos.y(),choices->height());
+        require(fpsPopup->property("visible").toBool() && choicesPos.y()>=0 && choicesPos.y()+choices->height()<=480,
+                "FPS dropdown remains inside a short window");
+        QTest::keyClick(window,Qt::Key_Escape);QTest::qWait(100);
     }
-    require(QMetaObject::invokeMethod(preset,"triggered"),"preset action exists");
-    require(prefs->width==1280 && prefs->height==720 && prefs->fps==60,"preset updates next-connection resolution and FPS");
-    const auto chosenBitrate=prefs->bitrateKbps+1234; prefs->bitrateKbps=chosenBitrate;
-    QMetaObject::invokeMethod(preset,"triggered");
-    require(prefs->bitrateKbps==chosenBitrate,"reselecting current preset preserves explicit bitrate");
-    QMetaObject::invokeMethod(presetMenu,"close");
+    QMetaObject::invokeMethod(panel,"close");
     click(window,pipSwitch);
     require(!prefs->beamPip,"preconnection BeamPiP can be disabled");
     prefs->reload(); require(!prefs->beamPip,"preconnection BeamPiP change is saved");
     click(window,audioSwitch);
     require(!prefs->beamStartAudio,"preconnection sound can be disabled");
+    require(audioSwitch->hasActiveFocus() && !audioSwitch->property("visualFocus").toBool(),"mouse focus does not mimic an enabled feature");
+    auto audioBackground=audioSwitch->property("background").value<QQuickItem*>();
+    require(audioBackground && audioBackground->property("border").value<QObject*>()->property("color").value<QColor>()==QColor("#3A444F"),
+            "unchecked sound has a neutral border after clicking");
+    auto audioIcon=audioSwitch->findChild<QQuickItem*>("beamFeatureIcon");
+    require(audioIcon && audioIcon->property("source").toUrl().fileName()=="beam-sound-off.svg","disabled sound has a muted icon");
+    search->forceActiveFocus();
+    audioSwitch->forceActiveFocus(Qt::TabFocusReason);QTest::qWait(50);
+    require(audioSwitch->property("visualFocus").toBool(),"keyboard focus remains visible on a disabled feature");
     prefs->reload(); require(!prefs->beamStartAudio,"preconnection sound choice persists");
     prefs->setBeamMode(StreamingPreferences::BM_FULL);
     require(!prefs->beamStartAudio,"sound choice remains explicit across profiles");
@@ -428,8 +481,37 @@ int main(int argc, char** argv) {
     require(window->property("lastAction").toInt()==1,"filtered connect opens the selected source computer");
     click(window,card->findChild<QQuickItem*>("beamCardMore"));
     require(lazyMenu->property("active").toBool(),"context menu loads on explicit request");
-    QTest::keyClick(window,Qt::Key_Escape);
+    auto context=card->findChild<QObject*>("beamComputerMenu");
+    require(context && context->property("visible").toBool(),"computer menu opens");
+    for (int width:{640,900,1280}) {
+        QMetaObject::invokeMethod(context,"close");
+        window->resize(width,480);QTest::qWait(100);
+        auto more=card->findChild<QQuickItem*>("beamCardMore");
+        click(window,more);
+        require(context->property("visible").toBool(),"computer menu reopens after resizing");
+        auto menuContent=context->property("contentItem").value<QQuickItem*>();
+        auto pos=menuContent->mapToScene(QPointF());
+        auto buttonPos=more->mapToScene(QPointF());
+        require(pos.x()>width/3 && pos.x()<buttonPos.x() && pos.x()+menuContent->width()<=width,
+                "three-dot menu is beside its button on the right side of the window");
+        require(pos.y()>=0 && pos.y()+menuContent->height()<=480,"computer menu fits minimum-height window");
+        require(window->grabWindow().save(QString("context-%1.png").arg(width)),"anchored context menu screenshot saved");
+    }
+    QTest::keyClick(window,Qt::Key_Escape);QTest::qWait(100);
     grid->setProperty("searchText","");
+    grid->setProperty("currentIndex",3);QTest::qWait(100);
+    auto offlineCard=grid->property("currentItem").value<QQuickItem*>();
+    grid->setProperty("currentIndex",-1);
+    QTest::mouseMove(window,QPoint(4,4));
+    QTest::qWait(150);
+    require(offlineCard && offlineCard->property("offline").toBool() && offlineCard->opacity()<0.9,
+            "offline computers have a translucent card");
+    auto sleepIcon=offlineCard->findChild<QQuickItem*>("beamCardStatusIcon");
+    require(sleepIcon && sleepIcon->isVisible() && sleepIcon->property("source").toUrl().fileName()=="beam-sleep.svg",
+            "offline computers have the sleeping monitor icon");
+    window->resize(1040,720);QTest::qWait(150);
+    QMetaObject::invokeMethod(grid,"positionViewAtBeginning");QTest::qWait(100);
+    require(window->grabWindow().save("interface-preview.png"),"final interface screenshot saved");
 
     // Render the production empty-list form, including its new scroll viewport.
     QFile pcFile(QString::fromLocal8Bit(argv[1])+"/PcView.qml");

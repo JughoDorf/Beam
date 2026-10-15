@@ -17,6 +17,11 @@
         <file>res/beam-expand.svg</file>
         <file>res/beam-pip.svg</file>
         <file>res/beam-sound.svg</file>
+        <file>res/beam-sound-off.svg</file>
+        <file>res/beam-control.svg</file>
+        <file>res/beam-contain.svg</file>
+        <file>res/beam-pip-off.svg</file>
+        <file>res/beam-sleep.svg</file>
         <file>res/beam-more.svg</file>
         <file>res/beam-chevron.svg</file>
         <file>res/arrow_left.svg</file>

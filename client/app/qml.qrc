@@ -7,6 +7,7 @@
         <file>gui/BeamStyle.qml</file>
         <file>gui/BeamFeatureButton.qml</file>
         <file>gui/BeamIconButton.qml</file>
+        <file>gui/BeamStreamParameters.qml</file>
         <file>gui/AppView.qml</file>
         <file>gui/SettingsView.qml</file>
         <file>gui/StreamSegue.qml</file>

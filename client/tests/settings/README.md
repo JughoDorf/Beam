@@ -33,3 +33,12 @@ BeamPiP checks cover the off default, settings and preconnection switches,
 persistence without changing the main video profile, and the production toolbar
 at widths 640/760/900/1040/1280. Only navigation predicates are stubbed in that
 toolbar fixture; its layout, labels and preference bindings come from main.qml.
+
+The production quality panel is exercised through mouse and keyboard selection:
+resolution and FPS stay independent, custom values remain visible, automatic
+bitrate updates and manual bitrate preservation are checked. The FPS dropdown and
+panel must fit a 480-pixel-tall window. Search hints stay inline on focus;
+unchecked sound uses a muted icon and neutral mouse-focus border while keyboard
+focus stays visible. Card fixtures verify filtered actions use the source row,
+lazy menus open next to the three-dot button, and offline cards fade with a sleep
+icon. Screenshots include the quality selectors, context menus and full home page.

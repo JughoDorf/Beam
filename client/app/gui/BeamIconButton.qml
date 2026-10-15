@@ -10,7 +10,7 @@ NavigableToolButton {
     background: Rectangle {
         radius: 10
         color: control.down ? style.accentSoft : control.hovered ? style.surfaceHover : "transparent"
-        border.width: control.activeFocus ? 1 : 0
+        border.width: control.visualFocus ? 1 : 0
         border.color: style.accent
     }
     opacity: enabled || working ? 1 : 0.45

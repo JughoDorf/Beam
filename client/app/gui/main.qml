@@ -281,16 +281,29 @@ ApplicationWindow {
                 Image { source: "qrc:/res/moonlight.svg"; width: 26; height: 26 }
                 Label { text: "Beam"; color: beamStyle.text; font.pixelSize: 19; font.bold: true }
             }
+            Item { visible: stackView.currentItem instanceof PcView; Layout.fillWidth: true }
             TextField {
                 id: serverSearch
                 objectName: "beamServerSearch"
                 visible: stackView.currentItem instanceof PcView
-                Layout.fillWidth: true; Layout.minimumWidth: 80; Layout.maximumWidth: 600
+                Layout.fillWidth: true; Layout.minimumWidth: 100; Layout.preferredWidth: 320; Layout.maximumWidth: 340
                 Layout.preferredHeight: 34
-                leftPadding: 32; rightPadding: 36; topPadding: 6; bottomPadding: 6
+                leftPadding: 32; rightPadding: 36; topPadding: 0; bottomPadding: 0
+                topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+                verticalAlignment: TextInput.AlignVCenter
                 font.pixelSize: 13; color: beamStyle.text
-                placeholderText: toolBar.width < 760 ? qsTr("Поиск или ID…") : qsTr("Поиск сервера или ID…")
-                placeholderTextColor: beamStyle.textSecondary
+                // Material's floating label escapes a compact custom background.
+                // Keep the hint in the same text rectangle, including while focused.
+                placeholderText: ""
+                Label {
+                    objectName: "beamSearchHint"
+                    x: serverSearch.leftPadding; width: serverSearch.availableWidth
+                    height: parent.height; verticalAlignment: Text.AlignVCenter
+                    text: toolBar.width < 760 ? qsTr("Поиск или ID…") : qsTr("Поиск сервера или ID…")
+                    font: serverSearch.font; color: beamStyle.textSecondary
+                    visible: serverSearch.length === 0 && serverSearch.preeditText.length === 0
+                    elide: Text.ElideRight
+                }
                 selectByMouse: true; maximumLength: 256
                 background: Rectangle {
                     radius: 9; color: beamStyle.background
@@ -323,7 +336,7 @@ ApplicationWindow {
                 color: beamStyle.text; font.pixelSize: 17; font.bold: true
                 horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
             }
-            Item { visible: stackView.currentItem instanceof PcView; Layout.fillWidth: true; Layout.maximumWidth: toolBar.width > 1000 ? 100 : 0 }
+            Item { visible: stackView.currentItem instanceof PcView; Layout.fillWidth: true }
             Label {
                 visible: stackView.currentItem instanceof SettingsView
                 text: SystemProperties.versionString; color: beamStyle.textSecondary; font.pixelSize: 12
@@ -392,7 +405,7 @@ ApplicationWindow {
                         onClicked: StreamingPreferences.beamMode = modelData.mode
                         background: Rectangle {
                             radius: 9; color: modeButton.current ? beamStyle.accent : modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface
-                            border.width: 1; border.color: modeButton.activeFocus ? beamStyle.accentHover : modeButton.current ? beamStyle.accent : beamStyle.border
+                            border.width: 1; border.color: modeButton.visualFocus ? beamStyle.accentHover : modeButton.current ? beamStyle.accent : beamStyle.border
                         }
                         contentItem: Row {
                             spacing: 6
@@ -416,6 +429,7 @@ ApplicationWindow {
             BeamFeatureButton {
                 id: viewOnlyCheckBox
                 iconSource: "qrc:/res/beam-eye.svg"
+                offIconSource: "qrc:/res/beam-control.svg"
                 text: toolBar.width < 760 ? qsTr("Просмотр") : qsTr("Только просмотр")
                 font.pixelSize: 12; checked: StreamingPreferences.beamViewOnly
                 onToggled: { StreamingPreferences.beamViewOnly = checked; StreamingPreferences.save() }
@@ -424,6 +438,7 @@ ApplicationWindow {
             BeamFeatureButton {
                 id: stretchSwitch
                 iconSource: "qrc:/res/beam-expand.svg"
+                offIconSource: "qrc:/res/beam-contain.svg"
                 text: toolBar.width < 760 ? qsTr("Растянуть") : qsTr("Во весь экран")
                 font.pixelSize: 12
                 checked: StreamingPreferences.beamStretch
@@ -433,6 +448,7 @@ ApplicationWindow {
             BeamFeatureButton {
                 id: beamPipSwitch
                 iconSource: "qrc:/res/beam-pip.svg"
+                offIconSource: "qrc:/res/beam-pip-off.svg"
                 objectName: "beamPipSwitch"
                 text: "BeamPiP"; font.pixelSize: 12
                 checked: StreamingPreferences.beamPip
@@ -442,60 +458,18 @@ ApplicationWindow {
             BeamFeatureButton {
                 id: beamStartAudioSwitch
                 iconSource: "qrc:/res/beam-sound.svg"
+                offIconSource: "qrc:/res/beam-sound-off.svg"
                 objectName: "beamStartAudioSwitch"
                 text: qsTr("Звук"); font.pixelSize: 12
                 checked: StreamingPreferences.beamStartAudio
                 onToggled: { StreamingPreferences.beamStartAudio = checked; StreamingPreferences.save() }
                 hint: qsTr("Начинать основной сеанс со звуком или без звука. Во время сеанса звук можно переключить через меню Beam. Миниатюра и дополнительные окна всегда без звука.")
             }
-            AbstractButton {
+            BeamStreamParameters {
                 objectName: "beamStreamParameters"
-                height: 34; implicitWidth: modeSummary.implicitWidth + 36
-                hoverEnabled: true; activeFocusOnTab: true
-                onClicked: streamParameters.open()
-                background: Rectangle {
-                    radius: 9; color: parent.hovered ? beamStyle.surfaceHover : beamStyle.surface
-                    border.width: 1; border.color: parent.activeFocus ? beamStyle.accent : beamStyle.border
-                }
-                contentItem: Row {
-                    spacing: 6
-                    Label {
-                        id: modeSummary; anchors.verticalCenter: parent.verticalCenter
-                        text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
-                        color: beamStyle.text; font.pixelSize: 12; font.weight: Font.DemiBold
-                    }
-                    Image { source: "qrc:/res/beam-chevron.svg"; width: 14; height: 14; anchors.verticalCenter: parent.verticalCenter }
-                }
-                ToolTip.visible: hovered; ToolTip.delay: 600
-                ToolTip.text: qsTr("Параметры следующего подключения. Фактические FPS — в статистике сеанса.")
-                Menu {
-                    id: streamParameters
-                    y: parent.height
-                    Repeater {
-                        model: [
-                            { w: 1280, h: 720, fps: 60 }, { w: 1280, h: 720, fps: 120 },
-                            { w: 1920, h: 1080, fps: 60 }, { w: 1920, h: 1080, fps: 120 },
-                            { w: 2560, h: 1440, fps: 60 }, { w: 2560, h: 1440, fps: 120 }
-                        ]
-                        delegate: MenuItem {
-                            text: modelData.w + " × " + modelData.h + " · " + modelData.fps + " FPS"
-                            checkable: true
-                            checked: StreamingPreferences.width === modelData.w && StreamingPreferences.height === modelData.h && StreamingPreferences.fps === modelData.fps
-                            onTriggered: {
-                                var changed = StreamingPreferences.width !== modelData.w || StreamingPreferences.height !== modelData.h || StreamingPreferences.fps !== modelData.fps
-                                StreamingPreferences.width = modelData.w; StreamingPreferences.height = modelData.h
-                                StreamingPreferences.fps = modelData.fps
-                                if (changed && StreamingPreferences.autoAdjustBitrate)
-                                    StreamingPreferences.bitrateKbps = StreamingPreferences.getDefaultBitrate(modelData.w, modelData.h, modelData.fps, StreamingPreferences.enableYUV444)
-                                StreamingPreferences.save()
-                            }
-                        }
-                    }
-                    MenuSeparator { }
-                    MenuItem {
-                        text: qsTr("Все параметры…")
-                        onTriggered: { navigateTo("qrc:/gui/SettingsView.qml", SettingsView); if (stackView.currentItem.selectSection) stackView.currentItem.selectSection(0) }
-                    }
+                onSettingsRequested: {
+                    navigateTo("qrc:/gui/SettingsView.qml", SettingsView)
+                    if (stackView.currentItem.selectSection) stackView.currentItem.selectSection(0)
                 }
             }
         }

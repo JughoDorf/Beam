@@ -5,26 +5,29 @@ CheckBox {
     id: control
     property string hint: ""
     property url iconSource: ""
-    BeamStyle { id: style }
+    property url offIconSource: iconSource
+    BeamStyle { id: featureStyle }
     hoverEnabled: true
     activeFocusOnTab: true
     implicitHeight: 34
-    implicitWidth: label.implicitWidth + 46
+    implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
     leftPadding: 10; rightPadding: 10
     topPadding: 6; bottomPadding: 6
     spacing: 7
     indicator: null
     background: Rectangle {
         radius: 9
-        color: control.checked ? style.accentSoft : (control.hovered ? style.surfaceHover : style.surface)
+        color: control.checked ? featureStyle.accentSoft : (control.hovered ? featureStyle.surfaceHover : featureStyle.surface)
         border.width: 1
-        border.color: control.activeFocus ? style.accentHover : (control.checked ? style.accent : style.border)
+        // Mouse focus must not make a disabled feature look selected.
+        border.color: control.visualFocus ? featureStyle.accentHover : (control.checked ? featureStyle.accent : featureStyle.border)
         Behavior on color { ColorAnimation { duration: 110 } }
     }
     contentItem: Row {
         spacing: control.spacing
         Image {
-            source: control.iconSource
+            objectName: "beamFeatureIcon"
+            source: control.checked ? control.iconSource : control.offIconSource
             visible: source.toString() !== ""
             width: visible ? 17 : 0; height: 17
             sourceSize.width: 17; sourceSize.height: 17
@@ -36,9 +39,9 @@ CheckBox {
             width: visible ? 14 : 0
             anchors.verticalCenter: parent.verticalCenter
             height: 14; radius: 7
-            color: control.checked ? style.accent : "transparent"
+            color: control.checked ? featureStyle.accent : "transparent"
             border.width: control.checked ? 0 : 1
-            border.color: style.textSecondary
+            border.color: featureStyle.textSecondary
             Item {
                 anchors.fill: parent
                 visible: control.checked
@@ -49,7 +52,7 @@ CheckBox {
         Label {
             id: label
             text: control.text
-            color: control.checked ? style.accentText : style.text
+            color: control.checked ? featureStyle.accentText : featureStyle.text
             font.pixelSize: 12; font.weight: Font.DemiBold
             anchors.verticalCenter: parent.verticalCenter
         }
