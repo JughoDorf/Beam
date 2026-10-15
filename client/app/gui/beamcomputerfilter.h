@@ -50,6 +50,7 @@ public:
 
     void setSourceModel(QAbstractItemModel* source) override
     {
+        if (sourceModel() == source) return;
         if (sourceModel()) disconnect(sourceModel(), nullptr, this, nullptr);
         QSortFilterProxyModel::setSourceModel(source);
         if (source) {

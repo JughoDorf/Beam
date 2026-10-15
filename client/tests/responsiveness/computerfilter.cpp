@@ -22,6 +22,7 @@ int main(int argc, char** argv) {
     }
     BeamComputerFilter filter;
     filter.setSourceModel(&source);
+    filter.setSourceModel(&source); // Rebinding the same source must retain all model connections.
     QAbstractItemModelTester tester(&filter, QAbstractItemModelTester::FailureReportingMode::Fatal);
     const int rowRole = filter.roleNames().key("sourceRow");
     assert(filter.rowCount() == 4);
