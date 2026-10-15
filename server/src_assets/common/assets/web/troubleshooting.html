@@ -80,10 +80,13 @@
         <div>
           <h2 id="logs" class="h5 mb-1">{{ $t('troubleshooting.logs') }}</h2>
           <div class="form-text m-0">{{ $t('troubleshooting.logs_desc') }}
-            <template v-if="!logFilter && hiddenLines">Показаны последние {{ shownLines }} строк из {{ shownLines + hiddenLines }}.</template></div>
+            <span v-if="logTailOnly">Последние записи; поиск по показанной части. Полный журнал доступен по кнопке.</span>
+            <span v-else>Полный журнал; обновление вручную.</span></div>
         </div>
         <div class="d-flex flex-wrap gap-2 flex-grow-1 justify-content-end">
           <input type="search" class="form-control" v-model="logFilter" :placeholder="$t('troubleshooting.logs_find')" aria-label="Поиск в журнале">
+          <button type="button" class="btn btn-outline-secondary" @click="toggleLogScope">{{ logTailOnly ? 'Весь журнал' : 'Последние записи' }}</button>
+          <button type="button" class="btn btn-outline-secondary" :disabled="logLoading" @click="refreshLogs">Обновить</button>
           <button type="button" class="btn btn-outline-secondary" @click="copyLogs"><i class="fas fa-copy"></i>{{ copied ? 'Скопировано' : 'Копировать' }}</button>
         </div>
       </div>
@@ -92,9 +95,10 @@
   </main>
 
   <script type="module">
-    import { createApp } from 'vue'
+    import { createApp, markRaw } from 'vue'
     import { initApp } from './init'
     import Navbar from './Navbar.vue'
+    import { createLogPoller } from './log-poller'
 
     const LOG_TAIL = 3000;
 
@@ -112,6 +116,11 @@
           ddResetStatus: null,
           logs: 'Загрузка журнала…',
           logFilter: null,
+          logTailOnly: true,
+          logTruncated: false,
+          logLoading: false,
+          logPoller: null,
+          visibilityListener: null,
           copied: false,
           followTail: true,
           quitFailed: false,
@@ -126,7 +135,7 @@
         logLines() {
           return this.logs.split("\n");
         },
-        // Beam: render only the tail of a long log; search still covers every line.
+        // Bound the visible text; full-log mode retains search across every line.
         shownLines() {
           return Math.min(this.logLines.length, LOG_TAIL);
         },
@@ -146,13 +155,32 @@
             this.platform = r.platform;
           });
 
-        this.logInterval = setInterval(() => {
-          this.refreshLogs();
-        }, 5000);
+        this.logPoller = markRaw(createLogPoller({
+          onBusy: busy => { this.logLoading = busy },
+          onError: error => console.error("Error fetching logs:", error),
+          onUpdate: (text, truncated) => {
+            this.logTruncated = truncated;
+            if (text === this.logs) return;
+            const follow = this.followTail;
+            this.logs = text;
+            if (follow) this.$nextTick(() => {
+              const view = this.$refs.logView;
+              if (view) view.scrollTop = view.scrollHeight;
+            });
+          }
+        }));
+        this.visibilityListener = () => {
+          if (document.hidden) this.logPoller.cancel();
+          else if (this.logTailOnly) this.refreshLogs();
+        };
+        document.addEventListener('visibilitychange', this.visibilityListener);
+        this.logInterval = setInterval(() => { if (this.logTailOnly) this.refreshLogs() }, 5000);
         this.refreshLogs();
       },
-      beforeDestroy() {
+      beforeUnmount() {
         clearInterval(this.logInterval);
+        document.removeEventListener('visibilitychange', this.visibilityListener);
+        this.logPoller.stop();
       },
       methods: {
         atBottom() {
@@ -160,34 +188,11 @@
           return !view || view.scrollHeight - view.scrollTop - view.clientHeight < 24;
         },
         refreshLogs() {
-          // Beam: no polling work while the tab is hidden.
-          if (document.hidden) return;
-          fetch("./api/logs", {
-            credentials: 'include'
-          })
-            .then(response => {
-              // Retrieve the Content-Type header
-              const contentType = response.headers.get("Content-Type") || "";
-              // Attempt to extract charset from the header
-              const charsetMatch = contentType.match(/charset=([^;]+)/i);
-              const charset = charsetMatch ? charsetMatch[1].trim() : "utf-8";
-
-              // Read response as an ArrayBuffer and decode it with the correct charset
-              return response.arrayBuffer().then(buffer => {
-                const decoder = new TextDecoder(charset);
-                return decoder.decode(buffer);
-              });
-            })
-            .then(text => {
-              if (text === this.logs) return;
-              const follow = this.followTail;
-              this.logs = text;
-              if (follow) this.$nextTick(() => {
-                const view = this.$refs.logView;
-                if (view) view.scrollTop = view.scrollHeight;
-              });
-            })
-            .catch(error => console.error("Error fetching logs:", error));
+          if (!document.hidden) return this.logPoller.refresh(this.logTailOnly);
+        },
+        toggleLogScope() {
+          this.logTailOnly = !this.logTailOnly;
+          this.refreshLogs();
         },
         closeApp() {
           this.closeAppPressed = true;

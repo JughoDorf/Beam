@@ -62,3 +62,9 @@ encoding, transport, decoding and pacing remain governed by the existing baselin
   ID address matching, filtered action indices, hidden-row deletion and model invariants.
   No network or saved accounts. Settings tests also render real cards with local fixtures,
   verify lazy context menus and ensure filtered Connect targets the original computer.
+
+* `serverinfo.pro`: real NvComputer construction and comparison against NvHTTP's original
+  scalar reader: Unicode/entities, missing and duplicate fields, nested/partial/malformed
+  XML, permissions, session status, ports and unchanged display modes. No network or
+  installed settings. Also prints alternating before/after scalar parsing benchmarks
+  for short Beam-style replies and replies with forty display modes.

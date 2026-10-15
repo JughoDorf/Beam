@@ -143,5 +143,5 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - run: node --test tests/web/theme.test.js tests/web/internet.test.js tests/web/easytier.test.js
+      - run: node --test tests/web/*.test.js
       - run: node --test ../client/tests/network/id_dialog.test.js

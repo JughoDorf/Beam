@@ -47,6 +47,7 @@
 #include "upnp.h"
 #include "src/beam/easytier.h"
 #include "src/beam/audio_exclusion.h"
+#include "src/beam/log_tail.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
@@ -1668,7 +1669,6 @@ namespace confighttp {
     }
 
     print_req(request);
-    std::string content = file_handler::read_file(config::sunshine.log_file.c_str());
     SimpleWeb::CaseInsensitiveMultimap headers;
     std::string contentType = "text/plain";
   #ifdef _WIN32
@@ -1678,6 +1678,29 @@ namespace confighttp {
     headers.emplace("Content-Type", contentType);
     headers.emplace("X-Frame-Options", "DENY");
     headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
+    headers.emplace("Cache-Control", "no-store");
+    const auto args = request->parse_query_string();
+    const auto tail_arg = args.find("tail");
+    const bool tail = tail_arg != args.end() && tail_arg->second == "1";
+    const std::filesystem::path path(config::sunshine.log_file);
+    const auto before = beam::logs::etag(path, tail);
+    const auto validator = request->header.find("If-None-Match");
+    if (before && validator != request->header.end() && validator->second == *before) {
+      headers.emplace("ETag", *before);
+      response->write(SimpleWeb::StatusCode::redirection_not_modified, "", headers);
+      return;
+    }
+    std::string content;
+    if (tail) {
+      auto result = beam::logs::read_tail(path);
+      content = std::move(result.text);
+      headers.emplace("X-Beam-Log-Truncated", result.truncated ? "1" : "0");
+    } else {
+      // Existing API consumers and the explicit full-log view keep the complete file.
+      content = file_handler::read_file(config::sunshine.log_file.c_str());
+    }
+    const auto after = beam::logs::etag(path, tail);
+    if (before && before == after) headers.emplace("ETag", *before);
     response->write(SimpleWeb::StatusCode::success_ok, content, headers);
   }
 

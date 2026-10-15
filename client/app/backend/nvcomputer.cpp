@@ -1,5 +1,6 @@
 #include "beamwol.h"
 #include "nvcomputer.h"
+#include "beamserverinfo.h"
 #include "nvapp.h"
 #include "settings/compatfetcher.h"
 
@@ -139,16 +140,17 @@ void NvComputer::sortAppList()
 
 NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
 {
+    const BeamServerInfo info(serverInfo);
     this->serverCert = http.serverCert();
 
     this->hasCustomName = false;
-    this->name = NvHTTP::getXmlString(serverInfo, "hostname");
+    this->name = info.value("hostname");
     if (this->name.isEmpty()) {
         this->name = "UNKNOWN";
     }
 
-    this->uuid = NvHTTP::getXmlString(serverInfo, "uniqueid");
-    QString newMacString = NvHTTP::getXmlString(serverInfo, "mac");
+    this->uuid = info.value("uniqueid");
+    QString newMacString = info.value("mac");
     if (newMacString != "00:00:00:00:00:00") {
         QStringList macOctets = newMacString.split(':');
         for (const QString& macOctet : std::as_const(macOctets)) {
@@ -156,7 +158,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
         }
     }
 
-    QString codecSupport = NvHTTP::getXmlString(serverInfo, "ServerCodecModeSupport");
+    QString codecSupport = info.value("ServerCodecModeSupport");
     if (!codecSupport.isEmpty()) {
         this->serverCodecModeSupport = codecSupport.toInt();
     }
@@ -165,7 +167,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
         this->serverCodecModeSupport = SCM_H264;
     }
 
-    QString maxLumaPixelsHEVC = NvHTTP::getXmlString(serverInfo, "MaxLumaPixelsHEVC");
+    QString maxLumaPixelsHEVC = info.value("MaxLumaPixelsHEVC");
     if (!maxLumaPixelsHEVC.isEmpty()) {
         this->maxLumaPixelsHEVC = maxLumaPixelsHEVC.toInt();
     }
@@ -181,24 +183,24 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     });
 
     // We can get an IPv4 loopback address if we're using the GS IPv6 Forwarder
-    this->localAddress = NvAddress(NvHTTP::getXmlString(serverInfo, "LocalIP"), http.httpPort());
+    this->localAddress = NvAddress(info.value("LocalIP"), http.httpPort());
     if (this->localAddress.address().startsWith("127.")) {
         this->localAddress = NvAddress();
     }
 
-    QString httpsPort = NvHTTP::getXmlString(serverInfo, "HttpsPort");
+    QString httpsPort = info.value("HttpsPort");
     if (httpsPort.isEmpty() || (this->activeHttpsPort = httpsPort.toUShort()) == 0) {
         this->activeHttpsPort = DEFAULT_HTTPS_PORT;
     }
 
     // This is an extension which is not present in GFE. It is present for Sunshine to be able
     // to support dynamic HTTP WAN ports without requiring the user to manually enter the port.
-    QString remotePortStr = NvHTTP::getXmlString(serverInfo, "ExternalPort");
+    QString remotePortStr = info.value("ExternalPort");
     if (remotePortStr.isEmpty() || (this->externalPort = remotePortStr.toUShort()) == 0) {
         this->externalPort = http.httpPort();
     }
 
-    QString remoteAddress = NvHTTP::getXmlString(serverInfo, "ExternalIP");
+    QString remoteAddress = info.value("ExternalIP");
     if (!remoteAddress.isEmpty()) {
         this->remoteAddress = NvAddress(remoteAddress, this->externalPort);
     }
@@ -209,26 +211,26 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     // Real Nvidia host software (GeForce Experience and RTX Experience) both use the 'Mjolnir'
     // codename in the state field and no version of Sunshine does. We can use this to bypass
     // some assumptions about Nvidia hardware that don't apply to Sunshine hosts.
-    this->isNvidiaServerSoftware = NvHTTP::getXmlString(serverInfo, "state").contains("MJOLNIR");
+    this->isNvidiaServerSoftware = info.value("state").contains("MJOLNIR");
 
-    this->pairState = NvHTTP::getXmlString(serverInfo, "PairStatus") == "1" ?
+    this->pairState = info.value("PairStatus") == "1" ?
                 PS_PAIRED : PS_NOT_PAIRED;
-    this->currentGameId = NvHTTP::getCurrentGame(serverInfo);
-    this->appVersion = NvHTTP::getXmlString(serverInfo, "appversion");
-    this->gfeVersion = NvHTTP::getXmlString(serverInfo, "GfeVersion");
-    this->gpuModel = NvHTTP::getXmlString(serverInfo, "gputype");
+    this->currentGameId = (info.value("state").endsWith("_SERVER_BUSY") ? info.value("currentgame").toInt() : 0);
+    this->appVersion = info.value("appversion");
+    this->gfeVersion = info.value("GfeVersion");
+    this->gpuModel = info.value("gputype");
     this->activeAddress = http.address();
     this->state = NvComputer::CS_ONLINE;
     this->pendingQuit = false;
     this->isSupportedServerVersion = CompatFetcher::isGfeVersionSupported(this->gfeVersion);
 
     // Beam extensions: the server marks itself and, over HTTPS, names the logged-in user
-    this->isBeamServer = !NvHTTP::getXmlString(serverInfo, "BeamServer").isEmpty();
-    this->beamUser = NvHTTP::getXmlString(serverInfo, "BeamUser");
-    this->beamControl = NvHTTP::getXmlString(serverInfo, "BeamControl") != "0";
-    this->beamIndependentDisplays = NvHTTP::getXmlString(serverInfo, "BeamIndependentDisplays") == "1";
-    this->beamPreviewSupported = NvHTTP::getXmlString(serverInfo, "BeamPreviewSupported") == "1";
-    const auto sessions = NvHTTP::getXmlString(serverInfo, "BeamActiveSessions");
+    this->isBeamServer = !info.value("BeamServer").isEmpty();
+    this->beamUser = info.value("BeamUser");
+    this->beamControl = info.value("BeamControl") != "0";
+    this->beamIndependentDisplays = info.value("BeamIndependentDisplays") == "1";
+    this->beamPreviewSupported = info.value("BeamPreviewSupported") == "1";
+    const auto sessions = info.value("BeamActiveSessions");
     this->beamActiveSessions = sessions.isEmpty() ? -1 : sessions.toInt();
 }
 

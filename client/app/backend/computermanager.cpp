@@ -52,10 +52,9 @@ bool isVpnLikeInterface(const QNetworkInterface& nic)
 // 2 - anything else (routed). A host usually announces all of its addresses
 // (LAN, Radmin, VirtualBox, Hyper-V...) and the first one is often not the
 // one to use: over a relayed VPN the stream collapses.
-int rankHostAddress(const QHostAddress& address)
+int rankHostAddress(const QHostAddress& address, const QList<QNetworkInterface>& interfaces)
 {
     bool onLinkVpn = false;
-    const auto interfaces = QNetworkInterface::allInterfaces();
     for (const QNetworkInterface& nic : interfaces) {
         if ((nic.flags() & QNetworkInterface::IsUp) == 0 ||
                 (nic.flags() & QNetworkInterface::IsLoopBack) != 0) {
@@ -629,9 +628,17 @@ void ComputerManager::handleMdnsServiceResolved(MdnsPendingComputer* computer,
             v4Addresses.append(address);
         }
     }
-    std::stable_sort(v4Addresses.begin(), v4Addresses.end(), [](const QHostAddress& a, const QHostAddress& b) {
-        return rankHostAddress(a) < rankHostAddress(b);
-    });
+    if (v4Addresses.size() > 1) {
+        // One fresh adapter snapshot per discovery, rather than two OS queries
+        // for every sort comparison. Never retain it across VPN changes.
+        const auto interfaces = QNetworkInterface::allInterfaces();
+        QHash<QHostAddress, int> ranks;
+        for (const auto& address : std::as_const(v4Addresses))
+            ranks.insert(address, rankHostAddress(address, interfaces));
+        std::stable_sort(v4Addresses.begin(), v4Addresses.end(), [&ranks](const QHostAddress& a, const QHostAddress& b) {
+            return ranks.value(a) < ranks.value(b);
+        });
+    }
 
     // Add the host using the IPv4 address
     if (!v4Addresses.isEmpty()) {

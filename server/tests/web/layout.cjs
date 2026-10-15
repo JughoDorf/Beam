@@ -24,11 +24,19 @@ const fixtures={
   '/api/beam/easytier':{status:true,easytier:{installed:true,configured:false,running:false,ready:false,enabled:false,settings:{peers:'',listen:11010,direct_only:false},node_check:{nodes:[]},setup:{busy:false}}},
 };
 const writes=[];
+const logRequests=[];
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.woff2':'font/woff2','.woff':'font/woff'};
 const server=http.createServer((req,res)=>{
   const pathname=new URL(req.url,'http://localhost').pathname;
   if(req.method!=='GET') {writes.push(pathname);res.writeHead(405);res.end('Read-only fixture');return;}
-  if(pathname==='/api/logs') {res.writeHead(200,{'Content-Type':'text/plain'});res.end('[fixture] Beam test page; no live service\n');return;}
+  if(pathname==='/api/logs') {
+    const tail=new URL(req.url,'http://localhost').searchParams.get('tail')==='1';
+    const etag=tail?'W/"fixture-tail"':'W/"fixture-full"';
+    logRequests.push({tail,validator:req.headers['if-none-match']});
+    const headers={'Content-Type':'text/plain; charset=utf-8','ETag':etag,'X-Beam-Log-Truncated':tail?'1':'0'};
+    if(req.headers['if-none-match']===etag){res.writeHead(304,headers);res.end();return;}
+    res.writeHead(200,headers);res.end((tail?'':'Older event\n')+'Recent event\n');return;
+  }
   if(fixtures[pathname]) {res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(fixtures[pathname]));return;}
   const relative=pathname==='/'?'index.html':pathname.slice(1)+(path.extname(pathname)?'':'.html');
   const target=path.resolve(root,decodeURIComponent(relative));
@@ -51,7 +59,7 @@ const server=http.createServer((req,res)=>{
       page.on('dialog',dialog=>dialog.accept());
       for(const width of [360,768,1440]) {
         await page.setViewportSize({width,height:900});
-        for(const name of ['index','screens','users','config','internet','login']) {
+        for(const name of ['index','screens','users','config','internet','login','troubleshooting']) {
           await page.goto(origin+'/'+(name==='index'?'':name),{waitUntil:'networkidle'});
           await page.waitForFunction(()=>!document.querySelector('[v-cloak]'));
           const overflow=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,
@@ -65,6 +73,24 @@ const server=http.createServer((req,res)=>{
             await page.locator('#sunshine_name').fill('Beam Preview');
             await page.waitForFunction(()=>!document.querySelector('.beam-savebar .btn-primary').disabled);
             assert.ok(await save.isEnabled(),'editing settings still enables save');
+          }
+          if(name==='troubleshooting') {
+            const log=page.locator('.troubleshooting-logs');
+            await page.waitForFunction(()=>document.querySelector('.troubleshooting-logs').textContent.includes('Recent event'));
+            assert.ok(!(await log.innerText()).includes('Older event'),'initial view loads only recent entries');
+            const search=page.getByRole('searchbox',{name:'Поиск в журнале'});
+            await search.fill('Older');
+            await page.getByRole('button',{name:'Весь журнал',exact:true}).click();
+            await page.waitForFunction(()=>document.querySelector('.troubleshooting-logs').textContent.includes('Older event'));
+            await page.getByRole('button',{name:'Последние записи',exact:true}).click();
+            await page.getByRole('button',{name:'Обновить',exact:true}).waitFor({state:'visible'});
+            await search.fill('');
+            await page.waitForFunction(()=>document.querySelector('.troubleshooting-logs').textContent==='Recent event\n');
+            const refresh=page.getByRole('button',{name:'Обновить',exact:true});
+            await refresh.click();
+            await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Обновить'&&!b.disabled));
+            assert.ok(logRequests.some(item=>item.tail&&item.validator==='W/"fixture-tail"'),'manual refresh reuses the validator');
+            assert.equal(await log.innerText(),'Recent event\n','304 keeps the rendered log');
           }
           if(name==='index') {
             await page.mouse.move(1,1);
