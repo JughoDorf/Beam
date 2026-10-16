@@ -35,7 +35,7 @@ class RuntimeStagingTests(unittest.TestCase):
         (self.source / 'manifest.json').write_text(json.dumps(self.manifest), encoding='utf-8')
 
     def test_connect_and_legacy_versions_are_both_accepted(self):
-        for version in ['0.1.4', '0.1.5']:
+        for version in ['0.1.4', '0.1.5', '0.1.6']:
             self.manifest['module_version'] = version
             self.write_manifest()
             runtime.verify_module(self.source)

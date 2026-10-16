@@ -1,0 +1,375 @@
+diff --git a/easytier/src/peers/peer_conn.rs b/easytier/src/peers/peer_conn.rs
+--- a/easytier/src/peers/peer_conn.rs
++++ b/easytier/src/peers/peer_conn.rs
+@@ -446,6 +446,11 @@ impl PeerConn {
+         self.close_event_notifier.is_closed()
+     }
+ 
++    /// Beam: tunnel kind ("udp", "tcp", ...) without copying the whole connection info.
++    pub fn tunnel_type(&self) -> Option<&str> {
++        self.tunnel_info.as_ref().map(|info| info.tunnel_type.as_str())
++    }
++
+     async fn wait_handshake(&self, need_retry: &mut bool) -> Result<HandshakeRequest, Error> {
+         *need_retry = false;
+ 
+diff --git a/easytier/src/peers/peer.rs b/easytier/src/peers/peer.rs
+--- a/easytier/src/peers/peer.rs
++++ b/easytier/src/peers/peer.rs
+@@ -27,6 +27,80 @@ use tokio_util::task::AbortOnDropHandle;
+ type ArcPeerConn = Arc<PeerConn>;
+ type ConnMap = Arc<DashMap<PeerConnId, ArcPeerConn>>;
+ 
++/// Beam: a faster connection of the same kind must win by this much (or 30%).
++const BEAM_SWITCH_MARGIN_US: u64 = 15_000;
++
++/// Beam: how suitable a connection is for real-time traffic.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct ConnRank {
++    /// 0: datagram tunnel (UDP, QUIC, WireGuard...); 1: stream tunnel (TCP, WebSocket),
++    /// where one lost segment holds back everything sent after it.
++    class: u8,
++    /// Last measured round trip; 0 until the first pong.
++    latency_us: u64,
++}
++
++impl ConnRank {
++    fn new(tunnel_type: Option<&str>, latency_us: u64) -> Self {
++        let class = match tunnel_type {
++            Some("tcp") | Some("ws") | Some("wss") | None => 1,
++            Some(_) => 0,
++        };
++        Self { class, latency_us }
++    }
++
++    fn of(conn: &PeerConn) -> Self {
++        Self::new(conn.tunnel_type(), conn.get_stats().latency_us)
++    }
++
++    /// Order for picking a connection when none is chosen: datagram first, then latency.
++    fn key(self) -> (u8, u64) {
++        (self.class, if self.latency_us == 0 { u64::MAX } else { self.latency_us })
++    }
++
++    /// Whether `candidate` is clearly better than this (current) connection.
++    fn clearly_beaten_by(self, candidate: ConnRank) -> bool {
++        if candidate.latency_us == 0 {
++            return false;
++        }
++        if candidate.class != self.class {
++            return candidate.class < self.class;
++        }
++        if self.latency_us == 0 {
++            return false;
++        }
++        let margin = std::cmp::max(BEAM_SWITCH_MARGIN_US, self.latency_us * 3 / 10);
++        candidate.latency_us.saturating_add(margin) < self.latency_us
++    }
++}
++
++/// Beam: the connection to switch to at a periodic check, if any. A datagram tunnel replaces
++/// a stream tunnel at once; a faster one of the same kind only when it is clearly faster at
++/// two checks in a row (`pending` remembers the first). Upstream forgot the choice every
++/// 5 s and took the momentary minimum, which moved traffic between paths of different
++/// latency and between UDP and TCP.
++fn next_default(
++    current: ConnRank,
++    best: Option<(PeerConnId, ConnRank)>,
++    pending: &mut Option<PeerConnId>,
++) -> Option<PeerConnId> {
++    match best {
++        Some((id, rank)) if current.clearly_beaten_by(rank) => {
++            if rank.class < current.class || *pending == Some(id) {
++                *pending = None;
++                Some(id)
++            } else {
++                *pending = Some(id);
++                None
++            }
++        }
++        _ => {
++            *pending = None;
++            None
++        }
++    }
++}
++
+ pub struct Peer {
+     pub peer_node_id: PeerId,
+     conns: ConnMap,
+@@ -108,10 +182,33 @@ impl Peer {
+         let conns_copy = conns.clone();
+         let default_conn_id_copy = default_conn_id.clone();
+         let default_conn_id_clear_task = AbortOnDropHandle::new(tokio::spawn(async move {
++            // Beam: keep the chosen connection unless it closed or another is clearly better.
++            let mut pending = None;
+             loop {
+                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+-                if conns_copy.len() > 1 {
++                if conns_copy.len() <= 1 {
++                    pending = None;
++                    continue;
++                }
++                // Copy first: never call into connections while iterating the map.
++                let conns: Vec<ArcPeerConn> =
++                    conns_copy.iter().map(|entry| entry.value().clone()).collect();
++                let current_id = default_conn_id_copy.load();
++                let Some(current) = conns
++                    .iter()
++                    .find(|conn| conn.get_conn_id() == current_id && !conn.is_closed())
++                else {
+                     default_conn_id_copy.store(PeerConnId::default());
++                    pending = None;
++                    continue;
++                };
++                let best = conns
++                    .iter()
++                    .filter(|conn| conn.get_conn_id() != current_id && !conn.is_closed())
++                    .map(|conn| (conn.get_conn_id(), ConnRank::of(conn)))
++                    .min_by_key(|(_, rank)| rank.key());
++                if let Some(id) = next_default(ConnRank::of(current), best, &mut pending) {
++                    default_conn_id_copy.store(id);
+                 }
+             }
+         }));
+@@ -189,15 +286,20 @@ impl Peer {
+     async fn select_conn(&self) -> Option<ArcPeerConn> {
+         let default_conn_id = self.default_conn_id.load();
+         if let Some(conn) = self.conns.get(&default_conn_id) {
+-            return Some(conn.clone());
++            if !conn.is_closed() {
++                return Some(conn.clone());
++            }
+         }
+ 
+-        // find a conn with the smallest latency
+-        let mut min_latency = u64::MAX;
++        // Beam: prefer a datagram tunnel, then the smallest measured latency.
++        let mut best: Option<(u8, u64)> = None;
+         for conn in self.conns.iter() {
+-            let latency = conn.value().get_stats().latency_us;
+-            if latency < min_latency {
+-                min_latency = latency;
++            if conn.value().is_closed() {
++                continue;
++            }
++            let key = ConnRank::of(conn.value()).key();
++            if best.is_none_or(|current| key < current) {
++                best = Some(key);
+                 self.default_conn_id.store(conn.get_conn_id());
+             }
+         }
+@@ -276,6 +378,61 @@ impl Peer {
+     }
+ }
+ 
++#[cfg(test)]
++mod beam_conn_policy_tests {
++    use super::{ConnRank, PeerConnId, next_default};
++
++    fn id(n: u128) -> PeerConnId {
++        PeerConnId::from_u128(n)
++    }
++
++    #[test]
++    fn datagram_tunnel_beats_tcp_at_once() {
++        let tcp = ConnRank::new(Some("tcp"), 8_000);
++        let udp = ConnRank::new(Some("udp"), 19_000);
++        let mut pending = None;
++        assert_eq!(next_default(tcp, Some((id(1), udp)), &mut pending), Some(id(1)));
++        // TCP never replaces UDP, however fast it looks.
++        let fast_tcp = ConnRank::new(Some("tcp"), 3_000);
++        assert_eq!(next_default(udp, Some((id(2), fast_tcp)), &mut pending), None);
++        assert!(ConnRank::new(Some("udp"), 50_000).key() < fast_tcp.key());
++        assert!(ConnRank::new(Some("wss"), 1_000).class == 1 && ConnRank::new(None, 1_000).class == 1);
++        assert!(ConnRank::new(Some("quic"), 1_000).class == 0);
++    }
++
++    #[test]
++    fn same_kind_switch_needs_a_clear_gain_twice() {
++        let current = ConnRank::new(Some("udp"), 40_000);
++        let slightly = ConnRank::new(Some("udp"), 30_000); // below 15 ms margin
++        let clearly = ConnRank::new(Some("udp"), 19_000);
++        let mut pending = None;
++        assert_eq!(next_default(current, Some((id(1), slightly)), &mut pending), None);
++        assert_eq!(pending, None);
++        assert_eq!(next_default(current, Some((id(2), clearly)), &mut pending), None);
++        assert_eq!(pending, Some(id(2)));
++        assert_eq!(next_default(current, Some((id(2), clearly)), &mut pending), Some(id(2)));
++        assert_eq!(pending, None);
++        // A different candidate restarts the confirmation.
++        assert_eq!(next_default(current, Some((id(3), clearly)), &mut pending), None);
++        assert_eq!(next_default(current, Some((id(4), clearly)), &mut pending), None);
++        assert_eq!(pending, Some(id(4)));
++        // 30% margin for slow paths: 300 ms -> needs below 210 ms.
++        let slow = ConnRank::new(Some("udp"), 300_000);
++        assert!(!slow.clearly_beaten_by(ConnRank::new(Some("udp"), 220_000)));
++        assert!(slow.clearly_beaten_by(ConnRank::new(Some("udp"), 200_000)));
++    }
++
++    #[test]
++    fn unmeasured_connections_never_take_over() {
++        let current = ConnRank::new(Some("tcp"), 20_000);
++        let fresh_udp = ConnRank::new(Some("udp"), 0);
++        let mut pending = None;
++        assert_eq!(next_default(current, Some((id(1), fresh_udp)), &mut pending), None);
++        assert!(ConnRank::new(Some("udp"), 0).key() > ConnRank::new(Some("udp"), 900_000).key());
++        assert_eq!(next_default(current, None, &mut pending), None);
++    }
++}
++
+ // pritn on drop
+ impl Drop for Peer {
+     fn drop(&mut self) {
+diff --git a/easytier/src/common/network.rs b/easytier/src/common/network.rs
+--- a/easytier/src/common/network.rs
++++ b/easytier/src/common/network.rs
+@@ -148,6 +148,30 @@ impl InterfaceFilter {
+     }
+ }
+ 
++/// Beam: adapters of other VPN products (Radmin VPN, Hamachi, ZeroTier, Tailscale, NetBird,
++/// WireGuard, OpenVPN...). A peer reachable through them is another path with its own latency
++/// and loss; EasyTier must not advertise or use it, or it moves traffic onto that path.
++pub fn is_vpn_adapter_name(name: &str) -> bool {
++    let name = name.to_lowercase();
++    [
++        "vpn", "radmin", "hamachi", "zerotier", "tailscale", "netbird", "wireguard", "wintun",
++        "openvpn", "tap-windows", "amnezia", "nordlynx", "wt0", "utun",
++    ]
++    .iter()
++    .any(|marker| name.contains(marker))
++}
++
++/// Beam: addresses that are never a good direct path: IPv4 link-local, Teredo and 6to4.
++pub fn is_unwanted_underlay_ip(ip: &IpAddr) -> bool {
++    match ip {
++        IpAddr::V4(v4) => v4.is_link_local(),
++        IpAddr::V6(v6) => {
++            let s = v6.segments();
++            (s[0] == 0x2001 && s[1] == 0) || s[0] == 0x2002
++        }
++    }
++}
++
+ #[cfg(target_os = "windows")]
+ impl InterfaceFilter {
+     async fn filter_iface(&self) -> bool {
+@@ -160,6 +184,7 @@ impl InterfaceFilter {
+         );
+         !self.iface.is_point_to_point()
+             && !self.iface.is_loopback()
++            && !is_vpn_adapter_name(&self.iface.name)
+             && self
+                 .iface
+                 .ips
+@@ -371,8 +396,20 @@ impl IPCollector {
+     }
+ 
+     #[tracing::instrument(skip(net_ns))]
++    /// Beam: networks of other VPN adapters; peers are never contacted inside them.
++    pub async fn vpn_networks(net_ns: NetNS) -> Vec<IpNetwork> {
++        Self::collect_interfaces(net_ns, false)
++            .await
++            .into_iter()
++            .filter(|iface| is_vpn_adapter_name(&iface.name))
++            .flat_map(|iface| iface.ips)
++            .collect()
++    }
++
+     async fn do_collect_local_ip_addrs(net_ns: NetNS) -> GetIpListResponse {
+         let mut ret = GetIpListResponse::default();
++        let vpn_networks = Self::vpn_networks(net_ns.clone()).await;
++        let in_vpn = |ip: &IpAddr| vpn_networks.iter().any(|net| net.contains(*ip));
+ 
+         let ifaces = Self::collect_interfaces(net_ns.clone(), true).await;
+         let _g = net_ns.guard();
+@@ -380,7 +417,7 @@ impl IPCollector {
+             for ip in iface.ips {
+                 let ip: std::net::IpAddr = ip.ip();
+                 if let std::net::IpAddr::V4(v4) = ip {
+-                    if ip.is_loopback() || ip.is_multicast() {
++                    if ip.is_loopback() || ip.is_multicast() || is_unwanted_underlay_ip(&ip) {
+                         continue;
+                     }
+                     ret.interface_ipv4s.push(v4.into());
+@@ -391,10 +428,17 @@ impl IPCollector {
+         let ifaces = Self::collect_interfaces(net_ns.clone(), false).await;
+         let _g = net_ns.guard();
+         for iface in ifaces {
++            if is_vpn_adapter_name(&iface.name) {
++                continue;
++            }
+             for ip in iface.ips {
+                 let ip: std::net::IpAddr = ip.ip();
+                 if let std::net::IpAddr::V6(v6) = ip {
+-                    if v6.is_multicast() || v6.is_loopback() || v6.is_unicast_link_local() {
++                    if v6.is_multicast()
++                        || v6.is_loopback()
++                        || v6.is_unicast_link_local()
++                        || is_unwanted_underlay_ip(&ip)
++                    {
+                         continue;
+                     }
+                     ret.interface_ipv6s.push(v6.into());
+@@ -404,14 +448,15 @@ impl IPCollector {
+ 
+         if let Ok(v4_addr) = local_ipv4().await {
+             tracing::trace!("got local ipv4: {}", v4_addr);
+-            if !ret.interface_ipv4s.contains(&v4_addr.into()) {
++            if !in_vpn(&IpAddr::V4(v4_addr)) && !ret.interface_ipv4s.contains(&v4_addr.into()) {
+                 ret.interface_ipv4s.push(v4_addr.into());
+             }
+         }
+ 
+         if let Ok(v6_addr) = local_ipv6().await {
+             tracing::trace!("got local ipv6: {}", v6_addr);
+-            if !ret.interface_ipv6s.contains(&v6_addr.into()) {
++            let ip = IpAddr::V6(v6_addr);
++            if !in_vpn(&ip) && !is_unwanted_underlay_ip(&ip) && !ret.interface_ipv6s.contains(&v6_addr.into()) {
+                 ret.interface_ipv6s.push(v6_addr.into());
+             }
+         }
+diff --git a/easytier/src/connector/direct.rs b/easytier/src/connector/direct.rs
+--- a/easytier/src/connector/direct.rs
++++ b/easytier/src/connector/direct.rs
+@@ -415,6 +415,14 @@ impl DirectConnectorManagerData {
+         tracing::info!(?listener_host, ?listener, "try direct connect to peer");
+ 
+         let is_udp = matches_protocol!(listener, Protocol::UDP);
++        // Beam: never reach the peer through another VPN (Radmin, Hamachi...), Teredo,
++        // 6to4 or link-local addresses, even when an older peer advertises them.
++        let vpn_networks =
++            crate::common::network::IPCollector::vpn_networks(self.global_ctx.net_ns.clone()).await;
++        let avoid = |ip: IpAddr| {
++            crate::common::network::is_unwanted_underlay_ip(&ip)
++                || vpn_networks.iter().any(|net| net.contains(ip))
++        };
+         // Snapshot running listeners once; used for cheap port pre-checks before the
+         // expensive should_deny_proxy call (which binds a socket per IP) in the
+         // unspecified-address expansion loops below.
+@@ -436,6 +444,7 @@ impl DirectConnectorManagerData {
+                         .interface_ipv4s
+                         .iter()
+                         .chain(ip_list.public_ipv4.iter())
++                        .filter(|ip| !avoid(IpAddr::V4(std::net::Ipv4Addr::from(ip.addr))))
+                         .for_each(|ip| {
+                             let sock_addr = SocketAddr::new(
+                                 IpAddr::V4(std::net::Ipv4Addr::from(ip.addr)),
+@@ -465,6 +474,8 @@ impl DirectConnectorManagerData {
+                                 );
+                             }
+                         });
++                } else if avoid(IpAddr::V4(*s_addr.ip())) {
++                    tracing::debug!(?listener, "skip listener inside another VPN");
+                 } else if !s_addr.ip().is_loopback() || TESTING.load(Ordering::Relaxed) {
+                     if self
+                         .global_ctx
+@@ -492,6 +503,7 @@ impl DirectConnectorManagerData {
+                         .chain(ip_list.public_ipv6.iter())
+                         .filter_map(|x| Ipv6Addr::from_str(&x.to_string()).ok())
+                         .filter(|x| is_usable_public_ipv6_candidate(x, &self.global_ctx))
++                        .filter(|x| !avoid(IpAddr::V6(*x)))
+                         .collect::<HashSet<_>>()
+                         .iter()
+                         .for_each(|ip| {

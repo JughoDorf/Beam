@@ -37,6 +37,12 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'EasyTier UDP source differs from the pinned version' }
   & git apply (Join-Path $PSScriptRoot 'beam-udp-buffer.patch')
   if ($LASTEXITCODE -ne 0) { throw 'Could not configure the UDP receive buffer' }
+  # Module 0.1.6: keep one data path per peer (UDP first, switch only on a clear gain) and
+  # never build tunnels over other VPN adapters, Teredo, 6to4 or link-local addresses.
+  & git apply --check (Join-Path $PSScriptRoot 'beam-path-stability.patch')
+  if ($LASTEXITCODE -ne 0) { throw 'EasyTier peer/connector source differs from the pinned version' }
+  & git apply (Join-Path $PSScriptRoot 'beam-path-stability.patch')
+  if ($LASTEXITCODE -ne 0) { throw 'Could not apply the path stability patch' }
 } finally { Pop-Location }
 Add-Content -LiteralPath (Join-Path $easyTierRoot 'Cargo.toml') -Value "`n[patch.crates-io]`npnet_datalink = { path = `"vendor/pnet_datalink`" }`n" -Encoding utf8
 $env:PROTOC = (Resolve-Path -LiteralPath $Protoc).Path

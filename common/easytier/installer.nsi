@@ -15,7 +15,7 @@ SetCompressorDictSize 32
 !ifndef OUTFILE
   !error "OUTFILE is required"
 !endif
-Name "Beam Connect 0.1.5"
+Name "Beam Connect 0.1.6"
 OutFile "${OUTFILE}"
 BrandingText "Project Beam"
 !define MUI_ICON "${STAGE}\beam.ico"
@@ -30,11 +30,11 @@ BrandingText "Project Beam"
 !define MUI_FINISHPAGE_TEXT "На сервере откройте «Интернет» в веб-панели — там появится ID компьютера. В клиенте введите ID вместо адреса сервера.$\r$\n$\r$\nМодуль пока не подключён к сети. При переносе на другой компьютер установите модуль и там."
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_LANGUAGE "Russian"
-VIProductVersion "0.1.5.0"
+VIProductVersion "0.1.6.0"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "CompanyName" "Project Beam"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "Beam Connect"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileDescription" "Модуль интернет-соединения Beam"
-VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.5"
+VIAddVersionKey /LANG=${LANG_RUSSIAN} "FileVersion" "0.1.6"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "LegalCopyright" "Лицензии и авторские уведомления — в папке licenses"
 Var ServerDirectory
 Var ClientDirectory

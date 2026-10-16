@@ -160,8 +160,8 @@ inline std::string sha256(const fs::path &file) {
   return text.str();
 }
 inline bool module_verified(const fs::path &module) {
-  return sha256(module / "easytier-core.exe") == "777fefa39c7ac4082fd13e0bba752ce8fdf3531904a17aca2685e6a76c7c855e" &&
-    sha256(module / "easytier-cli.exe") == "043c4ad4f9185a4d9c08dbd6ec6841dbc148555f5be0a88fc429770a9b1d9373" &&
+  return sha256(module / "easytier-core.exe") == "636c1626632213b375d2c32fa9372ca9f56e8b4ede3137908eda8073418bb63b" &&
+    sha256(module / "easytier-cli.exe") == "ae90f1e9e225ca49f20157689bb876c08c87b3fc3667e6f73d121eadec9c56da" &&
     sha256(module / "wintun.dll") == "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce" &&
     sha256(module / "WinDivert64.sys") == "8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2";
 }

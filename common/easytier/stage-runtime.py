@@ -39,8 +39,8 @@ def verify_module(directory):
     if actual != FILES | {'manifest.json'}:
         raise ValueError('Runtime files differ from the allowed payload')
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
-    # 0.1.4: Beam ID support and bounded external-address observations.
-    if manifest.get('module_version') not in {'0.1.4', '0.1.5'} or manifest.get('easytier_version') != '2.6.4':
+    # 0.1.4: Beam ID support and bounded external-address observations; 0.1.6: stable data path.
+    if manifest.get('module_version') not in {'0.1.4', '0.1.5', '0.1.6'} or manifest.get('easytier_version') != '2.6.4':
         raise ValueError('Unsupported runtime version')
     entries = manifest.get('files', [])
     if len(entries) != len(FILES) or {entry['name'] for entry in entries} != FILES:
