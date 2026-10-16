@@ -1,0 +1,133 @@
+/**
+ * @file src/beam/network_adaptation.h
+ * @brief Per-stream congestion feedback. No video queues, FEC or pacing changes.
+ */
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <utility>
+
+namespace beam::network {
+  struct sample_t {
+    int rtt_ms = 0;
+    int received_frames = 0;
+    int lost_frames = 0;  ///< Unrecoverable video frames, not UDP packet losses.
+    int decode_us = 0;
+    bool poor = false;
+  };
+
+  /** Pure policy; owner supplies a monotonic clock. Unknown, idle and decoder-bound
+   * intervals cannot initiate a reduction. The requested quality is the ceiling. */
+  class controller_t {
+  public:
+    explicit controller_t(int ceiling_kbps, int fps) :
+        ceiling_(std::clamp(ceiling_kbps, 1000, 1000000)),
+        floor_(std::min(ceiling_, 2000)), current_(ceiling_), fps_(std::max(1, fps)) {}
+
+    int update(const sample_t &s, uint64_t now_ms) {
+      if (started_ && now_ms <= last_sample_) return current_;
+      const auto elapsed = started_ ? now_ms - last_sample_ : 0;
+      if (started_ && elapsed < 750) return current_;
+      if (!started_) { started_ = true; start_ = now_ms; }
+      last_sample_ = now_ms;
+      if (elapsed > 6000) { bad_ = good_ = 0; warm_until_ = now_ms + 3000; }
+
+      // A bounded rolling minimum can learn a genuinely longer route. A lifetime
+      // minimum would otherwise hold a healthy VPN/P2P route at reduced quality forever.
+      observe_rtt(s.rtt_ms, now_ms, elapsed > 6000);
+      const int total = std::max(0, s.received_frames) + std::max(0, s.lost_frames);
+      const bool active = total >= 8;
+      if (!active) { bad_ = good_ = 0; return current_; }
+      if (now_ms - start_ < 4000 || now_ms < warm_until_) return current_;
+      const bool loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 2;
+      const bool severe_loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 8;
+      const bool inflated = base_rtt_ > 0 && s.rtt_ms > base_rtt_ + std::max(15, base_rtt_ / 2);
+      const bool slow_decode = s.decode_us > 1000000 / fps_ + 2000;
+      // A slow decoder, high geographical RTT or a single jitter spike is not congestion.
+      const bool bad = loss || (s.poor && !slow_decode) || inflated;
+      if (bad) {
+        good_ = 0; ++bad_;
+        if ((severe_loss || bad_ >= 2) && (!changed_ || now_ms - last_change_ >= 4000)) {
+          // RTT alone is deliberately limited: a different route can have a higher base RTT.
+          const int minimum = (loss || s.poor) ? floor_ : std::max(floor_, ceiling_ * 65 / 100);
+          const int next = std::max(minimum, current_ * (severe_loss ? 70 : 80) / 100);
+          if (next < current_) change(next, now_ms);
+          bad_ = 0;
+        }
+      } else {
+        bad_ = 0;
+        // Count wall-clock healthy time, not request count. Missing feedback is not health.
+        good_ += elapsed > 0 ? std::min<uint64_t>(elapsed, 2500) : 0;
+        if (good_ >= 15000 && (!changed_ || now_ms - last_change_ >= 5000)) {
+          const int next = std::min(ceiling_, current_ + std::max(500, current_ / 20));
+          if (next != current_) change(next, now_ms);
+        }
+      }
+      return current_;
+    }
+
+    int current() const { return current_; }
+    int ceiling() const { return ceiling_; }
+
+  private:
+    void observe_rtt(int rtt, uint64_t now, bool stale) {
+      const uint64_t bucket = now / 5000;
+      if (!rtt_started_ || stale || bucket - rtt_bucket_ >= rtt_window_.size()) rtt_window_.fill(0);
+      else for (auto tick = rtt_bucket_ + 1; tick <= bucket; ++tick) rtt_window_[tick % rtt_window_.size()] = 0;
+      rtt_started_ = true; rtt_bucket_ = bucket;
+      auto &minimum = rtt_window_[bucket % rtt_window_.size()];
+      if (rtt > 0 && (!minimum || rtt < minimum)) minimum = rtt;
+      base_rtt_ = 0;
+      for (const int value : rtt_window_) if (value > 0 && (!base_rtt_ || value < base_rtt_)) base_rtt_ = value;
+    }
+    void change(int next, uint64_t now) { current_ = next; last_change_ = now; changed_ = true; }
+    int ceiling_, floor_, current_, fps_, base_rtt_ = 0;
+    std::array<int, 12> rtt_window_ {};
+    uint64_t rtt_bucket_ = 0;
+    bool rtt_started_ = false;
+    unsigned bad_ = 0;
+    uint64_t start_ = 0, last_sample_ = 0, last_change_ = 0, warm_until_ = 0, good_ = 0;
+    bool started_ = false, changed_ = false;
+  };
+
+  /** Match the existing RTSP budget calculation, including fixed audio and FEC.
+   * A bitrate request includes FEC; it is not the raw encoder rate. */
+  inline int encoder_kbps(int budget, int fec_percent, int audio_kbps) {
+    int64_t rate = budget;
+    if (fec_percent >= 0 && fec_percent <= 80) rate /= 100.f / (100 - fec_percent);
+    rate -= std::min<int64_t>(audio_kbps, rate / 5);
+    rate -= std::min<int64_t>(500, rate / 10);
+    return int(std::max<int64_t>(1, rate));
+  }
+
+  /** HTTP owns policy/mutex; only atomic targets cross into the encoder thread.
+   * An encoder failure disables adaptation for this session, not the connection. */
+  class state_t {
+  public:
+    state_t(int ceiling, int fps, int fec, int audio, std::string epoch) :
+        epoch(std::move(epoch)), policy_(ceiling, fps), fec_(fec), audio_(audio) { budget_kbps.store(policy_.ceiling()); }
+
+    bool feedback(const sample_t &s, uint64_t now_ms) {
+      std::lock_guard lock(mutex_);
+      if (backend.load(std::memory_order_acquire) != 1) return false;
+      const int budget = policy_.update(s, now_ms);
+      budget_kbps.store(budget, std::memory_order_relaxed);
+      target_kbps.store(encoder_kbps(budget, fec_, audio_), std::memory_order_relaxed);
+      return true;
+    }
+
+    const std::string epoch;
+    std::atomic<int> backend {0};  ///< 0: preparing, 1: supports live rate changes, -1: fixed.
+    std::atomic<int> target_kbps {0}, applied_kbps {0}, budget_kbps {0};
+
+  private:
+    std::mutex mutex_;
+    controller_t policy_;
+    int fec_, audio_;
+  };
+}

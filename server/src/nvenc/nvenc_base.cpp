@@ -451,6 +451,10 @@ namespace nvenc {
       BOOST_LOG(info) << "NvEnc: created encoder " << video_format_string << quality_preset_string_from_guid(init_params.presetGUID) << extra;
     }
 
+    // Beam live rate control: retain all initial codec settings verbatim.
+    beam_rate_config = enc_config;
+    beam_rate_init = init_params;
+    beam_rate_init.encodeConfig = &beam_rate_config;
     encoder_state = {};
     fail_guard.disable();
     return true;

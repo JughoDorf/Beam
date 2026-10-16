@@ -242,6 +242,7 @@ void StreamingPreferences::reload()
     beamPip = settings.value(SER_BEAMPIP, false).toBool();
     beamStartAudio = settings.value(SER_BEAMSTARTAUDIO, true).toBool();
     beamClipboard = modeValue(SER_BEAMCLIPBOARD, true, false).toBool();
+    beamAdaptiveNetwork = settings.value("beamAdaptiveNetwork", true).toBool();
     enableHdr = modeValue(SER_HDR, false, false).toBool();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(modeValue(SER_CAPTURESYSKEYS,
                                                                    static_cast<int>(CaptureSysKeysMode::CSK_OFF),
@@ -466,6 +467,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_BEAMSTARTAUDIO, beamStartAudio);
     settings.remove("beamnetworkmode"); // Obsolete optimization profile; never used by transport.
     settings.setValue(modeKey(SER_BEAMCLIPBOARD), beamClipboard);
+    settings.setValue("beamAdaptiveNetwork", beamAdaptiveNetwork);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

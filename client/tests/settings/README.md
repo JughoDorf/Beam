@@ -29,6 +29,9 @@ It also exercises keyboard capture clicks, focus scrolling, a user bitrate
 change, persistence, separate Full/Work profiles and access to the EasyTier
 dialog. These tests do not measure video latency or WAN connectivity.
 
+Network adaptation checks cover its enabled default, explicit disabling,
+persistence and restoration without changing the chosen bitrate or FPS.
+
 BeamPiP checks cover the off default, settings and preconnection switches,
 persistence without changing the main video profile, and the production toolbar
 at widths 640/760/900/1040/1280. Only navigation predicates are stubbed in that

@@ -215,6 +215,7 @@ public:
 
     // Small preview from an authenticated server; an empty result means capture is paused.
     QByteArray beamGetPreview(int appId);
+    QString beamNetworkFeedback(const QString& query);
 
     QVector<NvApp>
     getAppList();

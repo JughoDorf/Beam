@@ -274,6 +274,14 @@ NvHTTP::beamSwitchDisplay(int appId)
     verifyResponseStatus(response);
 }
 
+QString NvHTTP::beamNetworkFeedback(const QString& query)
+{
+    const auto response = openConnectionToString(m_BaseUrlHttps, "beam/network", query, 2000, NVLL_NONE);
+    if (response.size() > 4096) throw GfeHttpResponseException(400, "Invalid network feedback");
+    verifyResponseStatus(response);
+    return response;
+}
+
 void
 NvHTTP::beamSetViewOnly(bool viewOnly)
 {
@@ -652,7 +660,8 @@ NvHTTP::openConnection(QUrl baseUrl,
     // Use fine-grained idle timeouts to avoid calling QNetworkAccessManager::clearAccessCache(),
     // which tears down the NAM's global thread each time. We must not keep persistent connections
     // or GFE will puke.
-    request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, 0);
+    // Only the new Beam feedback worker keeps a connection; legacy GFE requests retain their policy.
+    request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, command == "beam/network" ? 30 : 0);
 #endif
 
     auto sslErrorsConnection = connect(m_Nam, &QNetworkAccessManager::sslErrors, this, &NvHTTP::handleSslErrors);
@@ -695,7 +704,7 @@ NvHTTP::openConnection(QUrl baseUrl,
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
     // If we couldn't use fine-grained connection idle timeouts, kill them all now
-    m_Nam->clearAccessCache();
+    if (command != "beam/network") m_Nam->clearAccessCache();
 #endif
     disconnect(sslErrorsConnection);
 

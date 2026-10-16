@@ -1136,6 +1136,8 @@ namespace rtsp_stream {
     }
 
     config.audio.input_only = session.input_only;
+    // Preserve the user's total budget before the original FEC/audio adjustment.
+    const auto beamConfiguredBitrateKbps = configuredBitrateKbps;
 
     // If the client sent a configured bitrate, we will choose the actual bitrate ourselves
     // by using FEC percentage and audio quality settings. If the calculated bitrate ends up
@@ -1161,6 +1163,14 @@ namespace rtsp_stream {
 
       BOOST_LOG(debug) << "Final adjusted video encoding bitrate is "sv << configuredBitrateKbps << " Kbps"sv;
       config.monitor.bitrate = configuredBitrateKbps;
+    }
+
+    if (beamConfiguredBitrateKbps > 0 && !config.monitor.input_only) {
+      config.monitor.beam_network = std::make_shared<beam::network::state_t>(
+        int(std::min<int64_t>(beamConfiguredBitrateKbps, 1000000)), config.monitor.framerate,
+        config::stream.fec_percentage,
+        (config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * config.audio.channels,
+        crypto::rand_alphabet(32, "0123456789abcdef"));
     }
 
     if (config.monitor.videoFormat == 1 && video::active_hevc_mode == 1) {

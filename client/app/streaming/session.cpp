@@ -214,6 +214,7 @@ void Session::clConnectionStatusUpdate(int connectionStatus)
                 "Connection status update: %d",
                 connectionStatus);
 
+    s_ActiveSession->m_BeamNetwork->poor = connectionStatus == CONN_STATUS_POOR;
     if (!s_ActiveSession->m_Preferences->connectionWarnings) {
         return;
     }
@@ -767,6 +768,8 @@ void Session::beamRecordVideoStats(const VIDEO_STATS& s, int fps, uint32_t rtt, 
     if (s.framesWithHostProcessingLatency) window.hostMeanMs = double(s.totalHostProcessingLatency) / 10.0 / s.framesWithHostProcessingLatency;
     window.hostMaxMs = double(s.maxHostProcessingLatency) / 10.0;
     window.rttMs = rtt; window.rttVarianceMs = variance;
+    m_BeamNetwork->publish(s.receivedFrames, s.networkDroppedFrames,
+                          int(std::min(1000000.0, window.decodeMs * 1000.0)), rtt);
     m_BeamDiagnostics.publish(window, SDL_GetTicks());
 }
 
@@ -1819,6 +1822,7 @@ void Session::beamToggleViewOnly()
 
 Session::~Session()
 {
+    m_BeamNetwork->stop();
     // NB: This may not get destroyed for a long time! Don't put any non-trivial cleanup here.
     // Use Session::exec() or DeferredSessionCleanupTask instead.
 
@@ -2865,6 +2869,7 @@ public:
 // Called in a non-main thread
 bool Session::startConnectionAsync()
 {
+    const unsigned networkStream = m_BeamNetwork->beginStream();
     QElapsedTimer connectionTimer; connectionTimer.start();
     // The UI should have ensured the old game was already quit
     // if we decide to stream a different game.
@@ -3010,6 +3015,8 @@ bool Session::startConnectionAsync()
         return false;
     }
 
+    if (m_Computer->isBeamServer && m_Preferences->beamAdaptiveNetwork)
+        beamStartNetworkFeedback(m_Computer, m_BeamChannel, m_BeamNetwork, networkStream);
     emit connectionStarted();
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Beam: launch and streaming handshake completed in %lld ms", (long long)connectionTimer.elapsed());
     return true;
@@ -3074,6 +3081,7 @@ void Session::start()
 
 void Session::interrupt()
 {
+    m_BeamNetwork->stop();
     // Stop any connection in progress
     LiInterruptConnection();
 
@@ -3772,6 +3780,7 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    m_BeamNetwork->stop();
     // Close only our embedded helper before destroying its native parent window.
     m_BeamPip.reset();
     // Beam: a reconnect for another screen may still be running

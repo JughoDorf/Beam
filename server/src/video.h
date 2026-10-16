@@ -6,6 +6,7 @@
 
 // local includes
 #include "src/beam/encoder_capabilities.h"
+#include "src/beam/network_adaptation.h"
 #include "input.h"
 #include "platform/common.h"
 #include "thread_safe.h"
@@ -51,6 +52,7 @@ namespace video {
     int encodingFramerate; // Requested display framerate
     bool input_only;
     std::shared_ptr<beam::screens::capture_target_t> beam_target;  ///< Optional independent physical monitor.
+    std::shared_ptr<beam::network::state_t> beam_network;  ///< Feedback is opt-in for this session.
   };
 
   /** Independent physical monitors are available only with parallel Windows capture. */
@@ -219,6 +221,32 @@ namespace video {
     virtual void request_normal_frame() = 0;
 
     virtual void invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
+
+    virtual bool network_rate_supported() const { return false; }
+    virtual bool set_network_rate_kbps(int kbps) { return false; }
+
+    void bind_network(const std::shared_ptr<beam::network::state_t> &state, int initial_kbps) {
+      beam_network = state;
+      if (!state) return;
+      state->applied_kbps.store(initial_kbps, std::memory_order_relaxed);
+      int preparing = 0;
+      state->backend.compare_exchange_strong(preparing, network_rate_supported() ? 1 : -1);
+    }
+
+    void apply_network_rate() {
+      if (!beam_network || beam_network->backend.load(std::memory_order_acquire) != 1) return;
+      const int target = beam_network->target_kbps.load(std::memory_order_relaxed);
+      if (target <= 0 || target == beam_network->applied_kbps.load(std::memory_order_relaxed)) return;
+      if (set_network_rate_kbps(target)) {
+        beam_network->applied_kbps.store(target, std::memory_order_relaxed);
+        BOOST_LOG(info) << "Beam: network adaptation, encoder " << target << " Kbps";
+      } else {
+        beam_network->backend.store(-1, std::memory_order_release);
+        BOOST_LOG(warning) << "Beam: live bitrate change unavailable; retaining the current encoder";
+      }
+    }
+
+    std::shared_ptr<beam::network::state_t> beam_network;
   };
 
   // encoders

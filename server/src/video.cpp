@@ -381,6 +381,30 @@ namespace video {
       request_idr_frame();
     }
 
+    bool network_rate_supported() const override {
+      if (!avcodec_ctx || !avcodec_ctx->codec) return false;
+      const std::string_view name = avcodec_ctx->codec->name;
+      return name == "h264_qsv" || name == "hevc_qsv" || name == "av1_qsv";
+    }
+
+    bool set_network_rate_kbps(int kbps) override {
+      if (!network_rate_supported() || kbps < 1 || kbps > 1000000) return false;
+      auto &ctx = *avcodec_ctx;
+      if (!beam_original_rate) beam_original_rate = std::array<int64_t, 5> {
+        ctx.bit_rate, ctx.rc_max_rate, ctx.rc_min_rate, ctx.rc_buffer_size, ctx.rc_initial_buffer_occupancy};
+      const auto &base = *beam_original_rate;
+      if (base[1] <= 0) return false;
+      const int64_t bps = int64_t(kbps) * 1000;
+      ctx.bit_rate = std::max<int64_t>(1, bps - std::max<int64_t>(0, base[1] - base[0]));
+      ctx.rc_max_rate = bps;
+      ctx.rc_min_rate = base[2] > 0 ? bps : 0;
+      ctx.rc_buffer_size = base[3] > 0 ? int(std::max<int64_t>(1, base[3] * bps / base[1])) : 0;
+      ctx.rc_initial_buffer_occupancy = base[4] > 0 ? int(base[4] * bps / base[1]) : 0;
+      return true;  // FFmpeg QSV performs MFXVideoENCODE_Reset on the next frame.
+    }
+
+    std::optional<std::array<int64_t, 5>> beam_original_rate;
+
     avcodec_ctx_t avcodec_ctx;
     std::unique_ptr<platf::avcodec_encode_device_t> device;
 
@@ -422,6 +446,11 @@ namespace video {
       if (!device->nvenc->invalidate_ref_frames(first_frame, last_frame)) {
         force_idr = true;
       }
+    }
+
+    bool network_rate_supported() const override { return device && device->nvenc; }
+    bool set_network_rate_kbps(int kbps) override {
+      return device && device->nvenc && device->nvenc->set_network_bitrate(kbps);
     }
 
     nvenc::nvenc_encoded_frame encode_frame(uint64_t frame_index) {
@@ -1660,6 +1689,7 @@ namespace video {
   }
 
   int encode(int64_t frame_nr, encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+    session.apply_network_rate();
     if (auto avcodec_session = dynamic_cast<avcodec_encode_session_t *>(&session)) {
       return encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp);
     } else if (auto nvenc_session = dynamic_cast<nvenc_encode_session_t *>(&session)) {
@@ -2050,15 +2080,16 @@ namespace video {
   }
 
   std::unique_ptr<encode_session_t> make_encode_session(platf::display_t *disp, const encoder_t &encoder, const config_t &config, int width, int height, std::unique_ptr<platf::encode_device_t> encode_device) {
+    std::unique_ptr<encode_session_t> result;
     if (dynamic_cast<platf::avcodec_encode_device_t *>(encode_device.get())) {
       auto avcodec_encode_device = boost::dynamic_pointer_cast<platf::avcodec_encode_device_t>(std::move(encode_device));
-      return make_avcodec_encode_session(disp, encoder, config, width, height, std::move(avcodec_encode_device));
+      result = make_avcodec_encode_session(disp, encoder, config, width, height, std::move(avcodec_encode_device));
     } else if (dynamic_cast<platf::nvenc_encode_device_t *>(encode_device.get())) {
       auto nvenc_encode_device = boost::dynamic_pointer_cast<platf::nvenc_encode_device_t>(std::move(encode_device));
-      return make_nvenc_encode_session(config, std::move(nvenc_encode_device));
+      result = make_nvenc_encode_session(config, std::move(nvenc_encode_device));
     }
-
-    return nullptr;
+    if (result) result->bind_network(config.beam_network, config.bitrate);
+    return result;
   }
 
   void encode_run(

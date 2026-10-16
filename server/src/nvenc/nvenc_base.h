@@ -69,6 +69,9 @@ namespace nvenc {
      */
     bool invalidate_ref_frames(uint64_t first_frame, uint64_t last_frame);
 
+    /** @brief Change only rate-control values on the encoder owner thread. */
+    bool set_network_bitrate(int kbps);
+
   protected:
     /**
      * @brief Required. Used for loading NvEnc library and setting `nvenc` variable with `NvEncodeAPICreateInstance()`.
@@ -119,6 +122,10 @@ namespace nvenc {
     const NV_ENC_DEVICE_TYPE device_type;
 
     void *encoder = nullptr;
+
+    // Beam live rate control: copies of the original settings, not a new preset.
+    NV_ENC_CONFIG beam_rate_config {};
+    NV_ENC_INITIALIZE_PARAMS beam_rate_init {};
 
     struct {
       uint32_t width = 0;

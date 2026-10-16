@@ -118,6 +118,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     private NvConnection conn;
     private com.limelight.beam.BeamOverlay beamOverlay;
+    private com.limelight.beam.BeamNetworkFeedback beamNetworkFeedback;
     // Beam: the «Звук» switch; decoded audio is skipped while the sound is off.
     private com.limelight.beam.BeamAudioRenderer beamAudio;
     private volatile Intent beamNextSession;
@@ -541,6 +542,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             try { beamApi = new com.limelight.beam.BeamApi(pc, PlatformBinding.getCryptoProvider(this)); }
             catch (IOException e) { LimeLog.warning("Beam session controls unavailable"); }
         }
+        if (beamApi != null && android.preference.PreferenceManager.getDefaultSharedPreferences(
+                com.limelight.beam.BeamProfiles.context(this, beamProfileUuid())).getBoolean("checkbox_beam_adaptive_network", true))
+            beamNetworkFeedback = new com.limelight.beam.BeamNetworkFeedback(beamApi, decoderRenderer.getBeamNetworkStats());
         beamOverlay = new com.limelight.beam.BeamOverlay(this, (FrameLayout) streamView.getParent(), beamApi,
                 getIntent().getBooleanExtra("BeamCanControl", true), getIntent().getBooleanExtra("BeamViewOnly", false),
                 new com.limelight.beam.BeamOverlay.Actions() {
@@ -1087,6 +1091,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     protected void onDestroy() {
+        if (beamNetworkFeedback != null) beamNetworkFeedback.close();
         if (beamOverlay != null) beamOverlay.close();
         super.onDestroy();
 
@@ -2305,6 +2310,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     }
 
     private void stopConnection() {
+        if (beamNetworkFeedback != null) beamNetworkFeedback.close();
         if (connecting || connected) {
             connecting = connected = false;
             updatePipAutoEnter();
@@ -2457,6 +2463,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public void connectionStatusUpdate(final int connectionStatus) {
+        if (beamNetworkFeedback != null) beamNetworkFeedback.setPoor(connectionStatus == MoonBridge.CONN_STATUS_POOR);
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -2496,6 +2503,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                 }
 
                 connected = true;
+                if (beamNetworkFeedback != null) beamNetworkFeedback.start();
                 if (beamOverlay != null) beamOverlay.connected(android.preference.PreferenceManager.getDefaultSharedPreferences(com.limelight.beam.BeamProfiles.context(Game.this, beamProfileUuid())).getBoolean("checkbox_beam_overlay", true));
                 connecting = false;
                 updatePipAutoEnter();

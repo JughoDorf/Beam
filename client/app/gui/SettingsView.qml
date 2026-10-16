@@ -1791,8 +1791,31 @@ Item {
     Component {
         id: networkPage
         Column {
-            property Item firstControl: easyTierButton
+            property Item firstControl: adaptiveNetwork
             spacing: 12
+            BeamSettingsGroup {
+                width: parent.width
+                title: qsTr("Стабильность трансляции")
+                font.pixelSize: 13
+                Column {
+                    anchors.fill: parent
+                    spacing: 8
+                    SettingsCheckBox {
+                        id: adaptiveNetwork
+                        objectName: "adaptiveNetwork"
+                        width: parent.width
+                        text: qsTr("Подстраивать битрейт при перегрузке сети")
+                        font.pixelSize: 13
+                        checked: StreamingPreferences.beamAdaptiveNetwork
+                        onToggled: StreamingPreferences.beamAdaptiveNetwork = checked
+                    }
+                    SettingsLabel {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: qsTr("Выбранный битрейт остаётся верхним пределом. Beam временно снижает нагрузку при потерях и росте задержки, затем возвращает качество. Разрешение и FPS сохраняются. Требуется поддержка сервера и кодировщика.")
+                    }
+                }
+            }
             BeamSettingsGroup {
                 width: parent.width
                 title: qsTr("Beam Connect")

@@ -94,8 +94,62 @@ public final class BeamApi {
 
     public synchronized void close() {
         closed = true;
+        cancelNetworkFeedback();
         for (okhttp3.Call call : calls) call.cancel();
         client.dispatcher().cancelAll(); client.connectionPool().evictAll();
+    }
+
+    public static final class NetworkState {
+        public final boolean ready, supported;
+        public final String epoch;
+        NetworkState(Element root) throws IOException {
+            if (!"root".equals(root.getTagName()) || !"200".equals(root.getAttribute("status_code")))
+                throw new BeamErrors.Status(number(root.getAttribute("status_code")));
+            if (!"1".equals(value(root,"network_version"))) throw new IOException("Network protocol unavailable");
+            ready="1".equals(value(root,"network_ready"));supported="1".equals(value(root,"network_supported"));
+            epoch=value(root,"network_epoch");
+        }
+        private static String value(Element root,String key) {
+            NodeList nodes=root.getElementsByTagName(key);return nodes.getLength()==0?"":nodes.item(0).getTextContent();
+        }
+    }
+    private OkHttpClient networkClient;
+    private final java.util.Set<okhttp3.Call> networkCalls = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    public synchronized void cancelNetworkFeedback() {
+        for (okhttp3.Call call:networkCalls) call.cancel();
+        if (networkClient!=null) networkClient.connectionPool().evictAll();
+        networkClient=null;
+    }
+    public NetworkState networkFeedback(String query) throws Exception {
+        final OkHttpClient dedicated;
+        synchronized(this) {
+            if(closed) throw new IOException("Beam closed");
+            if(networkClient==null) networkClient=requestClient().newBuilder()
+                    .connectionPool(new ConnectionPool(1,30,TimeUnit.SECONDS)).retryOnConnectionFailure(false)
+                    .connectTimeout(1500,TimeUnit.MILLISECONDS).readTimeout(1500,TimeUnit.MILLISECONDS)
+                    .writeTimeout(1500,TimeUnit.MILLISECONDS).callTimeout(2500,TimeUnit.MILLISECONDS).build();
+            dedicated=networkClient;
+        }
+        HttpUrl url=base.newBuilder().addPathSegments("beam/network").encodedQuery(query)
+                .addQueryParameter("uniqueid",pairingId).build();
+        okhttp3.Call call=dedicated.newCall(new Request.Builder().url(url).build());
+        synchronized(this) {
+            if(closed) throw new IOException("Beam closed");
+            calls.add(call);networkCalls.add(call);
+        }
+        try(Response response=call.execute()) {
+            if(!response.isSuccessful()) throw new BeamErrors.Status(response.code());
+            if(response.body()==null || response.body().contentLength()>4096) throw new IOException("Invalid network response");
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[512];int count;
+            while((count=response.body().byteStream().read(buffer))!=-1) {
+                if(bytes.size()+count>4096) throw new IOException("Invalid network response");bytes.write(buffer,0,count);
+            }
+            return new NetworkState(document(bytes.toString("UTF-8")).getDocumentElement());
+        } catch(IOException e) {
+            // Reconnect with a fresh TLS context, preserving the Pixel/mTLS fix.
+            synchronized(this) { if(networkClient==dedicated) { dedicated.connectionPool().evictAll();networkClient=null; } }
+            throw e;
+        } finally {calls.remove(call);networkCalls.remove(call);}
     }
 
     private OkHttpClient requestClient() throws IOException {

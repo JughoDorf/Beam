@@ -169,6 +169,7 @@ public:
     Q_PROPERTY(bool beamPip MEMBER beamPip NOTIFY beamPipChanged)
     Q_PROPERTY(bool beamStartAudio MEMBER beamStartAudio NOTIFY beamStartAudioChanged)
     Q_PROPERTY(bool beamClipboard MEMBER beamClipboard NOTIFY beamClipboardChanged)
+    Q_PROPERTY(bool beamAdaptiveNetwork MEMBER beamAdaptiveNetwork NOTIFY beamAdaptiveNetworkChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
     // Beam: the mode whose settings are in use; changing it saves the settings of the
@@ -214,6 +215,7 @@ public:
     bool beamStartAudio;
     bool beamViewOnly; // Beam: watch without sending any input
     bool beamClipboard; // Beam: text copied here can be pasted on the host and back
+    bool beamAdaptiveNetwork;
     int packetSize;
     AudioConfig audioConfig;
     VideoCodecConfig videoCodecConfig;
@@ -269,6 +271,7 @@ signals:
     void beamPipChanged();
     void beamStartAudioChanged();
     void beamClipboardChanged();
+    void beamAdaptiveNetworkChanged();
     void languageChanged();
     void rendererSelectionChanged();
     void beamModeChanged();

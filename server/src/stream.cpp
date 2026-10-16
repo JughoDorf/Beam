@@ -2291,6 +2291,10 @@ namespace stream {
       return 0;
     }
 
+    std::shared_ptr<beam::network::state_t> network_state(const session_t &session) {
+      return session.config.monitor.beam_network;
+    }
+
     std::shared_ptr<session_t> alloc(config_t &config, rtsp_stream::launch_session_t &launch_session) {
       auto session = std::make_shared<session_t>();
 

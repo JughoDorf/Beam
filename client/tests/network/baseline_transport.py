@@ -37,8 +37,18 @@ for entry in pipeline['files']:
         assert source.count(include)==1 and source.count(dispatch)==1
         source=source.replace(include,'').replace(dispatch,
             '    std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size) override {')
+    if entry['path']=='server/src/nvenc/nvenc_base.cpp':
+        # Only cache the existing initialization, after successful encoder creation.
+        cache='    // Beam live rate control: retain all initial codec settings verbatim.\n    beam_rate_config = enc_config;\n    beam_rate_init = init_params;\n    beam_rate_init.encodeConfig = &beam_rate_config;\n'
+        assert source.count(cache)==1
+        source=source.replace(cache,'')
+    if entry['path']=='server/src/nvenc/nvenc_base.h':
+        declaration='    /** @brief Change only rate-control values on the encoder owner thread. */\n    bool set_network_bitrate(int kbps);\n\n'
+        storage='    // Beam live rate control: copies of the original settings, not a new preset.\n    NV_ENC_CONFIG beam_rate_config {};\n    NV_ENC_INITIALIZE_PARAMS beam_rate_init {};\n\n'
+        assert source.count(declaration)==1 and source.count(storage)==1
+        source=source.replace(declaration,'').replace(storage,'')
     assert digest(source)==entry['sha256'],entry['path']
-print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'original implementations; optional audio dispatch and read-only stats observer verified separately')
+print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'original implementations; exact optional audio dispatch, stats observer and NVENC configuration cache verified separately')
 for entry in pipeline['regions']:
     text=(C.parent/entry['path']).read_text(encoding='utf-8')
     a=-1

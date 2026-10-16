@@ -30,6 +30,11 @@ public class BeamApiTest {
     private final String password = "Пароль🔑 & +";
     private boolean authenticated, wrongCertificate, hugePreview;
     private int accepted;
+    private final java.util.concurrent.atomic.AtomicInteger connections=new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.List<String> networkQueries=new java.util.concurrent.CopyOnWriteArrayList<>();
+    private volatile boolean oversizedNetwork, holdNetwork;
+    private volatile int networkStatus;
+    private static final String EPOCH="0123456789abcdef0123456789abcdef";
     private String clipboard = "Текст\r\nBeam", view;
     private int failureStatus, xmlFailureStatus;
     private java.util.concurrent.CountDownLatch arrived, release;
@@ -87,6 +92,17 @@ public class BeamApiTest {
             reply(exchange,"<root status_code=\"200\"><App><ID>100</ID><AppTitle>Экран &amp; 1</AppTitle><BeamWidth>1920</BeamWidth><BeamHeight>1080</BeamHeight><BeamRefresh>240</BeamRefresh><BeamPrimary>1</BeamPrimary></App><App><ID>101</ID><AppTitle>Виртуальный</AppTitle><BeamVirtual>1</BeamVirtual></App><App><ID>102</ID><BeamAll>1</BeamAll></App></root>",200);
         } else if("/beam/mode".equals(path)) { assertTrue(authenticated); view=args.get("view"); reply(exchange,"<root status_code=\"200\"/>",200); }
         else if("/actions/clipboard".equals(path)) { assertTrue(authenticated); if("POST".equals(exchange.getRequestMethod())) clipboard=new String(exchange.body,StandardCharsets.UTF_8); reply(exchange,clipboard,200); }
+        else if("/beam/network".equals(path)) {
+            assertTrue(authenticated);assertNotNull(args.get("uniqueid"));networkQueries.add(query);
+            if(holdNetwork) { arrived.countDown();release.await(5,java.util.concurrent.TimeUnit.SECONDS); }
+            if(networkStatus!=0) { reply(exchange,"private payload",networkStatus);return; }
+            if(oversizedNetwork) { reply(exchange,new String(new char[4097]),200);return; }
+            byte[] bytes=("<root status_code=\"200\"><network_version>1</network_version><network_ready>1</network_ready>"+
+                "<network_supported>1</network_supported><network_epoch>"+EPOCH+"</network_epoch></root>").getBytes(StandardCharsets.UTF_8);
+            exchange.connection.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+bytes.length+
+                "\r\nConnection: keep-alive\r\nContent-Type: text/xml\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            exchange.getResponseBody().write(bytes);exchange.getResponseBody().flush();
+        }
         else if("/beam/preview".equals(path)) {
             char[] large=new char[128*1024+1]; Arrays.fill(large,'x');
             reply(exchange,hugePreview ? new String(large) : "invalid JPEG",200);
@@ -132,15 +148,40 @@ public class BeamApiTest {
             try { api.serverInfo(); fail(); } catch (IOException expected) {}
         } finally { release.countDown(); worker.shutdownNow(); }
     }
+    @Test public void networkFeedbackIsPinnedBoundedAndKeepsTlsConnection() throws Exception {
+        api.login("пользователь + &",password.toCharArray());int before=connections.get();
+        BeamApi.NetworkState state=api.networkFeedback("hello=1");
+        assertTrue(state.ready && state.supported);assertEquals(EPOCH,state.epoch);
+        for(int i=0;i<3;i++) api.networkFeedback("epoch="+EPOCH+"&rtt=10&frames=60&lost=0&decode_us=1000&poor=0");
+        assertEquals(before+1,connections.get());assertEquals(4,networkQueries.size());
+        assertTrue(networkQueries.get(0).contains("hello=1"));
+        oversizedNetwork=true;
+        try { api.networkFeedback("hello=1");fail(); } catch(IOException expected) {}
+        oversizedNetwork=false;networkStatus=409;
+        try { api.networkFeedback("hello=1");fail(); } catch(BeamErrors.Status expected) {assertEquals(409,expected.code);}
+        networkStatus=0;assertTrue(api.networkFeedback("hello=1").supported);
+    }
+    @Test public void networkCancellationLeavesOverlayApiUsable() throws Exception {
+        api.login("пользователь + &",password.toCharArray());
+        arrived=new java.util.concurrent.CountDownLatch(1);release=new java.util.concurrent.CountDownLatch(1);holdNetwork=true;
+        java.util.concurrent.ExecutorService worker=java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            java.util.concurrent.Future<Boolean> request=worker.submit(() -> {try {api.networkFeedback("hello=1");return false;}catch(Exception expected){return true;}});
+            assertTrue(arrived.await(3,java.util.concurrent.TimeUnit.SECONDS));api.cancelNetworkFeedback();
+            assertTrue(request.get(2,java.util.concurrent.TimeUnit.SECONDS));
+            holdNetwork=false;release.countDown();assertEquals(2,api.screens().size());
+        } finally {release.countDown();worker.shutdownNow();}
+    }
     private final class TestServer {
         final SSLServerSocket socket;
         TestServer(SSLContext tls) throws Exception { socket=(SSLServerSocket)tls.getServerSocketFactory().createServerSocket(0,16,java.net.InetAddress.getByName("127.0.0.1")); socket.setNeedClientAuth(true); }
         void start() {
             Thread thread=new Thread(() -> {
                 while(!socket.isClosed()) try {
-                    SSLSocket connection=(SSLSocket)socket.accept(); connection.setSoTimeout(15000);
+                    SSLSocket connection=(SSLSocket)socket.accept(); connections.incrementAndGet();connection.setSoTimeout(15000);
                     Thread request=new Thread(() -> {
-                        try(connection) { handle(new TestExchange(connection)); }
+                        try(connection) { while(!connection.isClosed()) handle(new TestExchange(connection)); }
+                        catch(java.io.EOFException expected) { /* Keep-alive peer closed normally. */ }
                         catch(Throwable error) { if(!socket.isClosed()) error.printStackTrace(); }
                     }); request.setDaemon(true); request.start();
                     Thread watchdog=new Thread(() -> {

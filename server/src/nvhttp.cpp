@@ -2336,6 +2336,57 @@ namespace nvhttp {
   /**
    * @brief Beam: turn control on or off for this device's stream (`view=0|1`).
    */
+  /** Bounded mTLS feedback for exactly one owned stream. No device-wide setting. */
+  void beam_network(resp_https_t response, req_https_t request) {
+    if (request->query_string.size() > 2048) { beam_reply(response, 400); return; }
+    const auto cert = get_verified_cert(request);
+    const auto args = request->parse_query_string();
+    const auto channel = get_arg(args, "beamchannel", "");
+    std::shared_ptr<stream::session_t> session;
+    for (const auto &candidate : rtsp_stream::find_sessions(cert->uuid)) {
+      if (!stream::session::channel_match(*candidate, channel)) continue;
+      if (session) { beam_reply(response, 409, "Неоднозначный сеанс"); return; }
+      session = candidate;
+    }
+    const auto state = session ? stream::session::network_state(*session) : nullptr;
+    if (!state) { beam_reply(response, 409, "Нет видеосеанса"); return; }
+    if (get_arg(args, "hello", "") != "1") {
+      if (get_arg(args, "epoch", "") != state->epoch) { beam_reply(response, 409, "Сеанс изменился"); return; }
+      auto integer = [&](const char *key, int maximum, int &out) {
+        const auto value = get_arg(args, key, "");
+        if (value.empty() || value.size() > 9) return false;
+        int64_t result = 0;
+        for (const char c : value) {
+          if (c < '0' || c > '9') return false;
+          result = result * 10 + c - '0';
+          if (result > maximum) return false;
+        }
+        out = int(result); return true;
+      };
+      beam::network::sample_t sample;
+      int poor = 0;
+      if (!integer("rtt", 10000, sample.rtt_ms) || !integer("frames", 100000, sample.received_frames) ||
+          !integer("lost", 100000, sample.lost_frames) || !integer("decode_us", 1000000, sample.decode_us) ||
+          !integer("poor", 1, poor)) { beam_reply(response, 400); return; }
+      sample.poor = poor != 0;
+      const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+      state->feedback(sample, uint64_t(now));
+    }
+    pt::ptree tree;
+    tree.put("root.<xmlattr>.status_code", 200);
+    const int backend = state->backend.load(std::memory_order_acquire);
+    tree.put("root.network_version", 1);
+    tree.put("root.network_active", state->target_kbps.load(std::memory_order_relaxed) > 0 ? 1 : 0);
+    tree.put("root.network_ready", backend != 0 ? 1 : 0);
+    tree.put("root.network_supported", backend == 1 ? 1 : 0);
+    tree.put("root.network_epoch", state->epoch);
+    tree.put("root.network_budget_kbps", state->budget_kbps.load(std::memory_order_relaxed));
+    tree.put("root.network_video_kbps", state->applied_kbps.load(std::memory_order_relaxed));
+    std::ostringstream data; pt::write_xml(data, tree);
+    response->write(data.str());
+    // Keep this authenticated connection alive; telemetry must not force a TLS handshake each second.
+  }
+
   void beam_mode(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
@@ -2663,6 +2714,7 @@ namespace nvhttp {
     https_server.resource["^/actions/clipboard$"]["POST"] = beam_paired_only(setClipboard);
     https_server.resource["^/beam/switch$"]["GET"] = beam_paired_only(beam_switch);
     https_server.resource["^/beam/mode$"]["GET"] = beam_paired_only(beam_mode);
+    https_server.resource["^/beam/network$"]["GET"] = beam_paired_only(beam_network);
     https_server.resource["^/beam/logout$"]["GET"] = beam_paired_only(beam_logout);
     https_server.resource["^/beam/preview$"]["GET"] = beam_paired_only(beam_preview);
 

@@ -61,6 +61,8 @@ namespace stream {
     crypto::PERM permissions(const session_t &session);
     /** @brief Change the client's view-only choice without changing the account's rights. */
     void set_view_only(session_t &session, bool view, crypto::PERM account_permissions);
+    /** @brief Stream-owned network feedback; never returns another device's session. */
+    std::shared_ptr<beam::network::state_t> network_state(const session_t &session);
     bool update_device_info(session_t& session, const std::string& name, const crypto::PERM& newPerm);
     int start(session_t &session, const std::string &addr_string);
     void stop(session_t &session);

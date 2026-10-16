@@ -25,6 +25,7 @@
 #include "pipswap.h"
 #include "pipmode.h"
 #include "beamdiagnosticreport.h"
+#include "beamnetworkfeedback.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -379,6 +380,7 @@ private:
     uint32_t m_BeamPipChildSerial = 0;
     Uint32 m_BeamPipFullscreenFlag = 0;
     QString m_BeamChannel;
+    const std::shared_ptr<BeamNetworkTelemetry> m_BeamNetwork = std::make_shared<BeamNetworkTelemetry>();
     bool m_BeamStretch = false; // Immutable while the renderer/input threads run.
     bool m_BeamLauncherHidden = false;
     int m_BeamBarScrollRow = 0;

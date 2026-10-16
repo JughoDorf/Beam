@@ -199,6 +199,7 @@ SOURCES += \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
     streaming/beamdiagnosticreport.cpp \
+    streaming/beamnetworkfeedback.cpp \
     streaming/beambar.cpp \
     streaming/pipwindow.cpp \
     streaming/beamdecodercachestore.cpp \
@@ -245,6 +246,7 @@ HEADERS += \
     streaming/session.h \
     streaming/beamdiagnostics.h \
     streaming/beamdiagnosticreport.h \
+    streaming/beamnetworkfeedback.h \
     streaming/beambar.h \
     streaming/pipwindow.h \
     streaming/beamdecodercache.h \

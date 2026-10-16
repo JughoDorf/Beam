@@ -149,6 +149,7 @@ int main(int argc, char** argv) {
     auto prefs = StreamingPreferences::get(&engine);
     qmlRegisterSingletonInstance("StreamingPreferences", 1, 0, "StreamingPreferences", prefs);
     require(!prefs->beamPip, "BeamPiP defaults off in a fresh profile");
+    require(prefs->beamAdaptiveNetwork, "network adaptation defaults on in a fresh profile");
     prefs->setBeamMode(StreamingPreferences::BM_FULL);
     prefs->fps = 120; prefs->width = 1920; prefs->height = 1080;
     prefs->bitrateKbps = 37000; prefs->autoAdjustBitrate = true;
@@ -251,6 +252,15 @@ int main(int argc, char** argv) {
     prefs->save(); prefs->reload();
     require(prefs->fps == 120 && prefs->bitrateKbps == 42000 && prefs->enableHdr && prefs->framePacing, "video settings persist");
     QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 4)); QTest::qWait(150);
+    auto adaptation = window->findChild<QQuickItem*>("adaptiveNetwork");
+    require(adaptation && adaptation->property("checked").toBool(), "network control reflects the stored default");
+    click(window, adaptation);
+    require(!prefs->beamAdaptiveNetwork, "network adaptation can be disabled");
+    prefs->save(); prefs->beamAdaptiveNetwork = true; prefs->reload();
+    require(!prefs->beamAdaptiveNetwork && prefs->fps == 120 && prefs->bitrateKbps == 42000,
+            "network choice persists without overwriting video settings");
+    click(window, adaptation);
+    require(prefs->beamAdaptiveNetwork, "network adaptation can be restored");
     auto dialog = window->findChild<QObject*>("easyTierDialog");
     require(dialog && QMetaObject::invokeMethod(dialog, "open"), "EasyTier dialog remains accessible");
     QTest::qWait(150);

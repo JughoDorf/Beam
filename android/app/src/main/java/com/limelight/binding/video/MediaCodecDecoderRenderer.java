@@ -38,6 +38,10 @@ import android.view.Choreographer;
 import android.view.SurfaceHolder;
 
 public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements Choreographer.FrameCallback {
+    // Beam read-only network observer; no decoding, queue or rendering changes.
+    private final com.limelight.beam.BeamNetworkStats beamNetworkStats = new com.limelight.beam.BeamNetworkStats();
+    public com.limelight.beam.BeamNetworkStats getBeamNetworkStats() { return beamNetworkStats; }
+
 
     private static final boolean USE_FRAME_RENDER_TIME = false;
     private static final boolean FRAME_RENDER_TIME_ONLY = USE_FRAME_RENDER_TIME && false;
@@ -1372,6 +1376,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
         // Flip stats windows roughly every second
         if (SystemClock.uptimeMillis() >= activeWindowVideoStats.measurementStartTimestamp + 1000) {
+            // Beam read-only network observer: publish once at the original stats boundary.
+            if (beamNetworkStats.enabled) beamNetworkStats.publish(activeWindowVideoStats.totalFramesReceived,
+                    activeWindowVideoStats.framesLost, activeWindowVideoStats.decoderTimeMs,
+                    MoonBridge.getEstimatedRttInfo(), SystemClock.uptimeMillis());
             if (prefs.enablePerfOverlay) {
                 VideoStats lastTwo = new VideoStats();
                 lastTwo.add(lastWindowVideoStats);
