@@ -20,7 +20,7 @@ SetCompressorDictSize 32
 RequestExecutionLevel admin
 
 !ifndef VERSION
-  !define VERSION "2.2.3"
+  !define VERSION "2.2.4"
 !endif
 !ifndef STAGE
   !error "STAGE must point at the staging folder"
