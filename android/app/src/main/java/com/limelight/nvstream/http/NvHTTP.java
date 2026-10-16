@@ -382,6 +382,8 @@ public class NvHTTP {
 
         details.beamServer = "1".equals(getXmlString(serverInfo, "BeamServer", false));
         details.beamCanControl = "1".equals(getXmlString(serverInfo, "BeamControl", false));
+        String beamGamepad = getXmlString(serverInfo, "BeamGamepad", false);
+        details.beamCanGamepad = beamGamepad == null ? details.beamCanControl : "1".equals(beamGamepad);
         details.beamUser = getXmlString(serverInfo, "BeamUser", false);
         String sessions = getXmlString(serverInfo, "BeamActiveSessions", false);
         try { details.beamActiveSessions = sessions == null ? 0 : Integer.parseInt(sessions); } catch (NumberFormatException ignored) {}

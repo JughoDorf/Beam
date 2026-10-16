@@ -40,7 +40,7 @@
             <span v-if="!user.enabled" class="badge text-bg-secondary ms-2">отключён</span>
             <span v-if="user.silent" class="badge beam-soft ms-2" title="Без уведомлений о сопряжении, подключении и отключении">тихий</span>
           </td>
-          <td data-label="Права">{{ user.control ? 'Управление' : 'Только просмотр' }}</td>
+          <td data-label="Права">{{ rightsText(user) }}</td>
           <td data-label="Экраны">{{ screensText(user) }}</td>
           <td data-label="Устройств">{{ user.devices }}</td>
           <td class="text-end">
@@ -77,14 +77,18 @@
       </div>
 
       <div class="mb-3">
-        <div class="form-check">
-          <input class="form-check-input" type="radio" id="rightControl" :value="true" v-model="form.control">
-          <label class="form-check-label" for="rightControl">Управление — клавиатура, мышь, геймпад, общий буфер обмена, виртуальный экран</label>
+        <div class="form-label">Права управления</div>
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" id="rightControl" v-model="form.control">
+          <label class="form-check-label" for="rightControl">Клавиатура и мышь</label>
+          <div class="form-text">Также разрешает сенсорный ввод, перо, общий буфер обмена и виртуальный экран.</div>
         </div>
-        <div class="form-check">
-          <input class="form-check-input" type="radio" id="rightView" :value="false" v-model="form.control">
-          <label class="form-check-label" for="rightView">Только просмотр</label>
+        <div class="form-check form-switch mt-2">
+          <input class="form-check-input" type="checkbox" id="rightGamepad" v-model="form.gamepad">
+          <label class="form-check-label" for="rightGamepad">Геймпад</label>
+          <div class="form-text">Работает независимо от клавиатуры и мыши, в том числе в режиме просмотра. Эмуляция мыши и клавиатуры с геймпада не разрешается.</div>
         </div>
+        <div class="form-text mt-2" v-if="!form.control && !form.gamepad">Только просмотр: никакой ввод не передаётся.</div>
       </div>
 
       <div class="mb-3">
@@ -164,6 +168,12 @@
           })
           .catch(() => { this.error = "Не удалось загрузить список пользователей"; });
       },
+      rightsText(user) {
+        const rights = [];
+        if (user.control) rights.push("Клавиатура и мышь");
+        if (user.gamepad ?? user.control) rights.push("Геймпад");
+        return rights.length ? rights.join(" · ") : "Только просмотр";
+      },
       screensText(user) {
         if (!user.displays || user.displays.length === 0) {
           return user.control ? "Все и виртуальный" : "Все";
@@ -174,7 +184,7 @@
       create() {
         this.saved = null;
         this.error = null;
-        this.form = { old_name: "", name: "", password: "", control: true, allScreens: true, displays: [], enabled: true, silent: false };
+        this.form = { old_name: "", name: "", password: "", control: true, gamepad: true, allScreens: true, displays: [], enabled: true, silent: false };
       },
       edit(user) {
         this.saved = null;
@@ -184,6 +194,7 @@
           name: user.name,
           password: "",
           control: user.control,
+          gamepad: user.gamepad ?? user.control,
           allScreens: !user.displays || user.displays.length === 0,
           displays: [...(user.displays || [])],
           enabled: user.enabled,
@@ -203,6 +214,7 @@
           name: this.form.name,
           password: this.form.password,
           control: this.form.control,
+          gamepad: this.form.gamepad,
           displays: this.form.allScreens ? [] : this.form.displays,
           enabled: this.form.enabled,
           silent: this.form.silent,

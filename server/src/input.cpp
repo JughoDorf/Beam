@@ -1644,6 +1644,31 @@ namespace input {
     task_pool.push(passthrough_next_message, input);
   }
 
+  void reset_gamepads(std::shared_ptr<input_t> &input) {
+    // The input task pool has one worker. Release only this session's controllers,
+    // after already running input, so revoked buttons/sticks cannot stay pressed.
+    task_pool.push([input]() {
+      {
+        std::lock_guard<std::mutex> lock(input->input_queue_lock);
+        std::erase_if(input->input_queue, [](const auto &entry) {
+          if (entry.size() < sizeof(NV_INPUT_HEADER)) return false;
+          const auto magic = util::endian::little(((const NV_INPUT_HEADER *)entry.data())->magic);
+          return magic == MULTI_CONTROLLER_MAGIC_GEN5 || magic == SS_CONTROLLER_ARRIVAL_MAGIC ||
+                 magic == SS_CONTROLLER_TOUCH_MAGIC || magic == SS_CONTROLLER_MOTION_MAGIC ||
+                 magic == SS_CONTROLLER_BATTERY_MAGIC;
+        });
+      }
+      for (auto &gamepad : input->gamepads) {
+        task_pool.cancel(gamepad.back_timeout_id);
+        gamepad.back_timeout_id = nullptr;
+        if (gamepad.id >= 0) free_gamepad(platf_input, gamepad.id);
+        gamepad.id = -1;
+        gamepad.gamepad_state = {};
+        gamepad.back_button_state = button_state_e::NONE;
+      }
+    });
+  }
+
   void reset(std::shared_ptr<input_t> &input) {
     task_pool.cancel(key_press_repeat_id);
     task_pool.cancel(input->mouse_left_button_timeout);

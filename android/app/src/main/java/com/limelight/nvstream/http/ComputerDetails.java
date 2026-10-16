@@ -76,7 +76,7 @@ public class ComputerDetails {
     public int runningGameId;
     public String rawAppList;
     public boolean nvidiaServer;
-    public boolean beamServer, beamCanControl;
+    public boolean beamServer, beamCanControl, beamCanGamepad;
     public String beamUser;
     public int beamActiveSessions;
     public long beamResponseMs = -1;
@@ -149,7 +149,7 @@ public class ComputerDetails {
         this.pairState = details.pairState;
         this.runningGameId = details.runningGameId;
         this.nvidiaServer = details.nvidiaServer;
-        this.beamServer = details.beamServer; this.beamCanControl = details.beamCanControl;
+        this.beamServer = details.beamServer; this.beamCanControl = details.beamCanControl; this.beamCanGamepad = details.beamCanGamepad;
         this.beamUser = details.beamUser; this.beamActiveSessions = details.beamActiveSessions;
         this.beamResponseMs = details.beamResponseMs;
         this.rawAppList = details.rawAppList;

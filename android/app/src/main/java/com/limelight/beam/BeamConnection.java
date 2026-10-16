@@ -16,6 +16,7 @@ import java.util.Set;
 /** Input-only wrapper. Video, audio, networking and decoder calls remain inherited. */
 public final class BeamConnection extends NvConnection {
     private boolean blocked;
+    private boolean gamepadBlocked = true;
     private final Set<Short> keys = new HashSet<>();
     private final Set<Byte> buttons = new HashSet<>();
     private final Map<Short, Short> controllers = new HashMap<>();
@@ -29,13 +30,25 @@ public final class BeamConnection extends NvConnection {
         if (value && !blocked) {
             for (short key : keys) super.sendKeyboardInput(key, KeyboardPacket.KEY_UP, (byte) 0, (byte) 0);
             for (byte button : buttons) super.sendMouseButtonUp(button);
-            for (Map.Entry<Short, Short> controller : controllers.entrySet()) super.sendControllerInput(controller.getKey(), controller.getValue(), 0, (byte)0, (byte)0, (short)0, (short)0, (short)0, (short)0);
             if (touched) super.sendTouchEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0, 0, 0, 0, 0, 0, (short)0);
             if (penned) super.sendPenEvent(MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, (byte)0, (byte)0, 0, 0, 0, 0, 0, (short)0, (byte)0);
-            for (byte controller : controllerTouches) super.sendControllerTouchEvent(controller, MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0, 0, 0, 0);
-            keys.clear(); buttons.clear(); controllers.clear(); controllerTouches.clear(); touched = penned = false;
+            keys.clear(); buttons.clear(); touched = penned = false;
         }
         blocked = value;
+    }
+    public synchronized void blockGamepad(boolean value) {
+        if (value && !gamepadBlocked) {
+            for (Map.Entry<Short, Short> controller : controllers.entrySet()) super.sendControllerInput(controller.getKey(), controller.getValue(), 0, (byte)0, (byte)0, (short)0, (short)0, (short)0, (short)0);
+            for (byte controller : controllerTouches) super.sendControllerTouchEvent(controller, MoonBridge.LI_TOUCH_EVENT_CANCEL_ALL, 0, 0, 0, 0);
+            controllers.clear(); controllerTouches.clear();
+        }
+        gamepadBlocked = value;
+    }
+    @Override public synchronized int sendControllerArrivalEvent(byte number, short mask, byte type, int flags, short capabilities) {
+        return gamepadBlocked ? 0 : super.sendControllerArrivalEvent(number,mask,type,flags,capabilities);
+    }
+    @Override public synchronized void sendControllerBatteryEvent(byte number, byte state, byte percentage) {
+        if (!gamepadBlocked) super.sendControllerBatteryEvent(number,state,percentage);
     }
     @Override public synchronized void sendMouseMove(short x, short y) { if (!blocked) super.sendMouseMove(x,y); }
     @Override public synchronized void sendMousePosition(short x, short y, short w, short h) { if (!blocked) super.sendMousePosition(x,y,w,h); }
@@ -46,7 +59,7 @@ public final class BeamConnection extends NvConnection {
         if (!blocked) { if (direction == KeyboardPacket.KEY_DOWN) keys.add(key); else keys.remove(key); super.sendKeyboardInput(key,direction,modifier,flags); }
     }
     @Override public synchronized void sendControllerInput(short number, short mask, int flags, byte lt, byte rt, short lx, short ly, short rx, short ry) {
-        if (!blocked) { controllers.put(number, mask); super.sendControllerInput(number,mask,flags,lt,rt,lx,ly,rx,ry); }
+        if (!gamepadBlocked) { controllers.put(number, mask); super.sendControllerInput(number,mask,flags,lt,rt,lx,ly,rx,ry); }
     }
     @Override public synchronized void sendMouseScroll(byte amount) { if (!blocked) super.sendMouseScroll(amount); }
     @Override public synchronized void sendMouseHScroll(byte amount) { if (!blocked) super.sendMouseHScroll(amount); }
@@ -60,9 +73,9 @@ public final class BeamConnection extends NvConnection {
         if (blocked) return 0; penned = true; return super.sendPenEvent(type,tool,buttons,x,y,p,major,minor,rotation,tilt);
     }
     @Override public synchronized int sendControllerTouchEvent(byte controller,byte type,int id,float x,float y,float pressure) {
-        if (blocked) return 0; controllerTouches.add(controller); return super.sendControllerTouchEvent(controller,type,id,x,y,pressure);
+        if (gamepadBlocked) return 0; controllerTouches.add(controller); return super.sendControllerTouchEvent(controller,type,id,x,y,pressure);
     }
     @Override public synchronized int sendControllerMotionEvent(byte controller,byte type,float x,float y,float z) {
-        return blocked ? 0 : super.sendControllerMotionEvent(controller,type,x,y,z);
+        return gamepadBlocked ? 0 : super.sendControllerMotionEvent(controller,type,x,y,z);
     }
 }

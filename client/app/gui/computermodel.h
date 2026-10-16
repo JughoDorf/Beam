@@ -20,6 +20,7 @@ class ComputerModel : public QAbstractListModel
         BeamServerRole,
         BeamUserRole,
         BeamControlRole,
+        BeamGamepadRole,
         BeamAddressRole,
         BeamPingRole,
         BeamPreviewRole,

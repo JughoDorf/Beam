@@ -40,7 +40,7 @@ import java.util.concurrent.Executors;
  */
 public final class BeamOverlay {
     public interface Actions {
-        void inputBlocked(boolean blocked);
+        void inputBlocked(boolean blocked, boolean gamepadBlocked);
         void menuCapture(boolean open);
         void statistics();
         void stretch();
@@ -90,7 +90,7 @@ public final class BeamOverlay {
         android.content.SharedPreferences prefs = BeamProfiles.preferences(activity, profileUuid);
         int size = option(prefs.getString("beam_overlay_size", "48"), 48, 40, 80);
         opacity = option(prefs.getString("beam_overlay_opacity", "55"), 55, 35, 90) / 100f;
-        policy = new BeamSessionPolicy(canControl, viewOnly);
+        policy = new BeamSessionPolicy(canControl, viewOnly, activity.getIntent().getBooleanExtra("BeamCanGamepad", canControl));
         button = new ImageButton(activity);
         button.setImageDrawable(logo()); button.setScaleType(ImageView.ScaleType.FIT_CENTER);
         button.setContentDescription(activity.getString(R.string.beam_overlay));
@@ -162,8 +162,9 @@ public final class BeamOverlay {
                 prefs.getFloat("overlayY" + orientation(), prefs.getFloat("overlayY", .06f)) * (parent.getHeight() - button.getHeight()));
     }
     public void connected(boolean enabled) { if (closed) return; active = true; if (enabled) button.setVisibility(View.VISIBLE); restorePosition(); updateGate(); }
-    private void updateGate() { actions.inputBlocked(policy.blocked()); }
+    private void updateGate() { actions.inputBlocked(policy.blocked(), policy.gamepadBlocked()); }
     public boolean blocked() { return policy.blocked(); }
+    public boolean gamepadBlocked() { return policy.gamepadBlocked(); }
     public boolean viewOnly() { return policy.viewOnly(); }
     public boolean isMenuOpen() { return dialog != null; }
 

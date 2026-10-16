@@ -450,7 +450,7 @@ GridView {
                 Label {
                     width: parent.width
                     visible: model.online && model.paired
-                    text: (model.beamControl ? qsTr("Управление") : qsTr("Только просмотр")) + "  ·  " + qsTr("Экранов: %1").arg(model.beamScreenCount)
+                    text: (model.beamControl ? qsTr("Клавиатура и мышь") : (model.beamGamepad ? qsTr("Просмотр + геймпад") : qsTr("Только просмотр"))) + "  ·  " + qsTr("Экранов: %1").arg(model.beamScreenCount)
                           + (pcCard.targetScreen.refresh > 0 ? "  ·  " + pcCard.targetScreen.refresh + qsTr(" Гц") : "")
                     color: beamStyle.textSecondary
                     font.pixelSize: 11

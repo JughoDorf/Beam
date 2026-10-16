@@ -544,7 +544,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         beamOverlay = new com.limelight.beam.BeamOverlay(this, (FrameLayout) streamView.getParent(), beamApi,
                 getIntent().getBooleanExtra("BeamCanControl", true), getIntent().getBooleanExtra("BeamViewOnly", false),
                 new com.limelight.beam.BeamOverlay.Actions() {
-                    public void inputBlocked(boolean blocked) { ((com.limelight.beam.BeamConnection)conn).blockInput(blocked); }
+                    public void inputBlocked(boolean blocked, boolean gamepadBlocked) { ((com.limelight.beam.BeamConnection)conn).blockInput(blocked); ((com.limelight.beam.BeamConnection)conn).blockGamepad(gamepadBlocked); }
                     public void menuCapture(boolean open) { setInputGrabState(!open && connected && !isFinishing() && !beamOverlay.blocked()); if (!open) streamView.requestFocus(); }
                     public void statistics() { prefConfig.enablePerfOverlay = !prefConfig.enablePerfOverlay; performanceOverlayView.setVisibility(prefConfig.enablePerfOverlay ? View.VISIBLE : View.GONE); }
                     public void stretch() {
@@ -1394,7 +1394,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyDown(KeyEvent event) {
-        if (beamOverlay != null && beamOverlay.blocked()) return false;
+        if (beamOverlay != null && beamOverlay.blocked()) {
+            return connected && !isFinishing() && !beamOverlay.gamepadBlocked() && ControllerHandler.isGameControllerDevice(event.getDevice())
+                    && controllerHandler.handleButtonDown(event);
+        }
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -1477,7 +1480,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyUp(KeyEvent event) {
-        if (beamOverlay != null && beamOverlay.blocked()) return false;
+        if (beamOverlay != null && beamOverlay.blocked()) {
+            return connected && !isFinishing() && !beamOverlay.gamepadBlocked() && ControllerHandler.isGameControllerDevice(event.getDevice())
+                    && controllerHandler.handleButtonUp(event);
+        }
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -1853,6 +1859,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     // Returns true if the event was consumed
     // NB: View is only present if called from a view callback
     private boolean handleMotionEvent(View view, MotionEvent event) {
+        if (beamOverlay != null && (event.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) {
+            return connected && !isFinishing() && !beamOverlay.gamepadBlocked() && controllerHandler.handleMotionEvent(event);
+        }
         // Pass through mouse/touch/joystick input if we're not grabbing
         if (!grabbedInput) {
             return false;

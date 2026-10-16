@@ -1020,6 +1020,13 @@ static void pushBeamDisplayChanged(int appId, uint32_t generation)
     SDL_PushEvent(&event);
 }
 
+bool Session::beamGamepadAllowed() const
+{
+    if (!m_BeamPipToken.isEmpty()) return false;
+    QReadLocker lock(&m_Computer->lock);
+    return m_Computer->isBeamServer ? m_Computer->beamGamepad : !m_BeamViewOnly;
+}
+
 void Session::setBeamViewOnly(bool viewOnly)
 {
     m_BeamViewOnly = viewOnly || !m_BeamPipToken.isEmpty();
@@ -1802,6 +1809,7 @@ void Session::beamToggleViewOnly()
 
     m_BeamViewOnly = viewOnly;
     if (m_InputHandler != nullptr) {
+        m_InputHandler->setGamepadAllowed(beamGamepadAllowed());
         m_InputHandler->setViewOnly(viewOnly);
     }
     QThreadPool::globalInstance()->start(new BeamControlTask(m_Computer, [viewOnly](NvHTTP& http) {
@@ -2900,7 +2908,7 @@ bool Session::startConnectionAsync()
                       m_InputHandler->getAttachedGamepadMask(),
                       !m_Preferences->multiController,
                       rtspSessionUrl,
-                      m_BeamViewOnly);
+                      m_BeamViewOnly, !m_BeamPipToken.isEmpty());
     } catch (const GfeHttpResponseException& e) {
         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         return false;
@@ -3049,6 +3057,7 @@ void Session::start()
     // NB: m_InputHandler must be initialize before starting the connection.
     m_InputHandler = new SdlInputHandler(*m_Preferences, m_StreamConfig.width, m_StreamConfig.height);
     if (!m_BeamChannel.isEmpty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "0");
+    m_InputHandler->setGamepadAllowed(beamGamepadAllowed());
     m_InputHandler->setViewOnly(m_BeamViewOnly);
 
     // Beam: as they are before LiStartConnection() fills them in, for starting the
@@ -3688,7 +3697,7 @@ void Session::exec()
             presence.runCallbacks();
             m_InputHandler->handleKeyEvent(&event.key);
             break;
-        // Beam: in view-only mode mouse, gamepad and touch input never reach the host
+        // Desktop input follows view mode; controllers require their separate server grant.
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             presence.runCallbacks();
@@ -3707,27 +3716,27 @@ void Session::exec()
             }
             break;
         case SDL_CONTROLLERAXISMOTION:
-            if (!m_BeamViewOnly) {
+            if (beamGamepadAllowed()) {
                 m_InputHandler->handleControllerAxisEvent(&event.caxis);
             }
             break;
         case SDL_CONTROLLERBUTTONDOWN:
         case SDL_CONTROLLERBUTTONUP:
             presence.runCallbacks();
-            if (!m_BeamViewOnly) {
+            if (beamGamepadAllowed()) {
                 m_InputHandler->handleControllerButtonEvent(&event.cbutton);
             }
             break;
 #if SDL_VERSION_ATLEAST(2, 0, 14)
         case SDL_CONTROLLERSENSORUPDATE:
-            if (!m_BeamViewOnly) {
+            if (beamGamepadAllowed()) {
                 m_InputHandler->handleControllerSensorEvent(&event.csensor);
             }
             break;
         case SDL_CONTROLLERTOUCHPADDOWN:
         case SDL_CONTROLLERTOUCHPADUP:
         case SDL_CONTROLLERTOUCHPADMOTION:
-            if (!m_BeamViewOnly) {
+            if (beamGamepadAllowed()) {
                 m_InputHandler->handleControllerTouchpadEvent(&event.ctouchpad);
             }
             break;

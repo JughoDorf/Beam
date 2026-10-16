@@ -22,7 +22,14 @@ void SdlInputHandler::setViewOnly(bool viewOnly)
     }
     m_ViewOnly = viewOnly;
     BeamInputGate::blocked.store(viewOnly, std::memory_order_relaxed);
-    LiBeamSetInputBlocked(viewOnly);
+    LiBeamSetInputBlocked(viewOnly && !m_GamepadAllowed);
+}
+
+void SdlInputHandler::setGamepadAllowed(bool allowed)
+{
+    m_GamepadAllowed = allowed;
+    BeamInputGate::gamepadBlocked.store(!allowed, std::memory_order_relaxed);
+    LiBeamSetInputBlocked(m_ViewOnly && !allowed);
 }
 
 void SdlInputHandler::setStreamSize(int width, int height)

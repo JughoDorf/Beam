@@ -107,6 +107,7 @@ public:
     bool beamPreviewSupported = false;
     QString beamPreview;  // In-memory data URI only, never serialized or written to disk.
     int beamPreviewAppId = 0;
+    bool beamGamepad = true; // Independent server grant, refreshed from authenticated serverinfo.
     bool beamControl; // Beam: the logged-in user may control, not just view
 
     // Persisted traits

@@ -316,18 +316,11 @@ namespace nvhttp {
   // Helper function to extract command entries from a JSON object.
   /**
    * @brief Beam: what a device logged in as this user may do.
-   * @details With control: input and the shared clipboard; otherwise view only.
+   * @details Desktop control grants keyboard/mouse and clipboard; controllers have a separate grant.
    *          A disabled user may do nothing.
    */
   PERM beam_perm_for(const beam::users::user_t &user) {
-    if (!user.enabled) {
-      return PERM::_no;
-    }
-    auto perm = PERM::list | PERM::view | PERM::launch;
-    if (user.control) {
-      perm = perm | PERM::_all_inputs | PERM::clipboard_set | PERM::clipboard_read;
-    }
-    return perm;
+    return beam::access::account_permissions(user.enabled, user.control, user.gamepad);
   }
 
   int beam_current_display_app_id();
@@ -1384,7 +1377,8 @@ namespace nvhttp {
       if (!named_cert_p->beam_user.empty()) {
         tree.put("root.BeamUser", named_cert_p->beam_user);
       }
-      tree.put("root.BeamControl", !!(named_cert_p->perm & PERM::_all_inputs) ? 1 : 0);
+      tree.put("root.BeamControl", !!(named_cert_p->perm & beam::access::desktop_inputs) ? 1 : 0);
+      tree.put("root.BeamGamepad", !!(named_cert_p->perm & PERM::input_controller) ? 1 : 0);
 
     #ifdef _WIN32
       tree.put("root.VirtualDisplayCapable", true);
@@ -1582,7 +1576,8 @@ namespace nvhttp {
     }
     beam::users::user_t user;
     user.name = named_cert.name;
-    user.control = !!(named_cert.perm & PERM::_all_inputs);
+    user.control = !!(named_cert.perm & beam::access::desktop_inputs);
+    user.gamepad = !!(named_cert.perm & PERM::input_controller);
     user.enabled = !!(named_cert.perm & PERM::_allow_view) && beam::users::moonlight_enabled();
     return user;
   }
@@ -1606,9 +1601,7 @@ namespace nvhttp {
       }
       session.beam_user = client->beam_user;
       session.perm = client->beam_user.empty() ? client->perm : beam_perm_for(user);
-      if (session.beam_view_only) {
-        session.perm = session.perm & ~(PERM::_all_inputs | (PERM::clipboard_read | PERM::clipboard_set));
-      }
+      session.perm = beam::access::effective_permissions(session.perm, session.beam_view_only, session.beam_gamepad_blocked);
       return !!(session.perm & PERM::_allow_view);
     }
     return false;
@@ -1975,11 +1968,10 @@ namespace nvhttp {
     auto launch_session = make_launch_session(host_audio, is_input_only, args, named_cert_p);
 
     if (beam_ctx) {
-      // Beam: "only watch" chosen in the client: no input and nothing into the clipboard
+      // Beam: viewing blocks desktop input/clipboard; the independent gamepad grant remains.
       launch_session->beam_view_only = get_arg(args, "beamview", "0") == "1"sv;
-      if (launch_session->beam_view_only) {
-        launch_session->perm = launch_session->perm & ~(PERM::_all_inputs | PERM::clipboard_set | PERM::clipboard_read);
-      }
+      launch_session->beam_gamepad_blocked = get_arg(args, "beamgamepad", "1") == "0"sv;
+      launch_session->perm = beam::access::effective_permissions(launch_session->perm, launch_session->beam_view_only, launch_session->beam_gamepad_blocked);
       launch_session->virtual_display = beam_display->is_virtual;
       if (independent) {
         launch_session->beam_channel = channel;
@@ -2185,7 +2177,8 @@ namespace nvhttp {
     }
     auto launch_session = make_launch_session(host_audio, false, args, named_cert_p);
     launch_session->beam_view_only = get_arg(args, "beamview", "0") == "1"sv;
-    launch_session->perm = beam::access::effective_permissions(launch_session->perm, launch_session->beam_view_only);
+    launch_session->beam_gamepad_blocked = get_arg(args, "beamgamepad", "1") == "0"sv;
+    launch_session->perm = beam::access::effective_permissions(launch_session->perm, launch_session->beam_view_only, launch_session->beam_gamepad_blocked);
 
     if (!proc::proc.allow_client_commands || !named_cert_p->allow_client_commands) {
       launch_session->client_do_cmds.clear();
@@ -2349,7 +2342,7 @@ namespace nvhttp {
     auto named_cert_p = get_verified_cert(request);
     auto args = request->parse_query_string();
     const bool view = get_arg(args, "view", "1") == "1"sv;
-    if (!view && !(named_cert_p->perm & PERM::_all_inputs)) {
+    if (!view && !(named_cert_p->perm & beam::access::desktop_inputs)) {
       beam_reply(response, 403, "Нет права управления этим компьютером");
       return;
     }

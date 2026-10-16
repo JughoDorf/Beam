@@ -1295,6 +1295,7 @@ namespace confighttp {
       output_tree["users"].push_back({
         {"name", user.name},
         {"control", user.control},
+        {"gamepad", user.gamepad},
         {"displays", user.displays},
         {"enabled", user.enabled},
         {"silent", user.silent},
@@ -1341,6 +1342,8 @@ namespace confighttp {
       user.enabled = input_tree.value("enabled", true);
       user.silent = input_tree.value("silent", false);
       const std::string old_name = input_tree.value("old_name", "");
+      const auto previous = old_name.empty() ? std::nullopt : beam::users::find(old_name);
+      user.gamepad = input_tree.value("gamepad", previous ? previous->gamepad : user.control);
       std::string password = input_tree.value("password", "");
 
       nlohmann::json output_tree;

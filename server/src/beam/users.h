@@ -34,7 +34,8 @@ namespace beam::users {
     std::string salt;  ///< Hex-encoded random salt for PBKDF2.
     int iterations = DEFAULT_ITERATIONS;  ///< PBKDF2 iteration count.
     std::string key;  ///< Lowercase hex PBKDF2 result, used in place of the pairing PIN.
-    bool control = true;  ///< May send keyboard, mouse and gamepad input; otherwise view only.
+    bool control = true;  ///< Keyboard/mouse, touch/pen, clipboard and virtual display access.
+    bool gamepad = true;  ///< Independent permission for controller input, including viewer accounts.
     std::vector<std::string> displays;  ///< Allowed display device IDs; empty means all displays.
     bool enabled = true;  ///< Disabled users cannot log in or stream.
     bool silent = false;  ///< Silent mode: no session notifications on the server for this user.

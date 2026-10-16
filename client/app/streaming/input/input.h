@@ -8,22 +8,26 @@
 #include <Limelight.h>
 #include <atomic>
 
-// Beam: view-only gate. While it is closed, none of the client's input calls
-// reach the host: keyboard, text, mouse, scroll, touch, pen and gamepads. Every
-// input sender includes this header, so no code path can bypass the gate.
+// Beam: separate desktop/controller gates. View mode blocks keyboard, text,
+// mouse, scroll, touch and pen; controllers require their own server grant.
+// Controller mouse/keyboard emulation still passes through the desktop gate.
 namespace BeamInputGate {
     inline std::atomic<bool> blocked {false};
+    inline std::atomic<bool> gamepadBlocked {false};
 }
 
 #define BEAM_INPUT_GATED(fn, ...) \
     (BeamInputGate::blocked.load(std::memory_order_relaxed) ? 0 : fn(__VA_ARGS__))
 
-#define LiSendControllerArrivalEvent(...) BEAM_INPUT_GATED(LiSendControllerArrivalEvent, __VA_ARGS__)
-#define LiSendControllerBatteryEvent(...) BEAM_INPUT_GATED(LiSendControllerBatteryEvent, __VA_ARGS__)
-#define LiSendControllerEvent(...) BEAM_INPUT_GATED(LiSendControllerEvent, __VA_ARGS__)
-#define LiSendControllerMotionEvent(...) BEAM_INPUT_GATED(LiSendControllerMotionEvent, __VA_ARGS__)
-#define LiSendControllerTouchEvent(...) BEAM_INPUT_GATED(LiSendControllerTouchEvent, __VA_ARGS__)
-#define LiSendControllerTouchEvent2(...) BEAM_INPUT_GATED(LiSendControllerTouchEvent2, __VA_ARGS__)
+#define BEAM_GAMEPAD_GATED(fn, ...) \
+    (BeamInputGate::gamepadBlocked.load(std::memory_order_relaxed) ? 0 : fn(__VA_ARGS__))
+
+#define LiSendControllerArrivalEvent(...) BEAM_GAMEPAD_GATED(LiSendControllerArrivalEvent, __VA_ARGS__)
+#define LiSendControllerBatteryEvent(...) BEAM_GAMEPAD_GATED(LiSendControllerBatteryEvent, __VA_ARGS__)
+#define LiSendControllerEvent(...) BEAM_GAMEPAD_GATED(LiSendControllerEvent, __VA_ARGS__)
+#define LiSendControllerMotionEvent(...) BEAM_GAMEPAD_GATED(LiSendControllerMotionEvent, __VA_ARGS__)
+#define LiSendControllerTouchEvent(...) BEAM_GAMEPAD_GATED(LiSendControllerTouchEvent, __VA_ARGS__)
+#define LiSendControllerTouchEvent2(...) BEAM_GAMEPAD_GATED(LiSendControllerTouchEvent2, __VA_ARGS__)
 #define LiSendHScrollEvent(...) BEAM_INPUT_GATED(LiSendHScrollEvent, __VA_ARGS__)
 #define LiSendHighResHScrollEvent(...) BEAM_INPUT_GATED(LiSendHighResHScrollEvent, __VA_ARGS__)
 #define LiSendHighResScrollEvent(...) BEAM_INPUT_GATED(LiSendHighResScrollEvent, __VA_ARGS__)
@@ -33,7 +37,7 @@ namespace BeamInputGate {
 #define LiSendMouseMoveAsMousePositionEvent(...) BEAM_INPUT_GATED(LiSendMouseMoveAsMousePositionEvent, __VA_ARGS__)
 #define LiSendMouseMoveEvent(...) BEAM_INPUT_GATED(LiSendMouseMoveEvent, __VA_ARGS__)
 #define LiSendMousePositionEvent(...) BEAM_INPUT_GATED(LiSendMousePositionEvent, __VA_ARGS__)
-#define LiSendMultiControllerEvent(...) BEAM_INPUT_GATED(LiSendMultiControllerEvent, __VA_ARGS__)
+#define LiSendMultiControllerEvent(...) BEAM_GAMEPAD_GATED(LiSendMultiControllerEvent, __VA_ARGS__)
 #define LiSendPenEvent(...) BEAM_INPUT_GATED(LiSendPenEvent, __VA_ARGS__)
 #define LiSendScrollEvent(...) BEAM_INPUT_GATED(LiSendScrollEvent, __VA_ARGS__)
 #define LiSendTouchEvent(...) BEAM_INPUT_GATED(LiSendTouchEvent, __VA_ARGS__)
@@ -186,9 +190,9 @@ public:
 
     void updateKeyboardGrabState();
 
-    // Beam: in view-only mode no input at all is sent to the host;
-    // only the client's own hotkeys work.
+    // Beam: viewing blocks desktop input; the gamepad has an independent gate.
     void setViewOnly(bool viewOnly);
+    void setGamepadAllowed(bool allowed);
 
     // Beam: the stream was started again with another size (another screen)
     void setStreamSize(int width, int height);
@@ -255,6 +259,7 @@ private:
 
     SDL_Window* m_Window = nullptr;
     bool m_ViewOnly = false;
+    bool m_GamepadAllowed = false;
     bool m_MultiController;
     bool m_GamepadMouse;
     bool m_SwapMouseButtons;

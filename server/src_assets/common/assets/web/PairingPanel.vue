@@ -88,7 +88,7 @@ function deviceDescription(item) {
   if (device.id) parts.push('ID: ' + device.id.slice(0, 12))
   return parts.join(' · ')
 }
-function rights(user) { return user.control ? 'Управление' : 'Только просмотр' }
+function rights(user) { return [user.control ? 'Клавиатура и мышь' : '', (user.gamepad ?? user.control) ? 'Геймпад' : ''].filter(Boolean).join(' · ') || 'Только просмотр' }
 function accountDescription(name) {
   const user = users.value.find(item => item.name === name)
   if (!user) return 'Устройство получит права выбранного пользователя. Их последующие изменения применяются автоматически.'

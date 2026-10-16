@@ -327,6 +327,7 @@ private:
     Overlay::OverlayManager m_OverlayManager;
 
     bool m_BeamViewOnly;
+    bool beamGamepadAllowed() const;
     SDL_TimerID m_BeamMessageTimer;
 
     // Beam: local session menu

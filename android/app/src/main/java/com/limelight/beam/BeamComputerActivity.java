@@ -138,12 +138,14 @@ public final class BeamComputerActivity extends Activity {
         worker.execute(() -> {
             try {
                 BeamApi current = openApi(token); String info = current.serverInfo();
-                boolean canControl = "1".equals(BeamApi.tag(info, "BeamControl")); String account = BeamApi.tag(info, "BeamUser");
+                String gamepadGrant = BeamApi.tag(info, "BeamGamepad");
+                boolean canControl = "1".equals(BeamApi.tag(info, "BeamControl"));
+                boolean canGamepad = gamepadGrant == null || gamepadGrant.isEmpty() ? canControl : "1".equals(gamepadGrant); String account = BeamApi.tag(info, "BeamUser");
                 List<BeamApi.Screen> screens = current.screens();
                 runOnUiThread(() -> {
                     if (!gate.accepts(token) || isFinishing()) return;
                     busy = false; errorCode = null; pc.pairState = PairingManager.PairState.PAIRED;
-                    pc.beamServer = true; pc.beamCanControl = canControl; pc.beamUser = account;
+                    pc.beamServer = true; pc.beamCanControl = canControl; pc.beamCanGamepad = canGamepad; pc.beamUser = account;
                     clear(); status.setText(account + " · " + getString(canControl ? R.string.beam_control : R.string.beam_view_only));
                     LinearLayout controls = new LinearLayout(this); controls.setOrientation(LinearLayout.VERTICAL); content.addView(controls, BeamUi.row(this));
                     BeamProfiles.controls(this, controls, pc.uuid, canControl);
@@ -155,6 +157,7 @@ public final class BeamComputerActivity extends Activity {
                         Button screenButton = button(screen.title + "\n" + screen.description() + (screen.id == last ? "\n" + getString(R.string.beam_last_screen) : ""), () -> {
                             BeamProfiles.options(this, pc.uuid).edit().putInt("lastScreen", screen.id).apply();
                             Intent intent = ServerHelper.createStartIntent(this, new NvApp(screen.title, screen.id, screen.hdr), pc, manager);
+                            intent.putExtra("BeamCanGamepad", canGamepad);
                             intent.putExtra("BeamViewOnly", !canControl || BeamProfiles.viewOnly(this, pc.uuid)); startActivity(intent);
                         });
                         screenButton.setSelected(screen.id == last);

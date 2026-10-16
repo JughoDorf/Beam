@@ -424,6 +424,7 @@ namespace stream {
     bool beam_moonlight = false;
     std::string beam_channel;
     bool beam_auxiliary = false;
+    bool beam_gamepad_blocked = false;
     bool beam_notification_silent = false;
     std::atomic<crypto::PERM> permission {crypto::PERM::_no};  ///< Effective session rights shared with HTTP handlers.
     std::atomic<bool> beam_view_only {false};  ///< Client-requested view-only restriction.
@@ -2094,11 +2095,15 @@ namespace stream {
 
     void set_view_only(session_t &session, bool view, crypto::PERM account_permissions) {
       session.beam_view_only.store(view);
-      session.permission.store(beam::access::effective_permissions(account_permissions, view));
+      session.permission.store(beam::access::effective_permissions(account_permissions, view, session.beam_gamepad_blocked));
     }
 
     bool update_device_info(session_t& session, const std::string& name, const crypto::PERM& newPerm) {
-      session.permission.store(beam::access::effective_permissions(newPerm, session.beam_view_only.load()), std::memory_order_relaxed);
+      const auto effective = beam::access::effective_permissions(newPerm, session.beam_view_only.load(), session.beam_gamepad_blocked);
+      const auto previous = session.permission.exchange(effective, std::memory_order_relaxed);
+      if (!!(previous & crypto::PERM::input_controller) && !(effective & crypto::PERM::input_controller)) {
+        input::reset_gamepads(session.input);
+      }
       if (!(newPerm & crypto::PERM::_allow_view)) {
         BOOST_LOG(debug) << "Session: View permission revoked for [" << session.device_name << "], disconnecting...";
         graceful_stop(session);
@@ -2300,9 +2305,10 @@ namespace stream {
       session->beam_moonlight = launch_session.beam_moonlight;
       session->beam_channel = launch_session.beam_channel;
       session->beam_auxiliary = launch_session.beam_auxiliary;
+      session->beam_gamepad_blocked = launch_session.beam_gamepad_blocked;
       if (const auto user = beam::users::find(session->beam_user)) session->beam_notification_silent = user->silent;
       session->beam_view_only.store(launch_session.beam_view_only);
-      session->permission.store(beam::access::effective_permissions(launch_session.perm, launch_session.beam_view_only));
+      session->permission.store(beam::access::effective_permissions(launch_session.perm, launch_session.beam_view_only, launch_session.beam_gamepad_blocked));
 
       BOOST_LOG(info) << "Beam: baseline transport for "sv << session->device_name
                       << ", configured FEC "sv << config::stream.fec_percentage << "%"sv;

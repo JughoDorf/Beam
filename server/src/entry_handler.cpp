@@ -66,11 +66,13 @@ namespace args {
     beam::users::user_t user;
     user.name = argv[0];
     user.control = !(argc >= 3 && argv[2] == "view"sv);
+    user.gamepad = user.control;
     const auto existing = beam::users::find(user.name);
     if (existing) {
       user.displays = existing->displays;
       user.enabled = existing->enabled;
       user.silent = existing->silent;
+      user.gamepad = existing->gamepad;
     }
 
     const auto error = beam::users::save(user, existing ? user.name : std::string {}, argv[1]);
@@ -170,6 +172,7 @@ namespace args {
       user.displays = existing->displays;
       user.enabled = existing->enabled;
       user.silent = existing->silent;
+      user.gamepad = existing->gamepad;
     }
     auto error = beam::users::save(user, existing ? user.name : std::string {}, password);
     if (error.empty() && http::save_user_creds(config::sunshine.credentials_file, user_name, password) != 0) {
@@ -213,6 +216,7 @@ namespace args {
       beam::users::user_t viewer;
       viewer.name = "user";
       viewer.control = false;
+      viewer.gamepad = false;
       viewer.silent = true;
       error = beam::users::save(viewer, {}, "1111");
     }

@@ -51,6 +51,8 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
         return computer->beamUser;
     case BeamControlRole:
         return computer->beamControl;
+    case BeamGamepadRole:
+        return computer->beamGamepad;
     case BeamAddressRole:
         // Beam: shown on the server card; the manual address the user typed wins
         if (!computer->manualAddress.isNull()) {
@@ -170,6 +172,7 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
     names[BeamServerRole] = "beamServer";
     names[BeamUserRole] = "beamUser";
     names[BeamControlRole] = "beamControl";
+    names[BeamGamepadRole] = "beamGamepad";
     names[BeamAddressRole] = "address";
     names[BeamMainAppRole] = "beamMainApp";
     names[BeamPingRole] = "beamPingMs";

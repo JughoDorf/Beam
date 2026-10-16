@@ -17,6 +17,7 @@ namespace input {
 
   void print(void *input);
   void reset(std::shared_ptr<input_t> &input);
+  void reset_gamepads(std::shared_ptr<input_t> &input);
   void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM& permission);
 
   [[nodiscard]] std::unique_ptr<platf::deinit_t> init();

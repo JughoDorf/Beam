@@ -57,6 +57,7 @@ namespace rtsp_stream {
     bool enable_sops;
     bool virtual_display;
     uint32_t scale_factor;
+    bool beam_gamepad_blocked = false;  ///< Optional per-stream controller restriction (for previews).
     bool beam_view_only = false;  ///< Beam: preserve the client's view-only choice on permission updates.
 
     std::optional<crypto::cipher::gcm_t> rtsp_cipher;

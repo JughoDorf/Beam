@@ -18,7 +18,7 @@ public:
             QStringLiteral("ExternalIP"), QStringLiteral("state"), QStringLiteral("PairStatus"),
             QStringLiteral("currentgame"), QStringLiteral("appversion"), QStringLiteral("GfeVersion"),
             QStringLiteral("gputype"), QStringLiteral("BeamServer"), QStringLiteral("BeamUser"),
-            QStringLiteral("BeamControl"), QStringLiteral("BeamIndependentDisplays"),
+            QStringLiteral("BeamControl"), QStringLiteral("BeamGamepad"), QStringLiteral("BeamIndependentDisplays"),
             QStringLiteral("BeamPreviewSupported"), QStringLiteral("BeamActiveSessions")
         };
         m_Values.reserve(fields.size());

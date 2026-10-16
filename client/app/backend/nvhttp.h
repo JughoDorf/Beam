@@ -187,7 +187,7 @@ public:
              int gamepadMask,
              bool persistGameControllersOnDisconnect,
              QString& rtspSessionUrl,
-             bool viewOnly = false);
+             bool viewOnly = false, bool blockGamepad = false);
 
     // Beam: switch the captured display during a stream (appId from the app list)
     void

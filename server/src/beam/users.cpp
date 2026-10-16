@@ -109,6 +109,7 @@ namespace beam::users {
           {"iterations", user.iterations},
           {"key", user.key},
           {"control", user.control},
+          {"gamepad", user.gamepad},
           {"displays", user.displays},
           {"enabled", user.enabled},
           {"silent", user.silent},
@@ -185,6 +186,8 @@ namespace beam::users {
           user.iterations = node.value("iterations", DEFAULT_ITERATIONS);
           user.key = node.value("key", ""s);
           user.control = node.value("control", true);
+          // Preserve old grants: existing viewers gain no new input permission.
+          user.gamepad = node.value("gamepad", user.control);
           user.displays = node.value("displays", std::vector<std::string> {});
           user.enabled = node.value("enabled", true);
           user.silent = node.value("silent", false);
@@ -241,6 +244,7 @@ namespace beam::users {
     user_t stored = existing == store.end() ? user_t {} : *existing;
     stored.name = user.name;
     stored.control = user.control;
+    stored.gamepad = user.gamepad;
     stored.displays = user.displays;
     stored.enabled = user.enabled;
     stored.silent = user.silent;
