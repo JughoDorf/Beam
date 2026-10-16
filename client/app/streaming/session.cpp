@@ -770,6 +770,11 @@ void Session::beamRecordVideoStats(const VIDEO_STATS& s, int fps, uint32_t rtt, 
     window.rttMs = rtt; window.rttVarianceMs = variance;
     m_BeamNetwork->publish(s.receivedFrames, s.networkDroppedFrames,
                           int(std::min(1000000.0, window.decodeMs * 1000.0)), rtt);
+    window.networkAdaptationRequested = m_BeamNetwork->requested.load();
+    window.networkAdaptationSupported = m_BeamNetwork->supported.load();
+    window.networkAdaptationActive = m_BeamNetwork->reporting.load();
+    window.networkBudgetKbps = m_BeamNetwork->budgetKbps.load();
+    window.networkVideoKbps = m_BeamNetwork->encoderKbps.load();
     m_BeamDiagnostics.publish(window, SDL_GetTicks());
 }
 
@@ -2869,7 +2874,7 @@ public:
 // Called in a non-main thread
 bool Session::startConnectionAsync()
 {
-    const unsigned networkStream = m_BeamNetwork->beginStream();
+    const unsigned networkStream = m_BeamNetwork->beginStream(m_Preferences->beamAdaptiveNetwork);
     QElapsedTimer connectionTimer; connectionTimer.start();
     // The UI should have ensured the old game was already quit
     // if we decide to stream a different game.

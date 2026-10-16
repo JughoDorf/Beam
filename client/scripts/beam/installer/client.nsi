@@ -76,6 +76,7 @@ FunctionEnd
 
 Section "Клиент Beam" SecClient
   SectionIn RO
+  Call EnsureBeamClientClosed
   ; Only obsolete vendor runtime files in Client are removed on upgrade.
   ; Settings, certificates, caches and the separate Server folder are preserved.
   RMDir /r "$INSTDIR\Client\qml\QtQuick\Controls\Fusion"
@@ -95,7 +96,14 @@ Section "Клиент Beam" SecClient
   Delete "$INSTDIR\Client\vcruntime140_threads.dll"
   Delete "$INSTDIR\Client\msvcp140_codecvt_ids.dll"
   SetOutPath "$INSTDIR\Client"
+  SetOverwrite on
+  ClearErrors
   File /r "${STAGE}\client\*"
+  ${If} ${Errors}
+    DetailPrint "Не удалось обновить файлы клиента. Установка прервана."
+    SetErrorLevel 2
+    Quit
+  ${EndIf}
   SetOutPath "$INSTDIR"
   Delete "$INSTDIR\beam-client-*.ico"
   Delete "$INSTDIR\beam-client.ico"
@@ -146,6 +154,8 @@ Function ApplyClientOptions
   ${EndIf}
 FunctionEnd
 !endif
+
+!include "${__FILEDIR__}\..\..\..\..\server\scripts\beam\installer\close-client.nsh"
 
 Function RunClient
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\Client\Beam.exe"'

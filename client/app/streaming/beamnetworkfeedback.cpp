@@ -20,11 +20,11 @@ void BeamNetworkTelemetry::publish(uint32_t received, uint32_t lost, int decodeU
 BeamNetworkTelemetry::Snapshot BeamNetworkTelemetry::snapshot() {
     std::lock_guard<std::mutex> guard(mutex_);return latest_;
 }
-unsigned BeamNetworkTelemetry::beginStream() {
-    poor = false; supported = -1; budgetKbps = encoderKbps = 0;
+unsigned BeamNetworkTelemetry::beginStream(bool enabled) {
+    poor = false; requested = enabled; reporting = false; supported = -1; budgetKbps = encoderKbps = 0;
     const unsigned stream = ++stream_;wake_.notify_all();return stream;
 }
-void BeamNetworkTelemetry::stop() { stopped_ = true; wake_.notify_all(); }
+void BeamNetworkTelemetry::stop() { reporting = false; stopped_ = true; wake_.notify_all(); }
 bool BeamNetworkTelemetry::active(unsigned stream) const { return !stopped_ && stream_ == stream; }
 bool BeamNetworkTelemetry::wait(unsigned stream, int milliseconds) {
     std::unique_lock<std::mutex> lock(mutex_);
@@ -56,7 +56,7 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                 }
                 const QString reply = http.beamNetworkFeedback(query);
                 if (!data->active(stream)) break;
-                if (NvHTTP::getXmlString(reply, "network_version") != "1") break;
+                if (NvHTTP::getXmlString(reply, "network_version") != "1") { data->supported = 0; break; }
                 const bool ready = NvHTTP::getXmlString(reply, "network_ready") == "1";
                 if (ready && NvHTTP::getXmlString(reply, "network_supported") != "1") { data->supported = 0; break; }
                 if (ready) {
@@ -65,17 +65,20 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                         const auto v = c.unicode();return !((v >= '0' && v <= '9') || (v >= 'a' && v <= 'f') || (v >= 'A' && v <= 'F'));
                     })) break;
                     epoch = next; data->supported = 1;
+                    data->reporting = NvHTTP::getXmlString(reply, "network_active") == "1";
                     data->budgetKbps = NvHTTP::getXmlString(reply, "network_budget_kbps").toInt();
                     data->encoderKbps = NvHTTP::getXmlString(reply, "network_video_kbps").toInt();
                 }
                 if (!ready && ++preparing >= 15) break;
                 previous = sample;errors = 0;
             } catch (const GfeHttpResponseException& e) {
+                if (e.getStatusCode() == 404) data->supported = 0;
                 if (e.getStatusCode() == 401 || e.getStatusCode() == 403 || e.getStatusCode() == 404 || e.getStatusCode() == 409) break;
                 if (++errors >= 5) break;
             } catch (const QtNetworkReplyException&) { if (++errors >= 5) break; }
             if (!data->wait(stream, errors ? 2000 : 1000)) break;
         }
+        if (data->active(stream)) data->reporting = false;
     });
     QObject::connect(thread, &QThread::finished, thread, &QThread::deleteLater);
     thread->start();

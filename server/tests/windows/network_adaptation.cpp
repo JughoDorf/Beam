@@ -18,6 +18,12 @@ int main() {
     require(idle.update({10, 0, 0, 0, true}, t) == 50000, "idle desktop cannot reduce quality");
     require(cpu.update({10, 60, 0, 35000, true}, t) == 50000, "slow decoder is not a network fault");
   }
+  // Anonymized interval from the user's 120 FPS / 14 Mbps trace. This is
+  // policy replay, not a simulation of the radio/network or proof of lower latency.
+  controller_t recorded(14000,120);
+  for (uint64_t t=0;t<121000;t+=1000) recorded.update({1,90,0,800,false},t);
+  require(recorded.update({7,67,23,1168,false},121000)<14000,
+          "recorded heavy frame loss reduces the budget even without a warning callback");
   controller_t blocked(50000, 60);
   for (uint64_t t=0;t<5000;t+=1000) blocked.update(good(), t);
   require(blocked.update({100, 1, 59, 1000, true},5000) < 50000, "almost no received frames still signals active congestion");

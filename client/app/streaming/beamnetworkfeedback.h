@@ -15,11 +15,11 @@ public:
     struct Snapshot { uint64_t received = 0, lost = 0; int decodeUs = 0, rttMs = 0; uint64_t at = 0; };
     void publish(uint32_t received, uint32_t lost, int decodeUs, uint32_t rttMs);
     Snapshot snapshot();
-    unsigned beginStream();
+    unsigned beginStream(bool enabled = false);
     void stop();
     bool active(unsigned stream) const;
     bool wait(unsigned stream, int milliseconds);
-    std::atomic<bool> poor {false};
+    std::atomic<bool> poor {false}, requested {false}, reporting {false};
     std::atomic<int> supported {-1}, budgetKbps {0}, encoderKbps {0};
 private:
     std::mutex mutex_;

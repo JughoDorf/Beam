@@ -58,7 +58,12 @@ QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startu
                 {"render_mean_ms", optional(v.renderedFps > 0, v.renderMs)},
                 {"host_mean_ms", optional(v.hostLatencyFrames != 0, v.hostMeanMs)},
                 {"host_max_ms", optional(v.hostLatencyFrames != 0, v.hostMaxMs)},
-                {"rtt_ms", optional(v.rttMs != 0, v.rttMs)}, {"rtt_variance_ms", optional(v.rttMs != 0, v.rttVarianceMs)}});
+                {"rtt_ms", optional(v.rttMs != 0, v.rttMs)}, {"rtt_variance_ms", optional(v.rttMs != 0, v.rttVarianceMs)},
+                {"network_adaptation_requested", v.networkAdaptationRequested},
+                {"network_adaptation_supported", v.networkAdaptationSupported < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(v.networkAdaptationSupported != 0)},
+                {"network_adaptation_active", v.networkAdaptationActive},
+                {"network_budget_kbps", optional(v.networkBudgetKbps > 0, v.networkBudgetKbps)},
+                {"network_video_target_kbps", optional(v.networkVideoKbps > 0, v.networkVideoKbps)}});
         } else row.insert("video", QJsonValue(QJsonValue::Null));
         samples.append(row);
     }
@@ -151,7 +156,7 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const auto history = m_History; // Fixed-size copy; JSON and file work stay off the SDL thread.
     const QString suffix = reason == "incident" ? QString("incident-%1").arg(history.automaticReports()) : reason;
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
-    const QJsonObject metadata{{"schema", 2}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
+    const QJsonObject metadata{{"schema", 3}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},

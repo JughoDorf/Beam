@@ -340,7 +340,7 @@ Function InstallClient
     DetailPrint "Клиент Beam ${CLIENT_VERSION} установлен."
   ${Else}
     DetailPrint "Установка клиента завершилась с кодом $0."
-    StrCpy $Problems "$Problems$\r$\n•  Клиент не установился (код $0). Запустите BeamClientSetup отдельно, чтобы увидеть подробности."
+    StrCpy $Problems "$Problems$\r$\n•  Клиент не обновлён (код $0). Закройте Beam через «Выход» и повторите установку клиента."
   ${EndIf}
 FunctionEnd
 !endif
