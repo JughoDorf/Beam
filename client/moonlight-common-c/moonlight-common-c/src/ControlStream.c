@@ -432,6 +432,9 @@ void connectionReceivedCompleteFrame(uint32_t frameIndex, bool frameIsLTR) {
     lastGoodFrame = frameIndex;
     intervalGoodFrameCount++;
 
+    // Beam read-only observer; recovery and upstream counters remain unchanged.
+    if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(frameIndex, true);
+
     if (frameIsLTR && IS_SUNSHINE() && isReferenceFrameInvalidationEnabled()) {
         // Queue LTR frame ACK control message
         PQUEUED_REFERENCE_FRAME_CONTROL qfit;
@@ -472,6 +475,9 @@ void connectionSawFrame(uint32_t frameIndex) {
     LC_ASSERT_VT(!isBefore16(frameIndex, lastSeenFrame));
 
     uint64_t now = PltGetMillis();
+
+    // Beam read-only observer, including frames that cannot be reconstructed.
+    if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(frameIndex, false);
 
     // Suppress connection status warnings for the first sampling period
     // to allow the network and host to settle.

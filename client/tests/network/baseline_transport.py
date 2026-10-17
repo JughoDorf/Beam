@@ -58,7 +58,24 @@ for entry in pipeline['regions']:
     assert digest(region)==entry['sha256'],(entry['path'],entry['start'],entry['occurrence'])
 print('ENCODER OPTIONS PASS:',len(pipeline['regions']),'pinned option sets, including the existing AMF build fix')
 for entry in data['files']:
-    assert digest((C/entry['path']).read_text(encoding='utf-8'))==entry['sha256'],entry['path']
+    source=(C/entry['path']).read_text(encoding='utf-8')
+    if entry['path'].endswith('/ControlStream.c'):
+        observers=[
+            '\n    // Beam read-only observer; recovery and upstream counters remain unchanged.\n'
+            '    if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(frameIndex, true);\n',
+            '\n    // Beam read-only observer, including frames that cannot be reconstructed.\n'
+            '    if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(frameIndex, false);\n',
+        ]
+        assert 'intervalGoodFrameCount++;\n'+observers[0] in source
+        assert 'uint64_t now = PltGetMillis();\n'+observers[1] in source
+        for observer in observers:
+            assert source.count(observer)==1
+            source=source.replace(observer,'')
+    if entry['path'].endswith('/Limelight.h'):
+        observer='    // Beam read-only observer on the video receive thread. Optional; must not block.\n    void (*beamVideoFrame)(uint32_t frameIndex, bool complete);\n'
+        assert source.count(observer)==1
+        source=source.replace(observer,'')
+    assert digest(source)==entry['sha256'],entry['path']
     print('BASELINE IDENTITY PASS:',entry['path'])
 text=(S/'src/stream.cpp').read_text(encoding='utf-8')
 for entry in data['server_regions']:

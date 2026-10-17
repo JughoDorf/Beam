@@ -1,0 +1,224 @@
+"""Owned loopback-only fixture, never a production proxy.
+
+Front 47000 -> disposable backend 48000, including TLS and UDP port families.
+Only the fixture's own certificates/keys are accepted as arguments. The launch
+uses corever=0 for plaintext RTSP *inside loopback* so advertised UDP ports can
+be mapped. Production authentication/encryption settings are not modified.
+RTP/control/audio datagrams are forwarded byte for byte; only server video is
+delayed/dropped. A bounded 100 ms bottleneck queue models tail drop, not FEC.
+"""
+import collections
+import contextlib
+import heapq
+import http.client
+import http.server
+import re
+import selectors
+import socket
+import socketserver
+import ssl
+import threading
+import time
+
+HOST = '127.0.0.1'
+
+
+def mapped(data):
+    # Match protocol fields, never arbitrary occurrences in keys/certificates.
+    data = re.sub(rb'(<HttpsPort>)47995(</HttpsPort>)', rb'\g<1>46995\2', data)
+    data = re.sub(rb'(<ExternalPort>)48000(</ExternalPort>)', rb'\g<1>47000\2', data)
+    data = re.sub(rb'((?:rtsp|rtspenc)://[^<\s:]+:)48021', rb'\g<1>47021', data)
+    return re.sub(rb'(server_port=)480(09|10|11)', rb'\g<1>470\2', data)
+
+
+class Relay:
+    def __init__(self, certificate, key, client_context, profile='bursts', capacity_bps=3000000):
+        assert profile in ('clean', 'bursts', 'bottleneck')
+        self.profile, self.client_context = profile, client_context
+        assert 100000 <= capacity_bps <= 100000000
+        self.capacity_bps = capacity_bps
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(certificate, key)
+        self.done = threading.Event()
+        self.servers, self.threads, self.sockets = [], [], []
+        self.started = None
+        self.stats = collections.Counter()
+        self.timeline = []
+        self.errors = []
+
+    def spawn(self, fn, *args):
+        def run():
+            try:
+                fn(*args)
+            except (OSError, ValueError) as error:
+                if not self.done.is_set():
+                    self.errors.append(fn.__name__ + ': ' + type(error).__name__ + ': ' + str(error))
+        thread = threading.Thread(target=run, daemon=True)
+        self.threads.append(thread)
+        thread.start()
+
+    def start(self):
+        relay = self
+
+        class HTTP(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *_):
+                pass  # Request URLs contain disposable credentials; never log them.
+
+            def setup(self):
+                super().setup()
+                secure = self.server.server_port == 46995
+                self.backend = (http.client.HTTPSConnection(HOST, 47995, timeout=8, context=relay.client_context)
+                                if secure else http.client.HTTPConnection(HOST, 48000, timeout=8))
+
+            def finish(self):
+                self.backend.close()
+                super().finish()
+
+            def do_GET(self):
+                path = self.path
+                if path.split('?')[0] in ('/launch', '/resume'):
+                    path = re.sub(r'([?&])corever=\d+', r'\g<1>corever=0', path)
+                try:
+                    self.backend.request('GET', path)
+                    response = self.backend.getresponse()
+                    body = mapped(response.read())
+                    self.send_response(response.status)
+                    self.send_header('Content-Type', response.getheader('Content-Type', 'application/xml'))
+                    self.send_header('Content-Length', str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except OSError:
+                    self.close_connection = True
+
+        for port in (47000, 46995):
+            server = http.server.ThreadingHTTPServer((HOST, port), HTTP)
+            server.daemon_threads = True
+            if port == 46995:
+                server.socket = self.context.wrap_socket(server.socket, server_side=True)
+            self.servers.append(server)
+            self.spawn(server.serve_forever, .05)
+
+        class RTSP(socketserver.BaseRequestHandler):
+            def handle(self):
+                with socket.create_connection((HOST, 48021), timeout=8) as backend:
+                    backend.settimeout(None)
+                    relay.sockets.extend([self.request, backend])
+                    def copy(source, target):
+                        pending = b''
+                        while not relay.done.is_set():
+                            data = source.recv(65536)
+                            if not data:
+                                # Sunshine plaintext DESCRIBE sends a body without
+                                # Content-Length and delimits it by closing TCP.
+                                if pending:
+                                    target.sendall(mapped(pending))
+                                with contextlib.suppress(OSError):
+                                    target.shutdown(socket.SHUT_WR)
+                                return
+                            pending += data
+                            if len(pending) > 131072:
+                                raise ValueError('Oversized fixture RTSP message')
+                            while b'\r\n\r\n' in pending:
+                                header_end = pending.index(b'\r\n\r\n') + 4
+                                match = re.search(rb'(?im)^Content-Length:\s*(\d+)', pending[:header_end])
+                                end = header_end + (int(match[1]) if match else 0)
+                                if len(pending) < end:
+                                    break
+                                target.sendall(mapped(pending[:end]))
+                                pending = pending[end:]
+                    relay.spawn(copy, self.request, backend)
+                    copy(backend, self.request)
+        server = socketserver.ThreadingTCPServer((HOST, 47021), RTSP)
+        server.daemon_threads = True
+        self.servers.append(server)
+        self.spawn(server.serve_forever, .05)
+        for offset in (9, 10, 11):
+            front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            front.bind((HOST, 47000 + offset))
+            back = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            back.bind((HOST, 0))
+            self.sockets.extend([front, back])
+            self.spawn(self.udp, front, back, offset)
+        return self
+
+    def udp(self, front, back, offset):
+        client, queue, serial, next_send, last_second = None, [], 0, 0., -1
+        with selectors.DefaultSelector() as events:
+            events.register(front, selectors.EVENT_READ)
+            events.register(back, selectors.EVENT_READ)
+            while not self.done.is_set():
+                now = time.monotonic()
+                timeout = max(0., min(.02, queue[0][0] - now)) if queue else .02
+                for event, _ in events.select(timeout):
+                    try:
+                        data, address = event.fileobj.recvfrom(65536)
+                    except ConnectionResetError:
+                        # Early audio PING can precede the backend UDP bind.
+                        # Windows reports that ICMP port-unreachable on recv;
+                        # keep the relay alive for the client's next PING.
+                        self.stats['early_icmp_'+str(offset)] += 1
+                        continue
+                    if event.fileobj is front:
+                        self.stats['client_packets_'+str(offset)] += 1
+                        client = address
+                        back.sendto(data, (HOST, 48000 + offset))
+                        continue
+                    if client is None:
+                        continue
+                    self.stats['server_packets_'+str(offset)] += 1
+                    if offset != 9:
+                        front.sendto(data, client)
+                        continue
+                    now = time.monotonic()
+                    if self.started is None:
+                        self.started = now
+                    t, due = now - self.started, now
+                    self.stats['video_packets'] += 1
+                    self.stats['video_bytes'] += len(data)
+                    if self.profile == 'bursts':
+                        # Hold 160 ms at t=12; a separate 40 ms radio-like gap at t=25.
+                        if 12 <= t < 12.160:
+                            due = self.started + 12.160
+                            self.stats['held'] += 1
+                        if 25 <= t < 25.040:
+                            self.stats['dropped'] += 1
+                            continue
+                    elif self.profile == 'bottleneck' and 12 <= t < 40:
+                        due = max(now, next_send) + len(data) * 8 / self.capacity_bps
+                        if due - now > .1:
+                            self.stats['dropped'] += 1
+                            continue
+                        next_send = due
+                    # FIFO delivery: new packets cannot overtake held packets.
+                    due = max(due, next_send)
+                    next_send = due
+                    serial += 1
+                    heapq.heappush(queue, (due, serial, data, client))
+                    self.stats['max_queue_packets'] = max(self.stats['max_queue_packets'], len(queue))
+                    if int(t) != last_second:
+                        last_second = int(t)
+                        self.timeline.append(dict(t=round(t, 3), **self.stats))
+                now = time.monotonic()
+                while queue and queue[0][0] <= now:
+                    _, _, data, target = heapq.heappop(queue)
+                    front.sendto(data, target)
+                    self.stats['forwarded'] += 1
+
+    def close(self):
+        self.done.set()
+        for server in self.servers:
+            server.shutdown()
+            server.server_close()
+        for sock in self.sockets:
+            with contextlib.suppress(OSError):
+                sock.close()
+        for thread in self.threads:
+            thread.join(2)
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *_):
+        self.close()

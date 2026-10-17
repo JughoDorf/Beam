@@ -249,6 +249,7 @@ private:
 
     static
     void clConnectionStatusUpdate(int connectionStatus);
+    static void clBeamVideoFrame(uint32_t frameIndex, bool complete);
 
     static
     void clSetHdrMode(bool enabled);

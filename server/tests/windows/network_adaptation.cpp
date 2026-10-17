@@ -27,6 +27,19 @@ int main() {
   controller_t blocked(50000, 60);
   for (uint64_t t=0;t<5000;t+=1000) blocked.update(good(), t);
   require(blocked.update({100, 1, 59, 1000, true},5000) < 50000, "almost no received frames still signals active congestion");
+  controller_t blackout(14000, 60);
+  for (uint64_t t=0;t<5000;t+=1000) blackout.update(good(), t);
+  require(blackout.update({1, 0, 60, 0, true}, 5000) == 7000,
+          "near-total observed frame loss needs emergency backoff");
+  require(blackout.update({1, 0, 60, 0, true}, 6000) == 3500 &&
+          blackout.update({1, 0, 60, 0, true}, 7000) == 2000,
+          "blackout recovery must not wait four seconds per step or cross the quality floor");
+  controller_t compressed(24000, 90);
+  for (uint64_t t=0;t<6000;t+=1000) compressed.update(good(1), t);
+  require(compressed.update({43, 40, 20, 1000, true}, 5500) == 24000,
+          "an early report must retain the minimum decision interval");
+  require(compressed.update(good(1), 6000) < 24000,
+          "an acknowledged early loss window must survive until the next decision");
   controller_t loss(50000, 60);
   for (uint64_t t = 0; t < 5000; t += 1000) loss.update(good(), t);
   int reduced = loss.update({50, 45, 15, 1000, true}, 5000);

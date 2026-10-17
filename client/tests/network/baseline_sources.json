@@ -24,6 +24,11 @@
       "path": "app/streaming/audio/renderers/sdlaud.cpp",
       "ref": "2a7f8c73^",
       "sha256": "f18f9c3aa7edac382fe09a4439481360869062ec1ec0be53b7069f82bb3cebbd"
+    },
+    {
+      "path": "moonlight-common-c/moonlight-common-c/src/Limelight.h",
+      "ref": "5d6d0e75 pre-observer public header (includes existing Beam input gate)",
+      "sha256": "4f6980878e48d4701863cd8a1698110655e757fc542f245fcfb690275cc57ba3"
     }
   ],
   "server_regions": [

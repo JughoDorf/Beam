@@ -41,6 +41,7 @@ int main(int argc, char** argv) {
     window.durationMs = 1001; window.targetFps = 120;
     window.receivedFps = window.decodedFps = window.renderedFps = 119.8;
     window.decodedFrames = 120; window.decodeMs = 0.5; window.renderMs = 8.3;
+    window.receivedFrames = 120; window.reassemblyMs = 2.75;
     window.networkAdaptationRequested = true; window.networkAdaptationSupported = 1;
     window.networkAdaptationActive = true; window.networkBudgetKbps = 14000; window.networkVideoKbps = 10300;
     recorder.publish(window, start + 1000);
@@ -53,10 +54,11 @@ int main(int argc, char** argv) {
     QFile saved(output.filePath(files[0])); assert(saved.open(QIODevice::ReadOnly));
     auto data = QJsonDocument::fromJson(saved.readAll()).object(); saved.close();
     assert(data["schema"].toInt() == 3 && data["requested_fps"].toInt() == 120);
-    assert(data["network_feedback_revision"].toInt() == 2);
+    assert(data["network_feedback_revision"].toInt() == 3);
     assert(data["startup_limit_ms"].toInt() == 30000 && data["startup_samples"].toArray().size() == 2);
     auto samples = data["samples"].toArray(); assert(samples.size() == 2);
     assert(samples[0].toObject()["video"].toObject()["received_fps"].toDouble() == 119.8);
+    assert(samples[0].toObject()["video"].toObject()["frame_reassembly_mean_ms"].toDouble() == 2.75);
     assert(samples[1].toObject()["video"].isNull());
     const auto network = samples[0].toObject()["video"].toObject();
     assert(network["network_adaptation_requested"].toBool());

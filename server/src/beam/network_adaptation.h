@@ -29,10 +29,22 @@ namespace beam::network {
         ceiling_(std::clamp(ceiling_kbps, 1000, 1000000)),
         floor_(std::min(ceiling_, 2000)), current_(ceiling_), fps_(std::max(1, fps)) {}
 
-    int update(const sample_t &s, uint64_t now_ms) {
+    int update(sample_t s, uint64_t now_ms) {
       if (started_ && now_ms <= last_sample_) return current_;
       const auto elapsed = started_ ? now_ms - last_sample_ : 0;
-      if (started_ && elapsed < 750) return current_;
+      if (started_ && elapsed < 750) {
+        // HTTP can acknowledge two observations less than 750 ms apart (e.g.
+        // variable RTT on Android). Bound decision frequency, not the evidence:
+        // the client has already advanced its cumulative counters after 200 OK.
+        pending_received_ = std::min(1000000, pending_received_ + std::clamp(s.received_frames, 0, 100000));
+        pending_lost_ = std::min(1000000, pending_lost_ + std::clamp(s.lost_frames, 0, 100000));
+        return current_;
+      }
+      if (elapsed <= 6000) {
+        s.received_frames += pending_received_;
+        s.lost_frames += pending_lost_;
+      }
+      pending_received_ = pending_lost_ = 0;
       if (!started_) { started_ = true; start_ = now_ms; }
       last_sample_ = now_ms;
       if (elapsed > 6000) { bad_ = good_ = 0; warm_until_ = now_ms + 3000; }
@@ -46,16 +58,20 @@ namespace beam::network {
       if (now_ms - start_ < 4000 || now_ms < warm_until_) return current_;
       const bool loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 2;
       const bool severe_loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 8;
+      const bool blackout = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 90;
       const bool inflated = base_rtt_ > 0 && s.rtt_ms > base_rtt_ + std::max(15, base_rtt_ / 2);
       const bool slow_decode = s.decode_us > 1000000 / fps_ + 2000;
       // A slow decoder, high geographical RTT or a single jitter spike is not congestion.
       const bool bad = loss || (s.poor && !slow_decode) || inflated;
       if (bad) {
         good_ = 0; ++bad_;
-        if ((severe_loss || bad_ >= 2) && (!changed_ || now_ms - last_change_ >= 4000)) {
+        if ((severe_loss || bad_ >= 2) && (!changed_ || now_ms - last_change_ >= (blackout ? 1000u : 4000u))) {
           // RTT alone is deliberately limited: a different route can have a higher base RTT.
           const int minimum = (loss || s.poor) ? floor_ : std::max(floor_, ceiling_ * 65 / 100);
-          const int next = std::max(minimum, current_ * (severe_loss ? 70 : 80) / 100);
+          // Near-total frame loss cannot wait through several four-second
+          // steps. Only this corroborated blackout uses the faster backoff;
+          // ordinary loss, RTT jitter and healthy image quality are unchanged.
+          const int next = std::max(minimum, current_ * (blackout ? 50 : severe_loss ? 70 : 80) / 100);
           if (next < current_) change(next, now_ms);
           bad_ = 0;
         }
@@ -87,6 +103,7 @@ namespace beam::network {
     }
     void change(int next, uint64_t now) { current_ = next; last_change_ = now; changed_ = true; }
     int ceiling_, floor_, current_, fps_, base_rtt_ = 0;
+    int pending_received_ = 0, pending_lost_ = 0;
     std::array<int, 12> rtt_window_ {};
     uint64_t rtt_bucket_ = 0;
     bool rtt_started_ = false;

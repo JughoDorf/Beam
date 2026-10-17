@@ -11,6 +11,7 @@
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -80,6 +81,46 @@ int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     try {
         {
+            BeamNetworkTelemetry data;
+            data.observeFrame(100, false);
+            data.observeFrame(100, false); // Same frame's second FEC block.
+            data.observeFrame(100, true);
+            data.observeFrame(101, false);
+            data.observeFrame(103, false); // Incomplete 101 and entirely missing 102.
+            const auto network = data.networkSnapshot();
+            require(network.received == 1 && network.lost == 2,
+                    "Network observer miscounted complete, missing or multi-block frames");
+            BeamNetworkTelemetry wrap;
+            wrap.observeFrame(UINT32_MAX, false); wrap.observeFrame(UINT32_MAX, true);
+            wrap.observeFrame(0, false); wrap.observeFrame(0, true); wrap.observeFrame(1, false);
+            require(wrap.networkSnapshot().received == 2 && wrap.networkSnapshot().lost == 0,
+                    "Network observer miscounted the 32-bit frame-number wrap");
+        }
+        {
+            // Statistics publication races with HTTP snapshots. Every frame
+            // must survive contention, including the final observation if the
+            // stream stops before there can be another publication.
+            BeamNetworkTelemetry data;
+            std::atomic<bool> done {false}, consistent {true};
+            std::vector<std::thread> readers;
+            for (int i = 0; i < 4; ++i) readers.emplace_back([&] {
+                while (!done) {
+                    const auto value = data.snapshot();
+                    if (value.received != value.sequence * 80 || value.lost != value.sequence * 10)
+                        consistent = false;
+                }
+            });
+            constexpr uint32_t windows = 100000;
+            for (uint32_t i = 0; i < windows; ++i) data.publish(80, 10, 1000, 43);
+            done = true;
+            for (auto& reader : readers) reader.join();
+            const auto last = data.snapshot();
+            require(consistent, "Snapshot mixed frame counts from different observation windows");
+            require(last.received == uint64_t(windows) * 80 && last.lost == uint64_t(windows) * 10 &&
+                    last.sequence == windows, "Concurrent HTTP snapshots discarded video/loss observations");
+            std::cout << "PASS: all 100000 observation windows retained during concurrent reads\n";
+        }
+        {
             Scope scope;
             NvComputer computer;
             computer.activeAddress = NvAddress(QStringLiteral("127.0.0.1"), 47000);
@@ -137,6 +178,32 @@ int main(int argc, char** argv) {
             const auto count = feedback().size(); scope.data->publish(90, 0, 1000, 1); QThread::msleep(60);
             require(feedback().size() == count, "Stopped worker resumed sending");
             std::cout << "PASS: fresh window notification, no fabricated zero/duplicate samples, exact deltas, variable RTT/rate bound, cancellation\n";
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock); requests.clear(); replyDelayMs = 0;
+        }
+        {
+            Scope scope; NvComputer computer;
+            computer.activeAddress = NvAddress(QStringLiteral("127.0.0.1"), 47000); computer.activeHttpsPort = 46995;
+            beamStartNetworkFeedback(&computer, "starved-video", scope.data, scope.data->beginStream(true));
+            require(wait([]{return !requests.empty();}, 1000), "Starvation worker did not start");
+            QThread::msleep(100);
+            // Video packets keep arriving, but no frame can reach the decoder.
+            // No decoder publication and no synthetic/fabricated frame counts.
+            for (uint32_t frame = 1; frame <= 61; ++frame) scope.data->observeFrame(frame, false);
+            require(wait([]{
+                for (const auto& r : requests) if (r.query.startsWith("epoch=")) return true;
+                return false;
+            }, 1500), "Loss feedback stops when no complete frame reaches the decoder");
+            QUrlQuery loss(feedback().back().query);
+            require(loss.queryItemValue("frames") == "0" && loss.queryItemValue("lost") == "60",
+                    "Starvation feedback did not carry actual unreconstructable frames");
+            require(loss.queryItemValue("rtt") == "0" && loss.queryItemValue("decode_us") == "0",
+                    "Starvation reused stale decoder/RTT measurements");
+            const auto count = feedback().size();
+            QThread::msleep(1100);
+            require(feedback().size() == count, "Idle network observer fabricated fresh loss/zero windows");
+            std::cout << "PASS: feedback continues for unreconstructable frames without decoder publication\n";
         }
         {
             std::lock_guard<std::mutex> guard(lock); requests.clear(); unsupported = true;

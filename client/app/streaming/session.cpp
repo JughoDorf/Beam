@@ -99,7 +99,8 @@ CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
     Session::clRumbleTriggers,
     Session::clSetMotionEventState,
     Session::clSetControllerLED,
-    Session::clSetAdaptiveTriggers
+    Session::clSetAdaptiveTriggers,
+    nullptr
 };
 
 Session* Session::s_ActiveSession;
@@ -236,6 +237,12 @@ void Session::clConnectionStatusUpdate(int connectionStatus)
         s_ActiveSession->m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
         break;
     }
+}
+
+void Session::clBeamVideoFrame(uint32_t frameIndex, bool complete)
+{
+    // Called by the original RTP receive thread, independently of decoding.
+    s_ActiveSession->m_BeamNetwork->observeFrame(frameIndex, complete);
 }
 
 void Session::clSetHdrMode(bool enabled)
@@ -751,6 +758,8 @@ void Session::beamRecordVideoStats(const VIDEO_STATS& s, int fps, uint32_t rtt, 
     window.durationMs = double(now - s.measurementStartUs) / 1000.0;
     const double seconds = window.durationMs / 1000.0;
     window.receivedFps = s.receivedFrames / seconds;
+    window.receivedFrames = s.receivedFrames;
+    if (s.receivedFrames) window.reassemblyMs = double(s.totalReassemblyTimeUs) / 1000.0 / s.receivedFrames;
     window.decodedFps = s.decodedFrames / seconds;
     window.renderedFps = s.renderedFrames / seconds;
     window.targetFps = fps > 0 ? uint32_t(fps) : 0;
@@ -3011,7 +3020,9 @@ bool Session::startConnectionAsync()
                 m_StreamConfig.bitrate, m_Preferences->enableVsync ? "on" : "off",
                 m_Preferences->framePacing ? "on" : "off");
 
-    int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
+    auto callbacks = k_ConnCallbacks;
+    if (m_Computer->isBeamServer && m_BeamNetwork->requested.load()) callbacks.beamVideoFrame = clBeamVideoFrame;
+    int err = LiStartConnection(&hostInfo, &m_StreamConfig, &callbacks,
                                 &m_VideoCallbacks, &m_AudioCallbacks,
                                 NULL, 0, NULL, 0);
     if (err != 0) {

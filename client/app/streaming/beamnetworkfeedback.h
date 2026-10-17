@@ -1,9 +1,8 @@
 #pragma once
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <mutex>
+#include <QSemaphore>
 #include <QString>
 
 class NvComputer;
@@ -15,6 +14,8 @@ public:
     struct Snapshot { uint64_t received = 0, lost = 0; int decodeUs = 0, rttMs = 0; uint64_t at = 0, sequence = 0; };
     void publish(uint32_t received, uint32_t lost, int decodeUs, uint32_t rttMs);
     Snapshot snapshot();
+    void observeFrame(uint32_t frameIndex, bool complete);
+    Snapshot networkSnapshot();
     unsigned beginStream(bool enabled = false);
     void stop();
     bool active(unsigned stream) const;
@@ -23,9 +24,18 @@ public:
     std::atomic<bool> poor {false}, requested {false}, reporting {false};
     std::atomic<int> supported {-1}, budgetKbps {0}, encoderKbps {0};
 private:
-    std::mutex mutex_;
-    std::condition_variable wake_;
-    Snapshot latest_;
+    // One decoder producer, HTTP consumers. All fields are atomic so a reader
+    // can retry a concurrent write without a C++ data race. Only readers retry;
+    // publication never waits for a reader or drops an observation.
+    std::atomic<uint64_t> sequence_ {0}, received_ {0}, lost_ {0}, at_ {0};
+    std::atomic<int> decodeUs_ {0}, rttMs_ {0};
+    std::atomic<uint64_t> networkSequence_ {0}, networkReceived_ {0}, networkLost_ {0}, networkAt_ {0};
+    // Only the RTP receive thread touches these two fields. Each previous frame
+    // is finalized once at the next frame, avoiding a boundary's false loss.
+    uint32_t lastFrame_ = 0;
+    unsigned networkStream_ = 0;
+    bool haveFrame_ = false, completeFrame_ = false;
+    QSemaphore wake_;
     std::atomic<unsigned> stream_ {0};
     std::atomic<bool> stopped_ {false};
 };

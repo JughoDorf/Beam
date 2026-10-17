@@ -54,6 +54,7 @@ QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startu
                 {"received_fps", v.receivedFps}, {"decoded_fps", v.decodedFps}, {"rendered_fps", v.renderedFps},
                 {"network_frame_drop_percent", v.networkDropPercent}, {"pacing_frame_drop_percent", v.pacingDropPercent},
                 {"decode_mean_ms", optional(v.decodedFrames != 0, v.decodeMs)},
+                {"frame_reassembly_mean_ms", optional(v.receivedFrames != 0, v.reassemblyMs)},
                 {"frame_queue_mean_ms", optional(v.renderedFps > 0, v.queueMs)},
                 {"render_mean_ms", optional(v.renderedFps > 0, v.renderMs)},
                 {"host_mean_ms", optional(v.hostLatencyFrames != 0, v.hostMeanMs)},
@@ -157,7 +158,7 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const QString suffix = reason == "incident" ? QString("incident-%1").arg(history.automaticReports()) : reason;
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
     const QJsonObject metadata{{"schema", 3}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
-        {"network_feedback_revision", 2},
+        {"network_feedback_revision", 3},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},
