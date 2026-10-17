@@ -68,3 +68,10 @@ encoding, transport, decoding and pacing remain governed by the existing baselin
   XML, permissions, session status, ports and unchanged display modes. No network or
   installed settings. Also prints alternating before/after scalar parsing benchmarks
   for short Beam-style replies and replies with forty display modes.
+
+* `../network/feedback_worker.pro`: production congestion worker with scripted HTTP
+  replies and deliberately offset statistics publication. Checks notification without
+  waiting the unrelated one-second poll, no synthetic zero/duplicate intervals,
+  exact cumulative deltas, a bounded minimum request interval, cancellation and legacy
+  host fallback. No real network or credentials; this measures the control worker,
+  not Wi-Fi recovery, displayed FPS or end-to-end video latency.

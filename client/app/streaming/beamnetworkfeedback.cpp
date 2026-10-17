@@ -16,6 +16,9 @@ void BeamNetworkTelemetry::publish(uint32_t received, uint32_t lost, int decodeU
     latest_.received += received; latest_.lost += lost;
     latest_.decodeUs = std::clamp(decodeUs, 0, 1000000); latest_.at = monotonicMs();
     latest_.rttMs = int(std::min<uint32_t>(10000, rttMs));
+    ++latest_.sequence;
+    guard.unlock();
+    wake_.notify_one();
 }
 BeamNetworkTelemetry::Snapshot BeamNetworkTelemetry::snapshot() {
     std::lock_guard<std::mutex> guard(mutex_);return latest_;
@@ -31,6 +34,11 @@ bool BeamNetworkTelemetry::wait(unsigned stream, int milliseconds) {
     wake_.wait_for(lock, std::chrono::milliseconds(milliseconds), [&]{return !active(stream);});
     return active(stream);
 }
+bool BeamNetworkTelemetry::waitForSample(unsigned stream, uint64_t sequence, int milliseconds) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    wake_.wait_for(lock, std::chrono::milliseconds(milliseconds), [&]{return !active(stream) || latest_.sequence != sequence;});
+    return active(stream);
+}
 void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                              const std::shared_ptr<BeamNetworkTelemetry>& data, unsigned stream) {
     NvAddress address; uint16_t port; QSslCertificate certificate;
@@ -41,23 +49,34 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
         QNetworkAccessManager nam;
         NvHTTP http(address, port, certificate, true, &nam);http.setBeamChannel(channel);
         QString epoch;unsigned errors = 0, preparing = 0;
+        uint64_t lastFeedbackReplyAt = 0;
         auto previous = data->snapshot();
         while (data->active(stream)) {
+            // New observations wake this worker, but never bypass the server's
+            // minimum feedback interval after a late HTTP response. Measure from
+            // receipt, so a slow reply followed by a fast one cannot compress
+            // the arrival interval at the server and discard a new observation.
+            const auto now = monotonicMs();
+            if (lastFeedbackReplyAt && now - lastFeedbackReplyAt < 750 &&
+                !data->wait(stream, int(750 - (now - lastFeedbackReplyAt)))) break;
+            const auto sample = data->snapshot();
             try {
                 QString query = "hello=1";
-                auto sample = data->snapshot();
-                if (!epoch.isEmpty()) {
-                    const bool fresh = sample.at && monotonicMs() - sample.at < 3000;
-                    const int frames = fresh ? int(std::min<uint64_t>(100000, sample.received - previous.received)) : 0;
-                    const int lost = fresh ? int(std::min<uint64_t>(100000, sample.lost - previous.lost)) : 0;
+                const bool fresh = sample.at && monotonicMs() - sample.at < 3000;
+                const bool feedback = !epoch.isEmpty() && fresh && sample.sequence != previous.sequence;
+                if (feedback) {
+                    const int frames = int(std::min<uint64_t>(100000, sample.received - previous.received));
+                    const int lost = int(std::min<uint64_t>(100000, sample.lost - previous.lost));
                     query = QString("epoch=%1&rtt=%2&frames=%3&lost=%4&decode_us=%5&poor=%6")
                         .arg(epoch).arg(sample.rttMs).arg(frames).arg(lost)
                         .arg(sample.decodeUs).arg(data->poor ? 1 : 0);
                 }
                 const QString reply = http.beamNetworkFeedback(query);
+                if (feedback) lastFeedbackReplyAt = monotonicMs();
                 if (!data->active(stream)) break;
                 if (NvHTTP::getXmlString(reply, "network_version") != "1") { data->supported = 0; break; }
                 const bool ready = NvHTTP::getXmlString(reply, "network_ready") == "1";
+                if (!ready) data->reporting = false;
                 if (ready && NvHTTP::getXmlString(reply, "network_supported") != "1") { data->supported = 0; break; }
                 if (ready) {
                     const auto next = NvHTTP::getXmlString(reply, "network_epoch");
@@ -72,11 +91,20 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                 if (!ready && ++preparing >= 15) break;
                 previous = sample;errors = 0;
             } catch (const GfeHttpResponseException& e) {
+                if (!data->active(stream)) break;
+                data->reporting = false;
                 if (e.getStatusCode() == 404) data->supported = 0;
                 if (e.getStatusCode() == 401 || e.getStatusCode() == 403 || e.getStatusCode() == 404 || e.getStatusCode() == 409) break;
                 if (++errors >= 5) break;
-            } catch (const QtNetworkReplyException&) { if (++errors >= 5) break; }
-            if (!data->wait(stream, errors ? 2000 : 1000)) break;
+            } catch (const QtNetworkReplyException&) {
+                if (!data->active(stream)) break;
+                data->reporting = false;
+                if (++errors >= 5) break;
+            }
+            // A repeated mailbox snapshot is not a healthy zero-frame interval.
+            // Hello requests retain capability/keepalive state without resetting
+            // the server's congestion evidence or counting old frames twice.
+            if (errors ? !data->wait(stream, 2000) : !data->waitForSample(stream, sample.sequence, 1000)) break;
         }
         if (data->active(stream)) data->reporting = false;
     });
