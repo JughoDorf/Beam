@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
     window.receivedFrames = 120; window.reassemblyMs = 2.75;
     window.networkAdaptationRequested = true; window.networkAdaptationSupported = 1;
     window.networkAdaptationActive = true; window.networkBudgetKbps = 14000; window.networkVideoKbps = 10300;
+    window.networkFrameLimitFps = 30;
     recorder.publish(window, start + 1000);
     recorder.poll(start + 1000);
     // An idle wait is not event processing; stale video is null rather than repeated FPS.
@@ -54,7 +55,7 @@ int main(int argc, char** argv) {
     QFile saved(output.filePath(files[0])); assert(saved.open(QIODevice::ReadOnly));
     auto data = QJsonDocument::fromJson(saved.readAll()).object(); saved.close();
     assert(data["schema"].toInt() == 3 && data["requested_fps"].toInt() == 120);
-    assert(data["network_feedback_revision"].toInt() == 3);
+    assert(data["network_feedback_revision"].toInt() == 4);
     assert(data["startup_limit_ms"].toInt() == 30000 && data["startup_samples"].toArray().size() == 2);
     auto samples = data["samples"].toArray(); assert(samples.size() == 2);
     assert(samples[0].toObject()["video"].toObject()["received_fps"].toDouble() == 119.8);
@@ -64,6 +65,7 @@ int main(int argc, char** argv) {
     assert(network["network_adaptation_requested"].toBool());
     assert(network["network_adaptation_supported"].toBool() && network["network_adaptation_active"].toBool());
     assert(network["network_budget_kbps"].toInt() == 14000 && network["network_video_target_kbps"].toInt() == 10300);
+    assert(network["network_frame_limit_fps"].toInt() == 30);
     assert(samples[1].toObject()["flags"].toArray().isEmpty());
     assert(samples[0].toObject()["video"].toObject()["rtt_ms"].isNull());
     assert(samples[0].toObject()["video_age_ms"].toInt() == 0);

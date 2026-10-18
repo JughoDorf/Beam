@@ -22,7 +22,7 @@ public:
     bool wait(unsigned stream, int milliseconds);
     bool waitForSample(unsigned stream, uint64_t sequence, int milliseconds);
     std::atomic<bool> poor {false}, requested {false}, reporting {false};
-    std::atomic<int> supported {-1}, budgetKbps {0}, encoderKbps {0};
+    std::atomic<int> supported {-1}, budgetKbps {0}, encoderKbps {0}, frameLimitFps {0};
 private:
     // One decoder producer, HTTP consumers. All fields are atomic so a reader
     // can retry a concurrent write without a C++ data race. Only readers retry;

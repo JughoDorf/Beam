@@ -23,6 +23,7 @@ std::vector<Request> requests;
 int workers = 0;
 int replyDelayMs = 0;
 bool unsupported = false;
+int frameCap = 30;
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
 template<class Predicate> bool wait(Predicate predicate, int ms) {
     std::unique_lock<std::mutex> guard(lock);
@@ -60,21 +61,23 @@ QString NvHTTP::getXmlString(QString xml, QString tag) {
 }
 QString NvHTTP::beamNetworkFeedback(const QString& query) {
     bool fixed;
-    int delay; size_t index;
+    int delay, cap; size_t index;
     {
         std::lock_guard<std::mutex> guard(lock);
         index = requests.size(); requests.push_back({query, Clock::now(), {}});
-        fixed = unsupported; delay = query.startsWith("epoch=") ? replyDelayMs : 0;
+        fixed = unsupported; delay = query.startsWith("epoch=") ? replyDelayMs : 0; cap = frameCap;
     }
     changed.notify_all();
     if (fixed) throw GfeHttpResponseException(404, "Scripted legacy server");
     if (delay) QThread::msleep(delay);
     { std::lock_guard<std::mutex> guard(lock); requests[index].replied = Clock::now(); }
     changed.notify_all();
-    return "<root><network_version>1</network_version><network_ready>1</network_ready>"
+    QString body = "<root><network_version>1</network_version><network_ready>1</network_ready>"
            "<network_supported>1</network_supported><network_epoch>0123456789abcdef0123456789abcdef</network_epoch>"
            "<network_active>1</network_active><network_budget_kbps>24000</network_budget_kbps>"
-           "<network_video_kbps>18188</network_video_kbps></root>";
+           "<network_video_kbps>18188</network_video_kbps>";
+    if (cap >= 0) body += QString("<network_fps_limit>%1</network_fps_limit>").arg(cap);
+    return body + "</root>";
 }
 
 int main(int argc, char** argv) {
@@ -82,6 +85,13 @@ int main(int argc, char** argv) {
     try {
         {
             BeamNetworkTelemetry data;
+            const auto old = data.beginStream(true);
+            data.frameLimitFps = 30;
+            data.stop();
+            const auto resumed = data.beginStream(true);
+            require(data.active(resumed) && !data.active(old),
+                    "Stopped telemetry cannot restart for a new stream generation");
+            require(data.frameLimitFps == 0,"New stream retained an old emergency FPS limit");
             data.observeFrame(100, false);
             data.observeFrame(100, false); // Same frame's second FEC block.
             data.observeFrame(100, true);
@@ -130,6 +140,7 @@ int main(int argc, char** argv) {
             require(wait([]{return !requests.empty();}, 2000), "Worker did not start");
             // Deliberately offset publication from the worker's ordinary timer.
             QThread::msleep(200);
+            require(scope.data->frameLimitFps == 30,"Server emergency FPS cap is missing from client telemetry");
             const auto published = Clock::now();
             scope.data->publish(75, 15, 1000, 43);
             require(wait([]{
@@ -180,7 +191,7 @@ int main(int argc, char** argv) {
             std::cout << "PASS: fresh window notification, no fabricated zero/duplicate samples, exact deltas, variable RTT/rate bound, cancellation\n";
         }
         {
-            std::lock_guard<std::mutex> guard(lock); requests.clear(); replyDelayMs = 0;
+            std::lock_guard<std::mutex> guard(lock); requests.clear(); replyDelayMs = 0; frameCap = -1;
         }
         {
             Scope scope; NvComputer computer;
@@ -188,6 +199,7 @@ int main(int argc, char** argv) {
             beamStartNetworkFeedback(&computer, "starved-video", scope.data, scope.data->beginStream(true));
             require(wait([]{return !requests.empty();}, 1000), "Starvation worker did not start");
             QThread::msleep(100);
+            require(scope.data->frameLimitFps == 0,"Older feedback API fabricated an emergency FPS cap");
             // Video packets keep arriving, but no frame can reach the decoder.
             // No decoder publication and no synthetic/fabricated frame counts.
             for (uint32_t frame = 1; frame <= 61; ++frame) scope.data->observeFrame(frame, false);

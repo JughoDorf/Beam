@@ -9,7 +9,78 @@ static void require(bool ok, const char *reason) {
   if (!ok) { std::fprintf(stderr, "FAIL: %s\n", reason); std::exit(1); }
 }
 static sample_t good(int rtt = 10) { return {rtt, 60, 0, 1000, false}; }
+static void cadence_cases() {
+  using beam::network::cadence_controller_t;
+  cadence_controller_t healthy(120), above_floor(120), sporadic(120), sparse(120), moderate(120);
+  for (uint64_t t=0;t<300000;t+=1000) {
+    healthy.update(120,0,true,t); above_floor.update(0,120,false,t);
+    sporadic.update(t%5000==0?0:120,t%5000==0?120:0,true,t);
+    sparse.update(0,7,true,t); moderate.update(90,30,true,t);
+    require(healthy.limit()==0 && above_floor.limit()==0 && sporadic.limit()==0 && sparse.limit()==0 && moderate.limit()==0,
+            "healthy, above-floor, isolated, sparse and moderate loss cannot limit FPS");
+  }
+  cadence_controller_t emergency(120);
+  emergency.update(0,120,true,0);
+  require(emergency.limit()==0,"one heavy loss observation cannot start the cadence fallback");
+  emergency.update(0,120,true,300);
+  require(emergency.limit()==0,"flooding cannot accelerate cadence decisions");
+  emergency.update(0,120,true,1000);
+  require(emergency.limit()==60,"two eligible floor observations start the emergency cap");
+  for(uint64_t t=2000;t<20000;t+=1000) emergency.update(0,30,true,t);
+  require(emergency.limit()==15,"persistent emergency has a bounded 15 FPS floor");
+  for(uint64_t t=20000;t<30000;t+=1000) emergency.update(0,0,true,t);
+  require(emergency.limit()==15,"idle windows are not recovery evidence");
+  for(int fps:{1,5,15}) {
+    cadence_controller_t low(fps);
+    for(uint64_t t=0;t<20000;t+=1000)low.update(0,120,true,t);
+    require(low.limit()==0,"fallback never raises or lowers an already low requested FPS");
+  }
+  cadence_controller_t probe(60);
+  probe.update(0,60,true,0);probe.update(0,60,true,1000);
+  require(probe.limit()==30,"60 FPS emergency starts at 30");
+  for(uint64_t t=2000;t<=16000;t+=1000)probe.update(30,0,true,t);
+  require(probe.limit()==36,"recovery probes one bounded FPS step after sustained health");
+  probe.update(15,5,true,17000);
+  require(probe.limit()==30,"a lossy recovery probe returns to the previous safe cadence");
+  for(uint64_t t=18000;t<47000;t+=1000)probe.update(30,0,true,t);
+  require(probe.limit()==30,"a failed probe postpones the next attempt");
+  probe.update(30,0,true,47000);
+  require(probe.limit()==36,"recovery resumes after the hold");
+  probe.update(30,0,true,55000);
+  require(probe.limit()==30,"feedback silence cannot certify an unverified FPS probe");
+  for(uint64_t t=56000;t<180000;t+=1000)probe.update(30,0,true,t);
+  require(probe.limit()==0,"sustained health restores the original admission path");
+
+  beam::network::state_t state(14000,60,20,192,"cadence-test");state.backend=1;
+  for(uint64_t t=0;t<=6000;t+=1000)state.feedback({1,0,60,0,true},t);
+  require(state.frame_limit_fps>0 && state.budget_kbps==2000,"cadence waits until bitrate has reached its floor");
+  for(uint64_t t=7000;t<180000;t+=1000) {
+    const int before=state.frame_limit_fps;
+    state.feedback(good(),t);
+    if(before>0)require(state.budget_kbps==2000,"FPS and bitrate do not probe upward simultaneously");
+  }
+  require(state.frame_limit_fps==0 && state.budget_kbps>2000,"both controls recover in sequence");
+
+  beam::network::frame_admission_t gate;
+  for(uint64_t n=0;n<1000;n++)require(gate.ready(n,0),"disabled cadence always admits without a clock dependency");
+  int admitted=0;
+  for(uint64_t n=0;n<600;n++) {
+    const auto now=n*1000000000ull/60;
+    if(gate.ready(now,15)) {
+      require(gate.ready(now,15),"pre-conversion and pre-encode checks do not consume the same deadline twice");
+      gate.sent(now);admitted++;
+    }
+  }
+  require(admitted>=149 && admitted<=151,"60 FPS raw input admits approximately 15 FPS with no frame queue");
+  require(gate.ready(20000000000ull,15),"late capture can emit the newest image");
+  gate.sent(20000000000ull);
+  for(int i=0;i<100;i++)require(!gate.ready(20000000000ull,15),"late capture cannot accumulate a catch-up burst");
+  require(gate.ready(20000000000ull,60),"a changed limit starts from the current frame");
+  gate.sent(20000000000ull);
+  require(gate.ready(20000000000ull,0) && gate.ready(20000000000ull,15),"disable and re-enable clear obsolete deadlines");
+}
 int main() {
+  cadence_cases();
   controller_t stable(50000, 60), geographic(50000, 60), jitter(50000, 60), idle(50000, 60), cpu(50000, 60);
   for (uint64_t t = 0; t < 300000; t += 1000) {
     require(stable.update(good(), t) == 50000, "healthy link keeps requested image quality");

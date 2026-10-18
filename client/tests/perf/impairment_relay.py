@@ -63,6 +63,7 @@ class Relay:
         thread = threading.Thread(target=run, daemon=True)
         self.threads.append(thread)
         thread.start()
+        return thread
 
     def start(self):
         relay = self
@@ -102,6 +103,7 @@ class Relay:
                                 relay.feedback_timeline.append(dict(
                                     t=round(time.monotonic()-relay.started, 3),
                                     budget_kbps=budget, encoder_target_kbps=target,
+                                    fps_limit=int(root.findtext('network_fps_limit', '0')),
                                     active=root.findtext('network_active') == '1'))
                     self.send_response(response.status)
                     self.send_header('Content-Type', response.getheader('Content-Type', 'application/xml'))
@@ -124,10 +126,16 @@ class Relay:
                 with socket.create_connection((HOST, 48021), timeout=8) as backend:
                     backend.settimeout(None)
                     relay.sockets.extend([self.request, backend])
+                    finished = threading.Event()
                     def copy(source, target):
                         pending = b''
-                        while not relay.done.is_set():
-                            data = source.recv(65536)
+                        while not relay.done.is_set() and not finished.is_set():
+                            try:
+                                data = source.recv(65536)
+                            except OSError:
+                                if relay.done.is_set() or finished.is_set():
+                                    return
+                                raise
                             if not data:
                                 # Sunshine plaintext DESCRIBE sends a body without
                                 # Content-Length and delimits it by closing TCP.
@@ -147,8 +155,17 @@ class Relay:
                                     break
                                 target.sendall(mapped(pending[:end]))
                                 pending = pending[end:]
-                    relay.spawn(copy, self.request, backend)
-                    copy(backend, self.request)
+                    upstream = relay.spawn(copy, self.request, backend)
+                    try:
+                        copy(backend, self.request)
+                    finally:
+                        # DESCRIBE ends with backend EOF. Stop the reader before
+                        # the handler/context closes sockets it may still use.
+                        finished.set()
+                        for sock in (self.request, backend):
+                            with contextlib.suppress(OSError):
+                                sock.shutdown(socket.SHUT_RD)
+                        upstream.join(2)
         server = socketserver.ThreadingTCPServer((HOST, 47021), RTSP)
         server.daemon_threads = True
         self.servers.append(server)

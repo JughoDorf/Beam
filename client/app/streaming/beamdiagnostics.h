@@ -17,7 +17,7 @@ struct VideoWindow {
     uint32_t targetFps = 0, receivedFrames = 0, decodedFrames = 0, hostLatencyFrames = 0;
     uint32_t rttMs = 0, rttVarianceMs = 0;
     bool networkAdaptationRequested = false, networkAdaptationActive = false;
-    int networkAdaptationSupported = -1, networkBudgetKbps = 0, networkVideoKbps = 0;
+    int networkAdaptationSupported = -1, networkBudgetKbps = 0, networkVideoKbps = 0, networkFrameLimitFps = 0;
 };
 struct Resources {
     bool cpuAvailable = false, memoryAvailable = false;

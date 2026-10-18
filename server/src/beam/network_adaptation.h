@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include "network_cadence.h"
 
 namespace beam::network {
   struct sample_t {
@@ -29,7 +30,7 @@ namespace beam::network {
         ceiling_(std::clamp(ceiling_kbps, 1000, 1000000)),
         floor_(std::min(ceiling_, 2000)), current_(ceiling_), fps_(std::max(1, fps)) {}
 
-    int update(sample_t s, uint64_t now_ms) {
+    int update(sample_t s, uint64_t now_ms, bool allow_recovery = true) {
       if (started_ && now_ms <= last_sample_) return current_;
       const auto elapsed = started_ ? now_ms - last_sample_ : 0;
       if (started_ && elapsed < 750) {
@@ -83,7 +84,7 @@ namespace beam::network {
         bad_ = 0;
         // Count wall-clock healthy time, not request count. Missing feedback is not health.
         good_ += elapsed > 0 ? std::min<uint64_t>(elapsed, 2500) : 0;
-        if (good_ >= 15000 && (!changed_ || now_ms - last_change_ >= 5000)) {
+        if (allow_recovery && good_ >= 15000 && (!changed_ || now_ms - last_change_ >= 5000)) {
           const int next = std::min(ceiling_, current_ + std::max(500, current_ / 20));
           if (next != current_) change(next, now_ms);
         }
@@ -93,6 +94,7 @@ namespace beam::network {
 
     int current() const { return current_; }
     int ceiling() const { return ceiling_; }
+    int floor() const { return floor_; }
 
   private:
     void observe_rtt(int rtt, uint64_t now, bool stale) {
@@ -131,12 +133,15 @@ namespace beam::network {
   class state_t {
   public:
     state_t(int ceiling, int fps, int fec, int audio, std::string epoch) :
-        epoch(std::move(epoch)), policy_(ceiling, fps), fec_(fec), audio_(audio) { budget_kbps.store(policy_.ceiling()); }
+        epoch(std::move(epoch)), policy_(ceiling, fps), cadence_(fps), fec_(fec), audio_(audio) { budget_kbps.store(policy_.ceiling()); }
 
     bool feedback(const sample_t &s, uint64_t now_ms) {
       std::lock_guard lock(mutex_);
       if (backend.load(std::memory_order_acquire) != 1) return false;
-      const int budget = policy_.update(s, now_ms);
+      const bool was_at_floor = policy_.current() <= policy_.floor();
+      const int budget = policy_.update(s, now_ms, cadence_.limit() == 0);
+      cadence_.update(s.received_frames, s.lost_frames, was_at_floor && budget <= policy_.floor(), now_ms);
+      frame_limit_fps.store(cadence_.limit(), std::memory_order_relaxed);
       budget_kbps.store(budget, std::memory_order_relaxed);
       target_kbps.store(encoder_kbps(budget, fec_, audio_), std::memory_order_relaxed);
       return true;
@@ -145,10 +150,12 @@ namespace beam::network {
     const std::string epoch;
     std::atomic<int> backend {0};  ///< 0: preparing, 1: supports live rate changes, -1: fixed.
     std::atomic<int> target_kbps {0}, applied_kbps {0}, budget_kbps {0};
+    std::atomic<int> frame_limit_fps {0};
 
   private:
     std::mutex mutex_;
     controller_t policy_;
+    cadence_controller_t cadence_;
     int fec_, audio_;
   };
 }

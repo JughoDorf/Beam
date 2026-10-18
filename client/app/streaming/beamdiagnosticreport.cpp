@@ -64,7 +64,8 @@ QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startu
                 {"network_adaptation_supported", v.networkAdaptationSupported < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(v.networkAdaptationSupported != 0)},
                 {"network_adaptation_active", v.networkAdaptationActive},
                 {"network_budget_kbps", optional(v.networkBudgetKbps > 0, v.networkBudgetKbps)},
-                {"network_video_target_kbps", optional(v.networkVideoKbps > 0, v.networkVideoKbps)}});
+                {"network_video_target_kbps", optional(v.networkVideoKbps > 0, v.networkVideoKbps)},
+                {"network_frame_limit_fps", v.networkFrameLimitFps}});
         } else row.insert("video", QJsonValue(QJsonValue::Null));
         samples.append(row);
     }
@@ -158,7 +159,7 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const QString suffix = reason == "incident" ? QString("incident-%1").arg(history.automaticReports()) : reason;
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
     const QJsonObject metadata{{"schema", 3}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
-        {"network_feedback_revision", 3},
+        {"network_feedback_revision", 4},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},

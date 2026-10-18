@@ -2382,6 +2382,7 @@ namespace nvhttp {
     tree.put("root.network_epoch", state->epoch);
     tree.put("root.network_budget_kbps", state->budget_kbps.load(std::memory_order_relaxed));
     tree.put("root.network_video_kbps", state->applied_kbps.load(std::memory_order_relaxed));
+    tree.put("root.network_fps_limit", state->frame_limit_fps.load(std::memory_order_relaxed));
     std::ostringstream data; pt::write_xml(data, tree);
     response->write(data.str());
     // Keep this authenticated connection alive; telemetry must not force a TLS handshake each second.

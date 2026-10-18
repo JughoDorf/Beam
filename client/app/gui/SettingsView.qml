@@ -1804,7 +1804,7 @@ Item {
                         id: adaptiveNetwork
                         objectName: "adaptiveNetwork"
                         width: parent.width
-                        text: qsTr("Подстраивать битрейт при перегрузке сети")
+                        text: qsTr("Подстраивать поток при перегрузке сети")
                         font.pixelSize: 13
                         checked: StreamingPreferences.beamAdaptiveNetwork
                         onToggled: StreamingPreferences.beamAdaptiveNetwork = checked
@@ -1812,7 +1812,7 @@ Item {
                     SettingsLabel {
                         width: parent.width
                         wrapMode: Text.Wrap
-                        text: qsTr("Выбранный битрейт остаётся верхним пределом. Beam временно снижает нагрузку при потерях и росте задержки, затем возвращает качество. Разрешение и FPS сохраняются. Требуется поддержка сервера и кодировщика.")
+                        text: qsTr("Выбранные битрейт и FPS остаются верхними пределами. Beam сначала снижает битрейт. Если тяжёлые потери продолжаются на минимуме, временно снижает FPS, затем постепенно возвращает частоту и качество. Разрешение сохраняется. Требуется поддержка сервера и кодировщика.")
                     }
                 }
             }

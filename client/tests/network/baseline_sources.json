@@ -50,5 +50,20 @@
       "ref": "8ecfc752",
       "sha256": "d91943cbbeaede4a45395d5c4a1b8cb736cd0d6802047e2bea62d0d01ea40b00"
     }
-  ]
+  ],
+  "server_frame_admission": {
+    "path": "src/video.cpp",
+    "start": "  void encode_run(\n",
+    "end": "  input::touch_port_t make_port(",
+    "ref": "861f743a pre-emergency-cadence encode_run",
+    "sha256": "e5fa5fb076c30a8149276f7ad54d65ad249f9f06ece3d4d1abdeb398f777f3e3",
+    "additions": [
+      "    std::uint64_t beam_network_filtered_frames = 0;\n    beam::network::frame_admission_t beam_frame_admission;\n",
+      "      const int beam_frame_limit = config.beam_network && config.beam_network->backend.load(std::memory_order_acquire) == 1 ?\n        config.beam_network->frame_limit_fps.load(std::memory_order_relaxed) : 0;\n      auto beam_frame_ready = [&] {\n        if (beam_frame_limit <= 0) return beam_frame_admission.ready(0, 0);\n        const auto now = std::chrono::steady_clock::now().time_since_epoch();\n        return beam_frame_admission.ready(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count(), beam_frame_limit);\n      };\n",
+      "          if (beam_frame_limit > 0 && !beam_frame_ready()) {\n            ++beam_network_filtered_frames;\n            continue;  // Only raw images; a pending IDR flag survives until encode.\n          }\n\n",
+      "      // Also gate duplicate/IDR frames without a newly captured image. Flags are\n      // cleared only after an encoded frame, exactly as in the original path.\n      if (!beam_frame_ready()) { ++beam_network_filtered_frames; continue; }\n      const auto beam_encode_started = beam_frame_limit > 0 ? std::chrono::steady_clock::now().time_since_epoch() : std::chrono::steady_clock::duration::zero();\n",
+      "\n      beam_frame_admission.sent(std::chrono::duration_cast<std::chrono::nanoseconds>(beam_encode_started).count());\n",
+      "        if (beam_frame_limit > 0 || beam_network_filtered_frames > 0) {\n          BOOST_LOG(info) << std::format(\"Beam: emergency network cadence {} FPS, omitted {} raw frames\", beam_frame_limit, beam_network_filtered_frames);\n        }\n        beam_network_filtered_frames = 0;\n"
+    ]
+  }
 }

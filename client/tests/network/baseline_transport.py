@@ -91,4 +91,12 @@ for name in ['app/streaming/session.cpp','app/streaming/session.h','app/backend/
     for term in ['beamNetworkMode','m_BeamUnstableNetwork','LiBeamSetDecodeQueueDepth','&beamnet=','beamNetworkTitle']:
         assert term not in text,(name,term)
 assert 'LiBeamSetInputBlocked' in (C/'moonlight-common-c/moonlight-common-c/src/InputStream.c').read_text(encoding='utf-8')
+entry=data['server_frame_admission']
+text=(S/entry['path']).read_text(encoding='utf-8')
+a=text.index(entry['start']);region=text[a:text.index(entry['end'],a)]
+for addition in entry['additions']:
+    assert region.count(addition)==1,'Unreviewed emergency admission change'
+    region=region.replace(addition,'')
+assert digest(region)==entry['sha256'],'Original encode_run changed outside emergency admission'
+print('FRAME ADMISSION PASS: pre-R6 encode_run preserved after exact emergency additions')
 print('BASELINE TRANSPORT PASS: original queues/recovery/audio, configured FEC and pacing; input gate retained')

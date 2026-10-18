@@ -57,8 +57,10 @@ BeamNetworkTelemetry::Snapshot BeamNetworkTelemetry::networkSnapshot() {
     }
 }
 unsigned BeamNetworkTelemetry::beginStream(bool enabled) {
-    poor = false; requested = enabled; reporting = false; supported = -1; budgetKbps = encoderKbps = 0;
-    const unsigned stream = ++stream_;wake_.release();return stream;
+    const unsigned stream = ++stream_;
+    poor = false; requested = enabled; reporting = false; supported = -1; budgetKbps = encoderKbps = frameLimitFps = 0;
+    stopped_ = false;
+    wake_.release();return stream;
 }
 void BeamNetworkTelemetry::stop() { reporting = false; stopped_ = true; wake_.release(); }
 bool BeamNetworkTelemetry::active(unsigned stream) const { return !stopped_ && stream_ == stream; }
@@ -132,6 +134,7 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                     data->reporting = NvHTTP::getXmlString(reply, "network_active") == "1";
                     data->budgetKbps = NvHTTP::getXmlString(reply, "network_budget_kbps").toInt();
                     data->encoderKbps = NvHTTP::getXmlString(reply, "network_video_kbps").toInt();
+                    data->frameLimitFps = std::clamp(NvHTTP::getXmlString(reply, "network_fps_limit").toInt(), 0, 1000);
                 }
                 if (!ready && ++preparing >= 15) break;
                 previous = sample; previousNetwork = network; errors = 0;

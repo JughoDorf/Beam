@@ -2172,6 +2172,8 @@ namespace video {
     bool missing_frame_timestamp_warning_logged = false;
     auto beam_stats_start = std::chrono::steady_clock::now();
     std::uint64_t beam_captured_frames = 0, beam_encoded_frames = 0, beam_filtered_frames = 0;
+    std::uint64_t beam_network_filtered_frames = 0;
+    beam::network::frame_admission_t beam_frame_admission;
 
     while (true) {
       // Break out of the encoding loop if any of the following are true:
@@ -2186,6 +2188,13 @@ namespace video {
       }
 
       bool requested_idr_frame = false;
+      const int beam_frame_limit = config.beam_network && config.beam_network->backend.load(std::memory_order_acquire) == 1 ?
+        config.beam_network->frame_limit_fps.load(std::memory_order_relaxed) : 0;
+      auto beam_frame_ready = [&] {
+        if (beam_frame_limit <= 0) return beam_frame_admission.ready(0, 0);
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        return beam_frame_admission.ready(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count(), beam_frame_limit);
+      };
 
       while (invalidate_ref_frames_events->peek()) {
         if (auto frames = invalidate_ref_frames_events->pop(0ms)) {
@@ -2220,6 +2229,11 @@ namespace video {
           auto current_timestamp = *frame_timestamp;
           auto time_diff = current_timestamp - encode_frame_timestamp;
 
+          if (beam_frame_limit > 0 && !beam_frame_ready()) {
+            ++beam_network_filtered_frames;
+            continue;  // Only raw images; a pending IDR flag survives until encode.
+          }
+
           // If new frame comes in way too fast, just drop
           if (time_diff < -frame_variation_threshold) {
             ++beam_filtered_frames;
@@ -2243,10 +2257,16 @@ namespace video {
         }
       }
 
+      // Also gate duplicate/IDR frames without a newly captured image. Flags are
+      // cleared only after an encoded frame, exactly as in the original path.
+      if (!beam_frame_ready()) { ++beam_network_filtered_frames; continue; }
+      const auto beam_encode_started = beam_frame_limit > 0 ? std::chrono::steady_clock::now().time_since_epoch() : std::chrono::steady_clock::duration::zero();
       if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp)) {
         BOOST_LOG(error) << "Could not encode video packet"sv;
         break;
       }
+
+      beam_frame_admission.sent(std::chrono::duration_cast<std::chrono::nanoseconds>(beam_encode_started).count());
 
       ++beam_encoded_frames;
       const auto beam_now = std::chrono::steady_clock::now();
@@ -2257,6 +2277,10 @@ namespace video {
                                       beam_encoded_frames / beam_elapsed, beam_filtered_frames);
         beam_stats_start = beam_now;
         beam_captured_frames = beam_encoded_frames = beam_filtered_frames = 0;
+        if (beam_frame_limit > 0 || beam_network_filtered_frames > 0) {
+          BOOST_LOG(info) << std::format("Beam: emergency network cadence {} FPS, omitted {} raw frames", beam_frame_limit, beam_network_filtered_frames);
+        }
+        beam_network_filtered_frames = 0;
       }
       session->request_normal_frame();
     }
