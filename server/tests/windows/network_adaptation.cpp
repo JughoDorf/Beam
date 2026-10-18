@@ -27,6 +27,27 @@ int main() {
   controller_t blocked(50000, 60);
   for (uint64_t t=0;t<5000;t+=1000) blocked.update(good(), t);
   require(blocked.update({100, 1, 59, 1000, true},5000) < 50000, "almost no received frames still signals active congestion");
+  controller_t startup_blackout(14000, 60), startup_jitter(14000, 60), startup_sparse(14000, 60);
+  require(startup_blackout.update({0, 0, 60, 0, false}, 0) == 7000,
+          "confirmed startup blackout must not wait through the ordinary warmup");
+  require(startup_blackout.update({1, 0, 30, 0, true}, 300) == 7000,
+          "startup emergency retains the minimum report interval");
+  require(startup_blackout.update({1, 0, 30, 0, true}, 1000) == 3500,
+          "pending early losses remain evidence during startup recovery");
+  for (uint64_t t=0; t<4000; t+=1000) {
+    require(startup_jitter.update({150, 45, 15, 0, true}, t) == 14000,
+            "ordinary startup loss/RTT keeps the original warmup");
+    require(startup_sparse.update({150, 0, 7, 0, true}, t) == 14000,
+            "too few startup frames cannot cause an emergency quality cut");
+  }
+  controller_t resumed_blackout(14000, 60), resumed_jitter(14000, 60);
+  for (uint64_t t=0; t<5000; t+=1000) {
+    resumed_blackout.update(good(),t); resumed_jitter.update(good(),t);
+  }
+  require(resumed_blackout.update({1, 0, 60, 0, true}, 15000) == 7000,
+          "a confirmed blackout after feedback silence must not restart a blind warmup");
+  require(resumed_jitter.update({150, 45, 15, 0, true}, 15000) == 14000,
+          "ordinary loss after feedback silence still rearms warmup");
   controller_t blackout(14000, 60);
   for (uint64_t t=0;t<5000;t+=1000) blackout.update(good(), t);
   require(blackout.update({1, 0, 60, 0, true}, 5000) == 7000,

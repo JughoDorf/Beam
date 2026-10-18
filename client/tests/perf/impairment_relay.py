@@ -12,6 +12,7 @@ import contextlib
 import heapq
 import http.client
 import http.server
+import math
 import re
 import selectors
 import socket
@@ -19,6 +20,7 @@ import socketserver
 import ssl
 import threading
 import time
+import xml.etree.ElementTree as ET
 
 HOST = '127.0.0.1'
 
@@ -32,11 +34,15 @@ def mapped(data):
 
 
 class Relay:
-    def __init__(self, certificate, key, client_context, profile='bursts', capacity_bps=3000000):
+    def __init__(self, certificate, key, client_context, profile='bursts', capacity_bps=3000000,
+                 bottleneck_start=12., bottleneck_end=40.):
         assert profile in ('clean', 'bursts', 'bottleneck')
         self.profile, self.client_context = profile, client_context
         assert 100000 <= capacity_bps <= 100000000
         self.capacity_bps = capacity_bps
+        assert math.isfinite(bottleneck_start) and math.isfinite(bottleneck_end)
+        assert 0 <= bottleneck_start < bottleneck_end
+        self.bottleneck_start, self.bottleneck_end = bottleneck_start, bottleneck_end
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.load_cert_chain(certificate, key)
         self.done = threading.Event()
@@ -44,6 +50,7 @@ class Relay:
         self.started = None
         self.stats = collections.Counter()
         self.timeline = []
+        self.feedback_timeline = []
         self.errors = []
 
     def spawn(self, fn, *args):
@@ -84,6 +91,18 @@ class Relay:
                     self.backend.request('GET', path)
                     response = self.backend.getresponse()
                     body = mapped(response.read())
+                    if path.split('?')[0] == '/beam/network' and relay.started is not None:
+                        # Observe existing replies; no extra requests and no epoch,
+                        # channel, certificate or query credentials in the results.
+                        with contextlib.suppress(ET.ParseError, ValueError, TypeError):
+                            root = ET.fromstring(body)
+                            budget = int(root.findtext('network_budget_kbps'))
+                            target = int(root.findtext('network_video_kbps'))
+                            if len(relay.feedback_timeline) < 20000:
+                                relay.feedback_timeline.append(dict(
+                                    t=round(time.monotonic()-relay.started, 3),
+                                    budget_kbps=budget, encoder_target_kbps=target,
+                                    active=root.findtext('network_active') == '1'))
                     self.send_response(response.status)
                     self.send_header('Content-Type', response.getheader('Content-Type', 'application/xml'))
                     self.send_header('Content-Length', str(len(body)))
@@ -185,7 +204,7 @@ class Relay:
                         if 25 <= t < 25.040:
                             self.stats['dropped'] += 1
                             continue
-                    elif self.profile == 'bottleneck' and 12 <= t < 40:
+                    elif self.profile == 'bottleneck' and self.bottleneck_start <= t < self.bottleneck_end:
                         due = max(now, next_send) + len(data) * 8 / self.capacity_bps
                         if due - now > .1:
                             self.stats['dropped'] += 1

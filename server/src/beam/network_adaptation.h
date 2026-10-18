@@ -55,10 +55,14 @@ namespace beam::network {
       const int total = std::max(0, s.received_frames) + std::max(0, s.lost_frames);
       const bool active = total >= 8;
       if (!active) { bad_ = good_ = 0; return current_; }
-      if (now_ms - start_ < 4000 || now_ms < warm_until_) return current_;
       const bool loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 2;
       const bool severe_loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 8;
       const bool blackout = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 90;
+      // Discovery/decoder startup can be noisy, but a corroborated near-total
+      // frame blackout is already actionable. Waiting four seconds (or rearming
+      // after feedback silence) needlessly prolongs the absence of an image.
+      // Keep the warmup for ordinary loss, RTT-only spikes and sparse samples.
+      if (!blackout && (now_ms - start_ < 4000 || now_ms < warm_until_)) return current_;
       const bool inflated = base_rtt_ > 0 && s.rtt_ms > base_rtt_ + std::max(15, base_rtt_ / 2);
       const bool slow_decode = s.decode_us > 1000000 / fps_ + 2000;
       // A slow decoder, high geographical RTT or a single jitter spike is not congestion.
