@@ -24,6 +24,8 @@ int workers = 0;
 int replyDelayMs = 0;
 bool unsupported = false;
 int frameCap = 30;
+unsigned failuresRemaining = 0, preparingRemaining = 0;
+int terminalStatus = 0;
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
 template<class Predicate> bool wait(Predicate predicate, int ms) {
     std::unique_lock<std::mutex> guard(lock);
@@ -60,19 +62,30 @@ QString NvHTTP::getXmlString(QString xml, QString tag) {
     return {};
 }
 QString NvHTTP::beamNetworkFeedback(const QString& query) {
-    bool fixed;
+    bool fixed, temporaryFailure, preparing;
     int delay, cap; size_t index;
     {
         std::lock_guard<std::mutex> guard(lock);
         index = requests.size(); requests.push_back({query, Clock::now(), {}});
         fixed = unsupported; delay = query.startsWith("epoch=") ? replyDelayMs : 0; cap = frameCap;
+        temporaryFailure = failuresRemaining > 0;
+        if (temporaryFailure) --failuresRemaining;
+        preparing = preparingRemaining > 0;
+        if (preparing) --preparingRemaining;
     }
     changed.notify_all();
     if (fixed) throw GfeHttpResponseException(404, "Scripted legacy server");
+    if (terminalStatus) throw GfeHttpResponseException(terminalStatus, "Scripted terminal response");
+    if (temporaryFailure) {
+        if (index % 2) throw QtNetworkReplyException(QNetworkReply::TimeoutError, "Scripted timeout");
+        throw GfeHttpResponseException(503, "Scripted temporary outage");
+    }
     if (delay) QThread::msleep(delay);
     { std::lock_guard<std::mutex> guard(lock); requests[index].replied = Clock::now(); }
     changed.notify_all();
-    QString body = "<root><network_version>1</network_version><network_ready>1</network_ready>"
+    QString body = "<root><network_version>1</network_version>";
+    if (preparing) return body + "<network_ready>0</network_ready></root>";
+    body += "<network_ready>1</network_ready>"
            "<network_supported>1</network_supported><network_epoch>0123456789abcdef0123456789abcdef</network_epoch>"
            "<network_active>1</network_active><network_budget_kbps>24000</network_budget_kbps>"
            "<network_video_kbps>18188</network_video_kbps>";
@@ -87,11 +100,13 @@ int main(int argc, char** argv) {
             BeamNetworkTelemetry data;
             const auto old = data.beginStream(true);
             data.frameLimitFps = 30;
+            data.retryCount = 6;
             data.stop();
             const auto resumed = data.beginStream(true);
             require(data.active(resumed) && !data.active(old),
                     "Stopped telemetry cannot restart for a new stream generation");
             require(data.frameLimitFps == 0,"New stream retained an old emergency FPS limit");
+            require(data.retryCount == 0,"New stream retained an old retry state");
             data.observeFrame(100, false);
             data.observeFrame(100, false); // Same frame's second FEC block.
             data.observeFrame(100, true);
@@ -191,6 +206,14 @@ int main(int argc, char** argv) {
             std::cout << "PASS: fresh window notification, no fabricated zero/duplicate samples, exact deltas, variable RTT/rate bound, cancellation\n";
         }
         {
+            BeamNetworkTelemetry data;
+            const auto stream=data.beginStream(true);
+            const auto start=Clock::now();
+            std::thread sleeper([&]{data.wait(stream,8000);});
+            QThread::msleep(30);data.stop();sleeper.join();
+            require(Clock::now()-start<std::chrono::milliseconds(400),"Long retry delay blocks session shutdown");
+        }
+        {
             std::lock_guard<std::mutex> guard(lock); requests.clear(); replyDelayMs = 0; frameCap = -1;
         }
         {
@@ -216,6 +239,81 @@ int main(int argc, char** argv) {
             QThread::msleep(1100);
             require(feedback().size() == count, "Idle network observer fabricated fresh loss/zero windows");
             std::cout << "PASS: feedback continues for unreconstructable frames without decoder publication\n";
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock); requests.clear(); failuresRemaining=0;
+        }
+        {
+            Scope scope;NvComputer computer;
+            computer.activeAddress=NvAddress(QStringLiteral("127.0.0.1"),47000);computer.activeHttpsPort=46995;
+            beamStartNetworkFeedback(&computer,"retry-test",scope.data,scope.data->beginStream(true));
+            require(wait([]{return !requests.empty() && requests.back().replied!=Clock::time_point{};},1000),"Retry worker hello did not complete");
+            QThread::msleep(40);
+            {std::lock_guard<std::mutex> guard(lock);failuresRemaining=6;}
+            scope.data->publish(30,30,1000,1);
+            require(wait([]{return requests.size()>=8 && requests.back().replied!=Clock::time_point{};},45000),
+                    "Temporary HTTP failures permanently stopped adaptation after five errors");
+            QThread::msleep(40);
+            auto sent=feedback();
+            require(sent.size()==1,"Unacknowledged frame counts were replayed after a failed request");
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                const int expected[]{1000,2000,4000,8000,8000,8000};
+                for(size_t i=2;i<8;i++) {
+                    require(requests[i].query=="hello=1","Retry did not re-synchronize using hello");
+                    require(std::chrono::duration_cast<std::chrono::milliseconds>(requests[i].at-requests[i-1].at).count()>=expected[i-2]-50,
+                            "Failure retry bypassed its bounded backoff");
+                }
+            }
+            require(scope.data->reporting,"Successful retry did not restore adaptation");
+            require(scope.data->retryCount==0,"Successful retry did not clear its diagnostic state");
+            scope.data->publish(13,7,1000,1);
+            require(wait([]{unsigned n=0;for(const auto& r:requests)if(r.query.startsWith("epoch="))++n;return n>=2;},1500),
+                    "Recovered worker did not forward the next fresh observation");
+            QUrlQuery fresh(feedback().back().query);
+            require(fresh.queryItemValue("frames")=="13" && fresh.queryItemValue("lost")=="7",
+                    "Recovery mixed old ambiguous counts into a fresh interval");
+            std::cout<<"PASS: six transient HTTP/timeout failures, bounded retry, hello resync, fresh deltas, no permanent stop\n";
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock);requests.clear();preparingRemaining=17;
+        }
+        {
+            Scope scope;NvComputer computer;
+            computer.activeAddress=NvAddress(QStringLiteral("127.0.0.1"),47000);computer.activeHttpsPort=46995;
+            beamStartNetworkFeedback(&computer,"preparing-test",scope.data,scope.data->beginStream(true));
+            require(wait([]{return requests.size()>=18 && requests.back().replied!=Clock::time_point{};},28000),
+                    "Slow encoder readiness permanently stopped adaptation");
+            QThread::msleep(40);
+            require(scope.data->reporting,"Worker did not recover from a long preparation interval");
+            std::cout<<"PASS: readiness after 17 replies recovers without reconnecting the stream\n";
+        }
+        {
+            {std::lock_guard<std::mutex> guard(lock);requests.clear();}
+            Scope scope;NvComputer computer;
+            computer.activeAddress=NvAddress(QStringLiteral("127.0.0.1"),47000);computer.activeHttpsPort=46995;
+            beamStartNetworkFeedback(&computer,"revoked-after-retry",scope.data,scope.data->beginStream(true));
+            require(wait([]{return !requests.empty() && requests.back().replied!=Clock::time_point{};},1000),"Revocation fixture did not start");
+            QThread::msleep(40);
+            {std::lock_guard<std::mutex> guard(lock);failuresRemaining=1;}
+            scope.data->publish(60,0,1000,1);
+            require(wait([]{return requests.size()>=2;},1000),"Temporary failure was not attempted");
+            QThread::msleep(40);
+            require(scope.data->retryCount==1,"Temporary failure was not recorded");
+            {std::lock_guard<std::mutex> guard(lock);terminalStatus=403;}
+            require(wait([]{return workers==0;},1500),"Revoked access continued retrying");
+            require(scope.data->retryCount==0 && !scope.data->reporting,"Terminal stop retained a false retrying diagnostic");
+        }
+        for(int status:{400,401,403,409}) {
+            {std::lock_guard<std::mutex> guard(lock);requests.clear();terminalStatus=status;}
+            Scope scope;NvComputer computer;
+            computer.activeAddress=NvAddress(QStringLiteral("127.0.0.1"),47000);computer.activeHttpsPort=46995;
+            beamStartNetworkFeedback(&computer,"terminal-test",scope.data,scope.data->beginStream(true));
+            require(wait([]{return !requests.empty() && workers==0;},1500),"Terminal protocol/auth failure is being retried");
+            require(requests.size()==1 && !scope.data->reporting,"Terminal response did not stop retries");
+        }
+        {
+            std::lock_guard<std::mutex> guard(lock);terminalStatus=0;
         }
         {
             std::lock_guard<std::mutex> guard(lock); requests.clear(); unsupported = true;

@@ -17,38 +17,25 @@ public final class BeamNetworkFeedback implements AutoCloseable {
     });
     private volatile boolean closed, poor;
     private boolean started;
-    private String epoch = "";
-    private int errors, preparing;
-    private BeamNetworkStats.Snapshot previous;
+    private final BeamNetworkFeedbackLoop loop;
 
-    public BeamNetworkFeedback(BeamApi api, BeamNetworkStats source) { this.api=api;this.source=source; }
+    public BeamNetworkFeedback(BeamApi api, BeamNetworkStats source) {
+        this.api=api;this.source=source;
+        loop=new BeamNetworkFeedbackLoop(api::networkFeedback,source,SystemClock::uptimeMillis);
+    }
     public void setPoor(boolean value) { poor=value; }
     public synchronized void start() {
         if (closed || started) return;
-        started=true;source.enabled=true;previous=source.snapshot();
-        worker.scheduleWithFixedDelay(this::sample, 1000, 1000, TimeUnit.MILLISECONDS);
+        started=true;source.enabled=true;
+        worker.schedule(this::sample, 1000, TimeUnit.MILLISECONDS);
     }
     private void sample() {
         if (closed) return;
-        try {
-            BeamNetworkStats.Snapshot current=source.snapshot();
-            String query="hello=1";
-            if (!epoch.isEmpty()) {
-                boolean fresh=current.at>0 && SystemClock.uptimeMillis()-current.at<3000;
-                long received=fresh?Math.min(100000,Math.max(0,current.received-previous.received)):0;
-                long missing=fresh?Math.min(100000,Math.max(0,current.lost-previous.lost)):0;
-                query="epoch="+epoch+"&rtt="+current.rttMs+"&frames="+received+"&lost="+missing+
-                        "&decode_us="+current.decodeUs+"&poor="+(poor?1:0);
-            }
-            BeamApi.NetworkState state=api.networkFeedback(query);
-            if (closed) return;
-            if (!state.ready) { if (++preparing>=15) close(); return; }
-            if (!state.supported || !state.epoch.matches("[a-fA-F0-9]{32}")) { close();return; }
-            epoch=state.epoch;previous=current;errors=0;
-        } catch (BeamErrors.Status e) {
-            // Legacy hosts and a replaced stream stay fixed; never rebind an old worker.
-            if (e.code==401 || e.code==403 || e.code==404 || e.code==409 || ++errors>=5) close();
-        } catch (Exception e) { if (++errors>=5) close(); }
+        int delay=loop.step(poor);
+        if(delay<=0) { close();return; }
+        synchronized(this) {
+            if(!closed)worker.schedule(this::sample,delay,TimeUnit.MILLISECONDS);
+        }
     }
     @Override public synchronized void close() {
         if (closed) return;

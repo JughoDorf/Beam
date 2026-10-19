@@ -35,7 +35,7 @@ def mapped(data):
 
 class Relay:
     def __init__(self, certificate, key, client_context, profile='bursts', capacity_bps=3000000,
-                 bottleneck_start=12., bottleneck_end=40.):
+                 bottleneck_start=12., bottleneck_end=40., feedback_outage=None):
         assert profile in ('clean', 'bursts', 'bottleneck')
         self.profile, self.client_context = profile, client_context
         assert 100000 <= capacity_bps <= 100000000
@@ -43,6 +43,10 @@ class Relay:
         assert math.isfinite(bottleneck_start) and math.isfinite(bottleneck_end)
         assert 0 <= bottleneck_start < bottleneck_end
         self.bottleneck_start, self.bottleneck_end = bottleneck_start, bottleneck_end
+        if feedback_outage is not None:
+            assert len(feedback_outage)==2 and all(math.isfinite(t) for t in feedback_outage)
+            assert 0<=feedback_outage[0]<feedback_outage[1]
+        self.feedback_outage=feedback_outage
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.load_cert_chain(certificate, key)
         self.done = threading.Event()
@@ -51,6 +55,7 @@ class Relay:
         self.stats = collections.Counter()
         self.timeline = []
         self.feedback_timeline = []
+        self.feedback_faults = []
         self.errors = []
 
     def spawn(self, fn, *args):
@@ -89,6 +94,15 @@ class Relay:
                 if path.split('?')[0] in ('/launch', '/resume'):
                     path = re.sub(r'([?&])corever=\d+', r'\g<1>corever=0', path)
                 try:
+                    if path.split('?')[0]=='/beam/network' and relay.started is not None and relay.feedback_outage:
+                        t=time.monotonic()-relay.started
+                        if relay.feedback_outage[0]<=t<relay.feedback_outage[1]:
+                            if len(relay.feedback_faults)<20000:
+                                relay.feedback_faults.append(dict(t=round(t,3),http_status=503))
+                            self.send_response(503)
+                            self.send_header('Content-Length','0')
+                            self.end_headers()
+                            return
                     self.backend.request('GET', path)
                     response = self.backend.getresponse()
                     body = mapped(response.read())

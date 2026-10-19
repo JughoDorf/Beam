@@ -59,10 +59,11 @@ BeamNetworkTelemetry::Snapshot BeamNetworkTelemetry::networkSnapshot() {
 unsigned BeamNetworkTelemetry::beginStream(bool enabled) {
     const unsigned stream = ++stream_;
     poor = false; requested = enabled; reporting = false; supported = -1; budgetKbps = encoderKbps = frameLimitFps = 0;
+    retryCount = 0;
     stopped_ = false;
     wake_.release();return stream;
 }
-void BeamNetworkTelemetry::stop() { reporting = false; stopped_ = true; wake_.release(); }
+void BeamNetworkTelemetry::stop() { reporting = false; stopped_ = true; retryCount = 0; wake_.release(); }
 bool BeamNetworkTelemetry::active(unsigned stream) const { return !stopped_ && stream_ == stream; }
 bool BeamNetworkTelemetry::wait(unsigned stream, int milliseconds) {
     const auto deadline = monotonicMs() + std::max(0, milliseconds);
@@ -94,6 +95,14 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
         uint64_t lastFeedbackReplyAt = 0;
         auto previous = data->snapshot();
         auto previousNetwork = data->networkSnapshot();
+        const auto unavailable = [&] {
+            data->reporting = false;
+            // The server might have applied a report whose reply was lost.
+            // Re-synchronize before fresh deltas; never replay ambiguous counts.
+            epoch.clear();
+            errors = std::min(errors + 1, 16u);
+            data->retryCount = errors;
+        };
         while (data->active(stream)) {
             // New observations wake this worker, but never bypass the server's
             // minimum feedback interval after a late HTTP response. Measure from
@@ -123,7 +132,11 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                 if (!data->active(stream)) break;
                 if (NvHTTP::getXmlString(reply, "network_version") != "1") { data->supported = 0; break; }
                 const bool ready = NvHTTP::getXmlString(reply, "network_ready") == "1";
-                if (!ready) data->reporting = false;
+                if (!ready) {
+                    data->reporting = false; epoch.clear();
+                    preparing = std::min(preparing + 1, 15u);
+                    if (preparing >= 15) unavailable();
+                }
                 if (ready && NvHTTP::getXmlString(reply, "network_supported") != "1") { data->supported = 0; break; }
                 if (ready) {
                     const auto next = NvHTTP::getXmlString(reply, "network_epoch");
@@ -135,26 +148,26 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                     data->budgetKbps = NvHTTP::getXmlString(reply, "network_budget_kbps").toInt();
                     data->encoderKbps = NvHTTP::getXmlString(reply, "network_video_kbps").toInt();
                     data->frameLimitFps = std::clamp(NvHTTP::getXmlString(reply, "network_fps_limit").toInt(), 0, 1000);
+                    preparing = errors = 0; data->retryCount = 0;
                 }
-                if (!ready && ++preparing >= 15) break;
-                previous = sample; previousNetwork = network; errors = 0;
+                previous = sample; previousNetwork = network;
             } catch (const GfeHttpResponseException& e) {
                 if (!data->active(stream)) break;
                 data->reporting = false;
                 if (e.getStatusCode() == 404) data->supported = 0;
-                if (e.getStatusCode() == 401 || e.getStatusCode() == 403 || e.getStatusCode() == 404 || e.getStatusCode() == 409) break;
-                if (++errors >= 5) break;
+                if (e.getStatusCode() == 400 || e.getStatusCode() == 401 || e.getStatusCode() == 403 || e.getStatusCode() == 404 || e.getStatusCode() == 409) break;
+                unavailable();
             } catch (const QtNetworkReplyException&) {
                 if (!data->active(stream)) break;
-                data->reporting = false;
-                if (++errors >= 5) break;
+                unavailable();
             }
             // A repeated mailbox snapshot is not a healthy zero-frame interval.
             // Hello requests retain capability/keepalive state without resetting
             // the server's congestion evidence or counting old frames twice.
-            if (errors ? !data->wait(stream, 2000) : !data->waitForSample(stream, sample.sequence, 1000)) break;
+            const int retryMs = errors ? 1000 << std::min(errors - 1, 3u) : 0;
+            if (errors ? !data->wait(stream, retryMs) : !data->waitForSample(stream, sample.sequence, 1000)) break;
         }
-        if (data->active(stream)) data->reporting = false;
+        if (data->active(stream)) { data->reporting = false; data->retryCount = 0; }
     });
     QObject::connect(thread, &QThread::finished, thread, &QThread::deleteLater);
     thread->start();

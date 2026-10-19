@@ -12,6 +12,9 @@ import javax.net.ssl.SSLException;
 /** Fixed, translated explanations; never display raw URLs, TLS pointers or server payloads. */
 public final class BeamErrors {
     private BeamErrors() {}
+    public static final class Protocol extends IOException {
+        public Protocol() { super("Unsupported network feedback protocol"); }
+    }
     public static final class Status extends IOException {
         public final int code;
         public Status(int code) { super("Beam status " + code); this.code = code; }

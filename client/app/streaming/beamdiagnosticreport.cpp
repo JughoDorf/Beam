@@ -33,7 +33,8 @@ QJsonArray flags(uint32_t bits) {
         {BeamDiagnostics::PacingFramesDropped, "pacing_frames_dropped"},
         {BeamDiagnostics::SlowDecode, "slow_decode"}, {BeamDiagnostics::LongQueue, "long_frame_queue"},
         {BeamDiagnostics::SlowHost, "host_processing_spike"}, {BeamDiagnostics::SlowRender, "slow_render"},
-        {BeamDiagnostics::SlowEvent, "client_event_processing"}
+        {BeamDiagnostics::SlowEvent, "client_event_processing"},
+        {BeamDiagnostics::FeedbackRetrying, "network_feedback_retrying"}
     };
     for (const auto& name : names) if (bits & name.first) result.append(QString::fromLatin1(name.second));
     return result;
@@ -65,7 +66,8 @@ QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startu
                 {"network_adaptation_active", v.networkAdaptationActive},
                 {"network_budget_kbps", optional(v.networkBudgetKbps > 0, v.networkBudgetKbps)},
                 {"network_video_target_kbps", optional(v.networkVideoKbps > 0, v.networkVideoKbps)},
-                {"network_frame_limit_fps", v.networkFrameLimitFps}});
+                {"network_frame_limit_fps", v.networkFrameLimitFps},
+                {"network_feedback_retry_count", int(v.networkFeedbackRetryCount)}});
         } else row.insert("video", QJsonValue(QJsonValue::Null));
         samples.append(row);
     }
@@ -159,7 +161,7 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const QString suffix = reason == "incident" ? QString("incident-%1").arg(history.automaticReports()) : reason;
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
     const QJsonObject metadata{{"schema", 3}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
-        {"network_feedback_revision", 4},
+        {"network_feedback_revision", 5},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},

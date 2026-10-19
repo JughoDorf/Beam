@@ -105,7 +105,7 @@ public final class BeamApi {
         NetworkState(Element root) throws IOException {
             if (!"root".equals(root.getTagName()) || !"200".equals(root.getAttribute("status_code")))
                 throw new BeamErrors.Status(number(root.getAttribute("status_code")));
-            if (!"1".equals(value(root,"network_version"))) throw new IOException("Network protocol unavailable");
+            if (!"1".equals(value(root,"network_version"))) throw new BeamErrors.Protocol();
             ready="1".equals(value(root,"network_ready"));supported="1".equals(value(root,"network_supported"));
             epoch=value(root,"network_epoch");
         }

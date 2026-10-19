@@ -18,6 +18,7 @@ struct VideoWindow {
     uint32_t rttMs = 0, rttVarianceMs = 0;
     bool networkAdaptationRequested = false, networkAdaptationActive = false;
     int networkAdaptationSupported = -1, networkBudgetKbps = 0, networkVideoKbps = 0, networkFrameLimitFps = 0;
+    unsigned networkFeedbackRetryCount = 0;
 };
 struct Resources {
     bool cpuAvailable = false, memoryAvailable = false;
@@ -26,7 +27,7 @@ struct Resources {
 };
 enum Flag : uint32_t {
     NetworkFramesLost = 1, PacingFramesDropped = 2, SlowDecode = 4,
-    LongQueue = 8, SlowHost = 16, SlowRender = 32, SlowEvent = 64
+    LongQueue = 8, SlowHost = 16, SlowRender = 32, SlowEvent = 64, FeedbackRetrying = 128
 };
 struct Sample {
     uint64_t elapsedMs = 0;
@@ -74,6 +75,8 @@ public:
         uint32_t flags = s.maxEventMs >= 100 ? SlowEvent : 0;
         if (!s.hasVideo) return flags;
         const auto& v = s.video;
+        if (v.networkAdaptationRequested && v.networkAdaptationSupported == 1 &&
+            !v.networkAdaptationActive && v.networkFeedbackRetryCount >= 3) flags |= FeedbackRetrying;
         if (v.networkDropPercent >= 2) flags |= NetworkFramesLost;
         if (v.pacingDropPercent >= 2) flags |= PacingFramesDropped;
         if (!v.targetFps) return flags;

@@ -29,6 +29,26 @@ int main() {
     sample.video.hostLatencyFrames = 0; sample.video.renderMs = 40;
     assert(History::classify(sample) == SlowRender);
     sample.video.renderMs = 0;
+    sample.video.networkAdaptationRequested=true;sample.video.networkAdaptationSupported=1;
+    for(unsigned retry:{0u,1u,2u}) {
+        sample.video.networkFeedbackRetryCount=retry;
+        assert(History::classify(sample)==0);
+    }
+    sample.video.networkFeedbackRetryCount=3;
+    assert(History::classify(sample)==FeedbackRetrying);
+    sample.video.networkAdaptationActive=true;assert(History::classify(sample)==0);
+    sample.video.networkAdaptationActive=false;sample.video.networkAdaptationSupported=0;
+    assert(History::classify(sample)==0);
+    sample.video.networkAdaptationSupported=-1;assert(History::classify(sample)==0);
+    sample.video.networkAdaptationSupported=1;sample.video.networkAdaptationRequested=false;
+    assert(History::classify(sample)==0);
+    sample.video.networkAdaptationRequested=true;sample.hasVideo=false;
+    assert(History::classify(sample)==0);
+    sample.hasVideo=true;sample.elapsedMs=6000;
+    History feedbackIncidents;feedbackIncidents.push(sample);
+    assert(feedbackIncidents.automaticReportDue());
+    sample.video.networkFeedbackRetryCount=0;sample.elapsedMs=7000;feedbackIncidents.push(sample);
+    assert(!feedbackIncidents.automaticReportDue());
     History ring;
     // Simulate 24 hours, with no allocation or growth beyond 120 samples.
     for (uint64_t second = 1; second <= 86400; ++second) {
