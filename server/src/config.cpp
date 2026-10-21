@@ -1127,7 +1127,22 @@ namespace config {
     bool_f(vars, "nvenc_spatial_aq", video.nv.adaptive_quantization);
     generic_f(vars, "nvenc_twopass", video.nv.two_pass, nv::twopass_from_view);
     bool_f(vars, "nvenc_h264_cavlc", video.nv.h264_cavlc);
-    bool_f(vars, "nvenc_intra_refresh", video.nv.intra_refresh);
+    // The old key was unused by the native encoder. Do not activate a new
+    // bandwidth/quality tradeoff when upgrading a saved configuration.
+    bool legacy_intra_refresh = false;
+    bool_f(vars, "nvenc_intra_refresh", legacy_intra_refresh);
+    video.nv.intra_refresh = false;
+    bool_f(vars, "nvenc_periodic_intra_refresh", video.nv.intra_refresh);
+    if (legacy_intra_refresh && !video.nv.intra_refresh) {
+      BOOST_LOG(info) << "NvEnc: legacy intra refresh setting preserves client negotiation; periodic refresh remains off";
+    }
+    int_between_f(vars, "nvenc_intra_refresh_period", video.nv.intra_refresh_period, {3, 300});
+    int_between_f(vars, "nvenc_intra_refresh_count", video.nv.intra_refresh_count, {2, 299});
+    if (video.nv.intra_refresh_count >= video.nv.intra_refresh_period) {
+      BOOST_LOG(warning) << "NvEnc: intra refresh count must be less than period; using 16/4";
+      video.nv.intra_refresh_period = 16;
+      video.nv.intra_refresh_count = 4;
+    }
     bool_f(vars, "nvenc_realtime_hags", video.nv_realtime_hags);
     bool_f(vars, "nvenc_opengl_vulkan_on_dxgi", video.nv_opengl_vulkan_on_dxgi);
     bool_f(vars, "nvenc_latency_over_power", video.nv_sunshine_high_power_mode);

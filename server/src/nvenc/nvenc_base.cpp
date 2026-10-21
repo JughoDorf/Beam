@@ -4,6 +4,7 @@
  */
 // this include
 #include "nvenc_base.h"
+#include "nvenc_intra_refresh.h"
 
 // standard includes
 #include <format>
@@ -381,7 +382,19 @@ namespace nvenc {
 
     init_params.encodeConfig = &enc_config;
 
-    if (nvenc_failed(nvenc->nvEncInitializeEncoder(encoder, &init_params))) {
+    // Beam optional refresh: keep the original presets and IDR/RFI recovery.
+    const auto refresh = initialize_intra_refresh(init_params, enc_config, config, client_config.videoFormat,
+      get_encoder_cap, [&](NV_ENC_INITIALIZE_PARAMS *params) { return nvenc->nvEncInitializeEncoder(encoder, params); });
+    if (config.intra_refresh) {
+      if (refresh.active) {
+        BOOST_LOG(info) << "NvEnc: periodic intra refresh active: period " << config.intra_refresh_period
+                        << ", count " << config.intra_refresh_count << "; IDR/RFI recovery retained";
+      } else {
+        BOOST_LOG(warning) << "NvEnc: periodic intra refresh unavailable or rejected; using original encoder configuration"
+                           << (refresh.fallback ? " (initialization fallback)" : "");
+      }
+    }
+    if (nvenc_failed(refresh.status)) {
       BOOST_LOG(error) << "NvEnc: NvEncInitializeEncoder() failed: " << last_nvenc_error_string;
       return false;
     }

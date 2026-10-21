@@ -111,12 +111,26 @@ const config = ref(props.config)
 
             <!-- NVENC Intra Refresh -->
             <div>
-              <label for="nvenc_h264_cavlc" class="form-label">{{ $t('config.nvenc_intra_refresh') }}</label>
-              <select id="nvenc_h264_cavlc" class="form-select" v-model="config.nvenc_intra_refresh">
+              <label for="nvenc_periodic_intra_refresh" class="form-label">{{ $t('config.nvenc_periodic_intra_refresh') }}</label>
+              <select id="nvenc_periodic_intra_refresh" class="form-select" v-model="config.nvenc_periodic_intra_refresh">
                 <option value="disabled">{{ $t('_common.auto') }}</option>
                 <option value="enabled">{{ $t('_common.enabled') }}</option>
               </select>
-              <div class="form-text">{{ $t('config.nvenc_intra_refresh_desc') }}</div>
+              <div class="form-text">{{ $t('config.nvenc_periodic_intra_refresh_desc') }}</div>
+              <div v-if="config.nvenc_periodic_intra_refresh === 'enabled'" class="row g-3 mt-1">
+                <div class="col-12 col-sm-6">
+                  <label for="nvenc_intra_refresh_period" class="form-label">{{ $t('config.nvenc_intra_refresh_period') }}</label>
+                  <input id="nvenc_intra_refresh_period" class="form-control" type="number" min="3" max="300" step="1"
+                         v-model.number="config.nvenc_intra_refresh_period">
+                </div>
+                <div class="col-12 col-sm-6">
+                  <label for="nvenc_intra_refresh_count" class="form-label">{{ $t('config.nvenc_intra_refresh_count') }}</label>
+                  <input id="nvenc_intra_refresh_count" class="form-control" type="number" min="2"
+                         :max="Math.max(2, Number(config.nvenc_intra_refresh_period) - 1)" step="1"
+                         v-model.number="config.nvenc_intra_refresh_count">
+                </div>
+                <div class="col-12 form-text">{{ $t('config.nvenc_intra_refresh_timing_desc') }}</div>
+              </div>
             </div>
           </div>
         </div>

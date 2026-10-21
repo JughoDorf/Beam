@@ -49,8 +49,12 @@ namespace nvenc {
     // Add filler data to encoded frames to stay at target bitrate, mainly for testing
     bool insert_filler_data = false;
 
-    // Intra refresh for clients that doesn't request keyframe correctly
+    // Server override. False preserves client-negotiated legacy HEVC refresh.
     bool intra_refresh = false;
+
+    // Periodic refresh: one wave every 16 frames, spread over 4 frames.
+    int intra_refresh_period = 16;
+    int intra_refresh_count = 4;
   };
 
 }  // namespace nvenc

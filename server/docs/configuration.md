@@ -2379,6 +2379,44 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### nvenc_intra_refresh
+
+Legacy setting retained for configuration compatibility. It did not enable
+periodic refresh in the native encoder, and upgrades preserve that behavior.
+Client-negotiated HEVC refresh remains unchanged. This key does not enable the
+new periodic mode; use `nvenc_periodic_intra_refresh` explicitly for comparisons.
+
+### nvenc_periodic_intra_refresh
+
+Optional server override for periodic native Windows NVENC intra refresh (H.264, HEVC, AV1).
+Default `disabled` preserves the existing client-negotiated HEVC refresh;
+`enabled` requests a wave every `nvenc_intra_refresh_period` frames, spread
+over `nvenc_intra_refresh_count` frames. Hardware capability is checked first.
+If initialization rejects the optional mode, initialization is retried once
+with the original encoder configuration. Startup IDR, decoder-reset IDR and
+reference-frame invalidation remain unchanged for Moonlight compatibility.
+
+This is a quality/bandwidth tradeoff, not a guaranteed reduction in latency.
+Frequent refresh can reduce quality at the same bitrate. Restart the server
+after changing these options. Defaults preserve the original streaming path.
+
+```ini
+nvenc_periodic_intra_refresh = enabled
+nvenc_intra_refresh_period = 16
+nvenc_intra_refresh_count = 4
+```
+
+### nvenc_intra_refresh_period
+
+Interval between refresh waves, in encoded frames. Range 3–300, default 16.
+This is a frame count, not milliseconds: the duration changes with stream FPS.
+
+### nvenc_intra_refresh_count
+
+Frames in one refresh wave. Range 2–299, default 4; must be smaller than period.
+An invalid period/count pair resets to 16/4 with a warning. A count of 1 is
+deliberately excluded because it refreshes the entire picture in one frame.
+
 ## Intel QuickSync Encoder
 
 ### qsv_preset

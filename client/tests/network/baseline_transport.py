@@ -42,13 +42,42 @@ for entry in pipeline['files']:
         cache='    // Beam live rate control: retain all initial codec settings verbatim.\n    beam_rate_config = enc_config;\n    beam_rate_init = init_params;\n    beam_rate_init.encodeConfig = &beam_rate_config;\n'
         assert source.count(cache)==1
         source=source.replace(cache,'')
+        # R8 optional periodic refresh is isolated in a tested initializer. Restore
+        # the original call and still compare the complete file with upstream.
+        include='#include "nvenc_intra_refresh.h"\n'
+        refresh='''    // Beam optional refresh: keep the original presets and IDR/RFI recovery.
+    const auto refresh = initialize_intra_refresh(init_params, enc_config, config, client_config.videoFormat,
+      get_encoder_cap, [&](NV_ENC_INITIALIZE_PARAMS *params) { return nvenc->nvEncInitializeEncoder(encoder, params); });
+    if (config.intra_refresh) {
+      if (refresh.active) {
+        BOOST_LOG(info) << "NvEnc: periodic intra refresh active: period " << config.intra_refresh_period
+                        << ", count " << config.intra_refresh_count << "; IDR/RFI recovery retained";
+      } else {
+        BOOST_LOG(warning) << "NvEnc: periodic intra refresh unavailable or rejected; using original encoder configuration"
+                           << (refresh.fallback ? " (initialization fallback)" : "");
+      }
+    }
+    if (nvenc_failed(refresh.status)) {'''
+        assert source.count(include)==1 and source.count(refresh)==1
+        source=source.replace(include,'').replace(refresh,'    if (nvenc_failed(nvenc->nvEncInitializeEncoder(encoder, &init_params))) {')
+    if entry['path']=='server/src/nvenc/nvenc_config.h':
+        old='''    // Intra refresh for clients that doesn't request keyframe correctly
+    bool intra_refresh = false;'''
+        new='''    // Server override. False preserves client-negotiated legacy HEVC refresh.
+    bool intra_refresh = false;
+
+    // Periodic refresh: one wave every 16 frames, spread over 4 frames.
+    int intra_refresh_period = 16;
+    int intra_refresh_count = 4;'''
+        assert source.count(new)==1
+        source=source.replace(new,old)
     if entry['path']=='server/src/nvenc/nvenc_base.h':
         declaration='    /** @brief Change only rate-control values on the encoder owner thread. */\n    bool set_network_bitrate(int kbps);\n\n'
         storage='    // Beam live rate control: copies of the original settings, not a new preset.\n    NV_ENC_CONFIG beam_rate_config {};\n    NV_ENC_INITIALIZE_PARAMS beam_rate_init {};\n\n'
         assert source.count(declaration)==1 and source.count(storage)==1
         source=source.replace(declaration,'').replace(storage,'')
     assert digest(source)==entry['sha256'],entry['path']
-print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'original implementations; exact optional audio dispatch, stats observer and NVENC configuration cache verified separately')
+print('UPSTREAM PIPELINE PASS:',len(pipeline['files']),'original implementations; exact optional audio dispatch, stats observer, NVENC cache and optional refresh initializer verified separately')
 for entry in pipeline['regions']:
     text=(C.parent/entry['path']).read_text(encoding='utf-8')
     a=-1
