@@ -48,14 +48,17 @@ namespace beam::network {
       pending_received_ = pending_lost_ = 0;
       if (!started_) { started_ = true; start_ = now_ms; }
       last_sample_ = now_ms;
-      if (elapsed > 6000) { bad_ = good_ = 0; warm_until_ = now_ms + 3000; }
+      if (elapsed > 6000) {
+        cancel_probe(now_ms);
+        bad_ = 0; good_ = 0; warm_until_ = now_ms + 3000;
+      }
 
       // A bounded rolling minimum can learn a genuinely longer route. A lifetime
       // minimum would otherwise hold a healthy VPN/P2P route at reduced quality forever.
       observe_rtt(s.rtt_ms, now_ms, elapsed > 6000);
       const int total = std::max(0, s.received_frames) + std::max(0, s.lost_frames);
       const bool active = total >= 8;
-      if (!active) { bad_ = good_ = 0; return current_; }
+      if (!active) { cancel_probe(now_ms); bad_ = 0; good_ = 0; return current_; }
       const bool loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 2;
       const bool severe_loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 8;
       const bool blackout = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 90;
@@ -69,24 +72,54 @@ namespace beam::network {
       // A slow decoder, high geographical RTT or a single jitter spike is not congestion.
       const bool bad = loss || (s.poor && !slow_decode) || inflated;
       if (bad) {
-        good_ = 0; ++bad_;
-        if ((severe_loss || bad_ >= 2) && (!changed_ || now_ms - last_change_ >= (blackout ? 1000u : 4000u))) {
+        good_ = probe_good_ = 0; ++bad_;
+        // An upward probe has not earned its extra bandwidth yet. A confirmed
+        // failure rolls it back immediately instead of waiting for the ordinary
+        // cut interval, and repeated failures space further attempts apart.
+        const bool failed_probe = probing_ && (severe_loss || bad_ >= 2);
+        if ((severe_loss || bad_ >= 2) && (failed_probe || !changed_ || now_ms - last_change_ >= (blackout ? 1000u : 4000u))) {
           // RTT alone is deliberately limited: a different route can have a higher base RTT.
           const int minimum = (loss || s.poor) ? floor_ : std::max(floor_, ceiling_ * 65 / 100);
           // Near-total frame loss cannot wait through several four-second
           // steps. Only this corroborated blackout uses the faster backoff;
           // ordinary loss, RTT jitter and healthy image quality are unchanged.
-          const int next = std::max(minimum, current_ * (blackout ? 50 : severe_loss ? 70 : 80) / 100);
+          int next = std::max(minimum, current_ * (blackout ? 50 : severe_loss ? 70 : 80) / 100);
+          if (failed_probe) {
+            next = std::min(next, safe_);
+            probing_ = false; confirmed_probes_ = 0;
+            failures_ = std::min(3u, failures_ + 1);
+            hold_until_ = now_ms + (15000ull << (failures_ - 1));
+          }
           if (next < current_) change(next, now_ms);
           bad_ = 0;
         }
       } else {
         bad_ = 0;
         // Count wall-clock healthy time, not request count. Missing feedback is not health.
-        good_ += elapsed > 0 ? std::min<uint64_t>(elapsed, 2500) : 0;
-        if (allow_recovery && good_ >= 15000 && (!changed_ || now_ms - last_change_ >= 5000)) {
-          const int next = std::min(ceiling_, current_ + std::max(500, current_ / 20));
-          if (next != current_) change(next, now_ms);
+        if (slow_decode || !allow_recovery) cancel_probe(now_ms);
+        if (slow_decode) { good_ = 0; return current_; }
+        good_ = std::min<uint64_t>(60000, good_ + std::min<uint64_t>(elapsed, 2500));
+        if (probing_) {
+          // Three seconds of fresh, loss-free feedback confirm this step.
+          // A lone jitter/loss sample cannot confirm or immediately cut it.
+          probe_good_ = s.lost_frames > 0 ? 0 : probe_good_ + std::min<uint64_t>(elapsed, 2500);
+          if (probe_good_ < 3000) {
+            if (now_ms - last_change_ >= 10000) cancel_probe(now_ms);
+            return current_;
+          }
+          probing_ = false;
+          confirmed_probes_ = std::min(2u, confirmed_probes_ + 1);
+          if (confirmed_probes_ >= 2) failures_ = 0;
+          if (current_ == ceiling_) { failures_ = confirmed_probes_ = 0; return current_; }
+        }
+        if (allow_recovery && good_ >= 15000 && now_ms >= hold_until_ &&
+            (!changed_ || now_ms - last_change_ >= 3000) && current_ < ceiling_) {
+          // Bound each probe to 20% of the current rate and 10% of the user's
+          // ceiling (at least 500 kbps). After failure use a smaller 10% step
+          // until two consecutive probes have actually been confirmed.
+          const int step = std::min(std::max(500, ceiling_ / 10), std::max(500, current_ / (failures_ ? 10 : 5)));
+          safe_ = current_; probing_ = true; probe_good_ = 0;
+          change(std::min(ceiling_, current_ + step), now_ms);
         }
       }
       return current_;
@@ -97,6 +130,11 @@ namespace beam::network {
     int floor() const { return floor_; }
 
   private:
+    void cancel_probe(uint64_t now) {
+      if (!probing_) return;
+      change(safe_, now); probing_ = false; probe_good_ = 0; good_ = 0;
+      confirmed_probes_ = 0; hold_until_ = now + 15000;
+    }
     void observe_rtt(int rtt, uint64_t now, bool stale) {
       const uint64_t bucket = now / 5000;
       if (!rtt_started_ || stale || bucket - rtt_bucket_ >= rtt_window_.size()) rtt_window_.fill(0);
@@ -108,14 +146,16 @@ namespace beam::network {
       for (const int value : rtt_window_) if (value > 0 && (!base_rtt_ || value < base_rtt_)) base_rtt_ = value;
     }
     void change(int next, uint64_t now) { current_ = next; last_change_ = now; changed_ = true; }
-    int ceiling_, floor_, current_, fps_, base_rtt_ = 0;
+    int ceiling_, floor_, current_, fps_, base_rtt_ = 0, safe_ = 0;
     int pending_received_ = 0, pending_lost_ = 0;
     std::array<int, 12> rtt_window_ {};
     uint64_t rtt_bucket_ = 0;
     bool rtt_started_ = false;
-    unsigned bad_ = 0;
+    unsigned bad_ = 0, failures_ = 0, confirmed_probes_ = 0;
     uint64_t start_ = 0, last_sample_ = 0, last_change_ = 0, warm_until_ = 0, good_ = 0;
     bool started_ = false, changed_ = false;
+    uint64_t probe_good_ = 0, hold_until_ = 0;
+    bool probing_ = false;
   };
 
   /** Match the existing RTSP budget calculation, including fixed audio and FEC.

@@ -9,6 +9,56 @@ static void require(bool ok, const char *reason) {
   if (!ok) { std::fprintf(stderr, "FAIL: %s\n", reason); std::exit(1); }
 }
 static sample_t good(int rtt = 10) { return {rtt, 60, 0, 1000, false}; }
+static void recovery_cases() {
+  controller_t restored(14000,60);
+  for(uint64_t t=0;t<=7000;t+=1000)restored.update({1,0,60,0,true},t);
+  require(restored.current()==2000,"restoration test starts at the existing congestion floor");
+  for(uint64_t t=8000;t<=68000;t+=1000)restored.update(good(1),t);
+  require(restored.current()==14000,"healthy restored link regains 14 Mbps within 60 seconds");
+
+  const auto at_probe = [] {
+    controller_t c(14000,60);
+    for(uint64_t t=0;t<=7000;t+=1000)c.update({1,0,60,0,true},t);
+    for(uint64_t t=8000;t<=22000;t+=1000)c.update(good(1),t);
+    require(c.current()==2500,"first upward probe follows 15 seconds of active health");
+    return c;
+  };
+  auto relapse=at_probe();
+  for(const auto fail: {23000ull,39000ull,70000ull}) {
+    require(relapse.update({1,45,15,1000,true},fail)==2000,"failed probe immediately returns to the safe floor");
+    const uint64_t hold=fail==23000?15000:fail==39000?30000:60000;
+    for(uint64_t t=fail+1000;t<fail+hold;t+=1000)
+      require(relapse.update(good(1),t)==2000,"repeated failed probes have bounded increasing cooldowns");
+    require(relapse.update(good(1),fail+hold)==2500,"retry uses a bounded step after cooldown");
+  }
+  auto silence=at_probe(), idle=at_probe(), decode=at_probe(), unconfirmed=at_probe(), capped=at_probe();
+  require(silence.update(good(1),31000)==2000,"feedback silence rolls back an unconfirmed budget increase");
+  require(idle.update({1,0,0,0,false},23000)==2000,"idle windows cannot certify extra bandwidth");
+  require(decode.update({1,60,0,35000,true},23000)==2000,"decoder-bound intervals cannot certify extra bandwidth");
+  require(capped.update(good(1),23000,false)==2000,"a cadence cap cancels an unconfirmed bitrate probe");
+  for(uint64_t t=23000;t<=32000;t+=1000)unconfirmed.update({1,59,1,1000,false},t);
+  require(unconfirmed.current()==2000,"minor ongoing losses cannot leave a probe unconfirmed indefinitely");
+  auto slow=at_probe();slow.update({1,60,0,35000,true},23000);
+  for(uint64_t t=24000;t<180000;t+=1000)
+    require(slow.update({1,60,0,35000,true},t)==2000,"slow decoding alone does not justify an upward rate probe");
+
+  // Closed-loop policy model, not a Wi-Fi simulation: every over-capacity
+  // second reports actual frame loss. Permanent constraints must not cause
+  // aggressive repeated upward ramps; restored capacity must release the budget.
+  controller_t narrow(14000,60);
+  unsigned narrow_cuts=0;int previous=narrow.current();
+  for(uint64_t t=0;t<300000;t+=1000) {
+    const bool overloaded=narrow.current()>6000;
+    const int next=narrow.update(overloaded?sample_t{40,45,15,1000,true}:good(1),t);
+    if(next<previous)++narrow_cuts;
+    require(next>=2000 && next<=14000,"capacity model respects requested bounds");
+    if(t>30000)require(next<=7200,"permanently narrow channel cannot repeatedly ramp to the nominal ceiling");
+    previous=next;
+  }
+  require(narrow_cuts<20,"failed capacity probes do not create rapid rate oscillation");
+  for(uint64_t t=300000;t<=390000;t+=1000)narrow.update(good(1),t);
+  require(narrow.current()==14000,"a previously constrained channel still recovers after capacity returns");
+}
 static void cadence_cases() {
   using beam::network::cadence_controller_t;
   cadence_controller_t healthy(120), above_floor(120), sporadic(120), sparse(120), moderate(120);
@@ -80,6 +130,7 @@ static void cadence_cases() {
   require(gate.ready(20000000000ull,0) && gate.ready(20000000000ull,15),"disable and re-enable clear obsolete deadlines");
 }
 int main() {
+  recovery_cases();
   cadence_cases();
   controller_t stable(50000, 60), geographic(50000, 60), jitter(50000, 60), idle(50000, 60), cpu(50000, 60);
   for (uint64_t t = 0; t < 300000; t += 1000) {
