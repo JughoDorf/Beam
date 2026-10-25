@@ -58,6 +58,10 @@ jobs:
           if errorlevel 1 exit /b 1
           network-adaptation.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++20 /EHsc /W4 /Iserver server\tests\windows\network_resilience.cpp /Fe:network-resilience.exe
+          if errorlevel 1 exit /b 1
+          network-resilience.exe
+          if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++20 /EHsc /W4 /Iserver /Iserver\third-party\nv-codec-headers\include server\tests\windows\nvenc_intra_refresh.cpp /Fe:nvenc-intra-refresh.exe
           if errorlevel 1 exit /b 1
           nvenc-intra-refresh.exe
@@ -143,6 +147,10 @@ jobs:
         run: python3 android/tests/baseline.py
       - name: Reject damaged or private EasyTier installer payloads
         run: python3 common/easytier/test_stage_runtime.py
+      - name: Verify transactional dependency preparation
+        run: python3 client/tests/network/dependencies_test.py
+      - name: Reject incomplete Android release payloads
+        run: python3 android/tests/package_test.py
   web-interface:
     runs-on: ubuntu-latest
     defaults:

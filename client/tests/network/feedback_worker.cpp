@@ -24,6 +24,7 @@ int workers = 0;
 int replyDelayMs = 0;
 bool unsupported = false;
 int frameCap = 30;
+QString policyRevision = QStringLiteral("10");
 unsigned failuresRemaining = 0, preparingRemaining = 0;
 int terminalStatus = 0;
 void require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
@@ -63,11 +64,11 @@ QString NvHTTP::getXmlString(QString xml, QString tag) {
 }
 QString NvHTTP::beamNetworkFeedback(const QString& query) {
     bool fixed, temporaryFailure, preparing;
-    int delay, cap; size_t index;
+    int delay, cap; size_t index; QString revision;
     {
         std::lock_guard<std::mutex> guard(lock);
         index = requests.size(); requests.push_back({query, Clock::now(), {}});
-        fixed = unsupported; delay = query.startsWith("epoch=") ? replyDelayMs : 0; cap = frameCap;
+        fixed = unsupported; delay = query.startsWith("epoch=") ? replyDelayMs : 0; cap = frameCap; revision = policyRevision;
         temporaryFailure = failuresRemaining > 0;
         if (temporaryFailure) --failuresRemaining;
         preparing = preparingRemaining > 0;
@@ -90,6 +91,7 @@ QString NvHTTP::beamNetworkFeedback(const QString& query) {
            "<network_active>1</network_active><network_budget_kbps>24000</network_budget_kbps>"
            "<network_video_kbps>18188</network_video_kbps>";
     if (cap >= 0) body += QString("<network_fps_limit>%1</network_fps_limit>").arg(cap);
+    if (!revision.isNull()) body += QString("<network_policy_revision>%1</network_policy_revision>").arg(revision);
     return body + "</root>";
 }
 
@@ -101,12 +103,14 @@ int main(int argc, char** argv) {
             const auto old = data.beginStream(true);
             data.frameLimitFps = 30;
             data.retryCount = 6;
+            data.policyRevision = 10;
             data.stop();
             const auto resumed = data.beginStream(true);
             require(data.active(resumed) && !data.active(old),
                     "Stopped telemetry cannot restart for a new stream generation");
             require(data.frameLimitFps == 0,"New stream retained an old emergency FPS limit");
             require(data.retryCount == 0,"New stream retained an old retry state");
+            require(data.policyRevision == 0,"New stream retained the old server policy revision");
             data.observeFrame(100, false);
             data.observeFrame(100, false); // Same frame's second FEC block.
             data.observeFrame(100, true);
@@ -156,6 +160,7 @@ int main(int argc, char** argv) {
             // Deliberately offset publication from the worker's ordinary timer.
             QThread::msleep(200);
             require(scope.data->frameLimitFps == 30,"Server emergency FPS cap is missing from client telemetry");
+            require(scope.data->policyRevision == 10,"Server policy revision is missing from telemetry");
             const auto published = Clock::now();
             scope.data->publish(75, 15, 1000, 43);
             require(wait([]{
@@ -214,7 +219,7 @@ int main(int argc, char** argv) {
             require(Clock::now()-start<std::chrono::milliseconds(400),"Long retry delay blocks session shutdown");
         }
         {
-            std::lock_guard<std::mutex> guard(lock); requests.clear(); replyDelayMs = 0; frameCap = -1;
+            std::lock_guard<std::mutex> guard(lock); requests.clear(); replyDelayMs = 0; frameCap = -1; policyRevision = QString();
         }
         {
             Scope scope; NvComputer computer;
@@ -223,6 +228,7 @@ int main(int argc, char** argv) {
             require(wait([]{return !requests.empty();}, 1000), "Starvation worker did not start");
             QThread::msleep(100);
             require(scope.data->frameLimitFps == 0,"Older feedback API fabricated an emergency FPS cap");
+            require(scope.data->policyRevision == 0,"Older server fabricated a known policy revision");
             // Video packets keep arriving, but no frame can reach the decoder.
             // No decoder publication and no synthetic/fabricated frame counts.
             for (uint32_t frame = 1; frame <= 61; ++frame) scope.data->observeFrame(frame, false);
@@ -303,6 +309,16 @@ int main(int argc, char** argv) {
             {std::lock_guard<std::mutex> guard(lock);terminalStatus=403;}
             require(wait([]{return workers==0;},1500),"Revoked access continued retrying");
             require(scope.data->retryCount==0 && !scope.data->reporting,"Terminal stop retained a false retrying diagnostic");
+        }
+        for(const QString revision:{QStringLiteral("10"),QStringLiteral("11"),QStringLiteral("invalid"),QStringLiteral("-2"),QStringLiteral("1000001")}) {
+            {std::lock_guard<std::mutex> guard(lock);requests.clear();terminalStatus=0;policyRevision=revision;}
+            Scope scope;NvComputer computer;
+            computer.activeAddress=NvAddress(QStringLiteral("127.0.0.1"),47000);computer.activeHttpsPort=46995;
+            beamStartNetworkFeedback(&computer,"revision-test",scope.data,scope.data->beginStream(true));
+            require(wait([&]{return scope.data->supported==1;},1200),"Optional revision broke feedback compatibility");
+            QThread::msleep(40);
+            const int expected=revision=="10"?10:revision=="11"?11:0;
+            require(scope.data->policyRevision==expected,"Optional policy revision is invalid or stale");
         }
         for(int status:{400,401,403,409}) {
             {std::lock_guard<std::mutex> guard(lock);requests.clear();terminalStatus=status;}

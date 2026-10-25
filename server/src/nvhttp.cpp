@@ -2376,6 +2376,7 @@ namespace nvhttp {
     tree.put("root.<xmlattr>.status_code", 200);
     const int backend = state->backend.load(std::memory_order_acquire);
     tree.put("root.network_version", 1);
+    tree.put("root.network_policy_revision", beam::network::PolicyRevision);
     tree.put("root.network_active", state->target_kbps.load(std::memory_order_relaxed) > 0 ? 1 : 0);
     tree.put("root.network_ready", backend != 0 ? 1 : 0);
     tree.put("root.network_supported", backend == 1 ? 1 : 0);

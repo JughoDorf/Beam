@@ -1,31 +1,10 @@
 $ErrorActionPreference = 'Stop'
-
-$Organization = "moonlight-stream"
-$PrebuiltRepo = "moonlight-qt-deps"
-$TargetDir = Join-Path $PSScriptRoot "libs\windows"
-$Assets = @("windows-x64.zip", "windows-ARM64.zip")
-$Tag = "v17"
-
-if (Test-Path $TargetDir) {
-    Write-Host "Cleaning target directory..." -ForegroundColor Cyan
-    Remove-Item -Path "$TargetDir\*" -Recurse -Force
+$helper = Join-Path $PSScriptRoot 'scripts/beam/dependencies.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+    & python $helper --platform windows
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+    & py -3 $helper --platform windows
 } else {
-    New-Item -ItemType Directory -Path $TargetDir | Out-Null
+    throw 'Python 3.11+ is required. Existing dependencies have not been changed.'
 }
-
-foreach ($AssetName in $Assets) {
-    $Url = "https://github.com/$Organization/$PrebuiltRepo/releases/download/$Tag/$AssetName"
-    $ArchivePath = Join-Path $env:TEMP $AssetName
-
-    Write-Host "Downloading $AssetName..." -ForegroundColor Cyan
-    curl.exe -s -L -f -o "$ArchivePath" "$Url"
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-
-    Write-Host "Extracting $AssetName..." -ForegroundColor Cyan
-    Expand-Archive -Path $ArchivePath -DestinationPath $TargetDir -Force
-    Remove-Item $ArchivePath
-}
-
-Write-Host "Dependencies successfully deployed" -ForegroundColor Green
+if ($LASTEXITCODE -ne 0) { throw 'Dependency verification/installation failed; see output above.' }

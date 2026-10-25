@@ -6,7 +6,7 @@
 
 ## Клиент
 
-Нужны Visual Studio 2022 Build Tools с C++ x64, Qt 6.11.2 MSVC2022 x64 и Python.
+Нужны Visual Studio 2022 Build Tools с C++ x64, Qt 6.11.2 MSVC2022 x64 и Python 3.11+.
 Скрипт по умолчанию ожидает Qt в `%USERPROFILE%\Qt\6.11.2\msvc2022_64`;
 для другого расположения задайте `QTDIR`. Установка Qt описана также в
 `client/scripts/beam/fetch-qt.py`.
@@ -19,8 +19,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File setup-deps.ps1
 cmd /c scripts\beam\build.bat
 ```
 
-`setup-deps.ps1` заменяет содержимое `client/libs/windows`; запускайте его
-в свежем клоне или после сохранения собственных изменений зависимостей.
+`setup-deps.ps1` вызывает `scripts/beam/dependencies.py` через Python 3.11+.
+Скрипт использует точные имена v17, проверяет размер и SHA-256 всех архивов,
+распаковывает во временный каталог и только затем заменяет `client/libs/windows`.
+Ошибка скачивания, проверки или распаковки сохраняет старые библиотеки.
+При ошибке замены выполняется откат; если откат невозможен, прежний каталог
+сохраняется как `.beam-deps-backup-*` с указанием пути. Успешная замена удаляет
+старые зависимости, поэтому собственные изменения библиотек предварительно сохраните.
 Результат: `client/build/deploy-x64-release/Beam.exe`.
 `BEAM_JOBS` управляет числом заданий сборки (по умолчанию 2).
 
@@ -58,9 +63,9 @@ EASYTIER_MODULE=/c/Beam/packages/module-stage/easytier bash scripts/beam/package
 Пакеты создаются в `server/cmake-build-release/`. Скрипт автоматически читает
 клиент из `../client/build/deploy-x64-release`; переменная `CLIENT` позволяет
 задать другой каталог. Версия сервера берётся из `server/CMakeLists.txt`,
-версия клиента — из `client/app/version.txt`. В рабочей ветке сервер — 2.1.4,
-Windows-клиент — 2.1.8, дополнительный модуль — 0.1.3. Опубликованные стабильные
-версии указаны в README; номера рабочей ветки сами по себе не означают публикацию.
+версия клиента — из `client/app/version.txt`. Windows Server, Windows Client и Android имеют версию 2.3.0;
+дополнительный модуль Windows — 0.1.6. Номер исходников сам по себе не означает
+публикацию: готовый комплект проверяется отдельно перед обновлением сайта.
 
 Для отдельной упаковки клиента с компонентом ID после подготовки модуля:
 
@@ -79,8 +84,8 @@ python client/scripts/beam/package.py --easytier-module C:/Beam/packages/module-
 
 ## Дополнительный модуль EasyTier для Windows
 
-Установщик сервера предлагает VPN runtime по выбору; установщик клиента остаётся
-отдельным, для него используется пакет модуля. Небольшой helper собирается
+Общий и отдельные Windows-установщики предлагают Beam Connect по выбору.
+В общем установщике runtime включён один раз для обоих компонентов. Небольшой helper собирается
 вместе с сервером из `common/easytier/host.cpp`; для отдельного MSVC-варианта:
 
 ```cmd
@@ -118,9 +123,19 @@ Gradle закреплён wrapper-скриптом. Полные инструк�
 ```bash
 cd android
 python3 tests/baseline.py
+# Перед сборкой подготовьте libbeam_easytier.so для всех четырёх ABI.
+# См. scripts/easytier.py и исходники common/easytier/android-native.
 bash gradlew --no-daemon --max-workers=2 assembleRelease testDebugUnitTest
 python3 scripts/package.py
 ```
+
+Gradle сам по себе не гарантирует наличие отдельно собираемого нативного
+Beam Connect. `scripts/package.py` проверяет все пять APK до экспорта:
+точный набор ABI, `libmoonlight-core.so` и `libbeam_easytier.so`, ELF-архитектуру.
+При неполном модуле экспорт прекращается. Для выпуска дополнительно проверяются
+ELF-выравнивание 16 КБ для 64-битных библиотек и Connect, подпись и лицензии.
+Нативный модуль должен соответствовать закреплённым исходникам и патчам;
+его нельзя заменять произвольной библиотекой из интернета.
 
 Универсальный APK содержит четыре ABI; отдельные ARM32/ARM64/x86/x86_64 APK
 занимают меньше места. CI собирает release с R8 и удалением лишних ресурсов,
@@ -176,8 +191,21 @@ Pillow, cryptography и **подготовленных отдельных** ко
 `BEAM_TEST_ROOT/server` и `BEAM_TEST_ROOT/client`. Для offscreen используйте
 `QTDIR` или положите `qoffscreen.dll` в тестовый `client/platforms`.
 Порты тестов — 47000/46995/47001, ввод и mDNS отключены,
-`dd_configuration_option=disabled`. Сервер 2.0.7 пересобран из этого репозитория
-в отдельной копии с ASCII-путём и проверен вместе с клиентом 2.0.6.
+`dd_configuration_option=disabled`. Для сетевых испытаний используйте
+`client/tests/perf` и отдельные ASCII-каталоги; параметры и версии записываются
+в результаты. Измерения не должны идти одновременно с компиляцией.
 Проверки Moonlight и подготовка тестовых настроек описаны в
 [MOONLIGHT.md](MOONLIGHT.md). Веб-панель собирается через `npm ci` и
 `npm run build`; `node --test tests/web/theme.test.js` проверяет запуск тем.
+
+Дополнительные регрессии выпуска 2.3.0:
+
+```powershell
+python client/tests/network/dependencies_test.py
+python android/tests/package_test.py
+```
+
+`server/tests/windows/network_resilience.cpp` проверяет низкий выбранный FPS,
+редкие потери после перегрузки, непрерывность подтверждения пробы и её тайм-аут.
+Сборка: MSVC `/utf-8 /std:c++20 /EHsc /Iserver` либо GCC `-std=c++20 -Iserver`.
+Все эти проверки включены в Source checks.

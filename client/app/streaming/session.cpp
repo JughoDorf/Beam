@@ -786,6 +786,7 @@ void Session::beamRecordVideoStats(const VIDEO_STATS& s, int fps, uint32_t rtt, 
     window.networkVideoKbps = m_BeamNetwork->encoderKbps.load();
     window.networkFrameLimitFps = m_BeamNetwork->frameLimitFps.load();
     window.networkFeedbackRetryCount = m_BeamNetwork->retryCount.load();
+    window.networkPolicyRevision = m_BeamNetwork->policyRevision.load();
     m_BeamDiagnostics.publish(window, SDL_GetTicks());
 }
 

@@ -60,6 +60,7 @@ unsigned BeamNetworkTelemetry::beginStream(bool enabled) {
     const unsigned stream = ++stream_;
     poor = false; requested = enabled; reporting = false; supported = -1; budgetKbps = encoderKbps = frameLimitFps = 0;
     retryCount = 0;
+    policyRevision = 0;
     stopped_ = false;
     wake_.release();return stream;
 }
@@ -100,6 +101,7 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
             // The server might have applied a report whose reply was lost.
             // Re-synchronize before fresh deltas; never replay ambiguous counts.
             epoch.clear();
+            data->policyRevision = 0;
             errors = std::min(errors + 1, 16u);
             data->retryCount = errors;
         };
@@ -134,6 +136,7 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                 const bool ready = NvHTTP::getXmlString(reply, "network_ready") == "1";
                 if (!ready) {
                     data->reporting = false; epoch.clear();
+                    data->policyRevision = 0;
                     preparing = std::min(preparing + 1, 15u);
                     if (preparing >= 15) unavailable();
                 }
@@ -148,6 +151,8 @@ void beamStartNetworkFeedback(NvComputer* computer, const QString& channel,
                     data->budgetKbps = NvHTTP::getXmlString(reply, "network_budget_kbps").toInt();
                     data->encoderKbps = NvHTTP::getXmlString(reply, "network_video_kbps").toInt();
                     data->frameLimitFps = std::clamp(NvHTTP::getXmlString(reply, "network_fps_limit").toInt(), 0, 1000);
+                    const int revision = NvHTTP::getXmlString(reply, "network_policy_revision").toInt();
+                    data->policyRevision = revision > 0 && revision <= 1000000 ? revision : 0;
                     preparing = errors = 0; data->retryCount = 0;
                 }
                 previous = sample; previousNetwork = network;

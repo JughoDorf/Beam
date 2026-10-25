@@ -23,6 +23,7 @@ public:
     bool waitForSample(unsigned stream, uint64_t sequence, int milliseconds);
     std::atomic<bool> poor {false}, requested {false}, reporting {false};
     std::atomic<int> supported {-1}, budgetKbps {0}, encoderKbps {0}, frameLimitFps {0};
+    std::atomic<int> policyRevision {0};  ///< Optional server revision; zero means unknown.
     std::atomic<unsigned> retryCount {0};
 private:
     // One decoder producer, HTTP consumers. All fields are atomic so a reader

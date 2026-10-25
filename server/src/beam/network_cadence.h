@@ -23,8 +23,8 @@ namespace beam::network {
       pending_received_ = pending_lost_ = 0;
       last_ = now; started_ = true;
       if (elapsed > 6000) {
-        if (probing_) limit_ = safe_;  // Missing reports do not certify a probe.
-        heavy_ = 0; healthy_ = 0; probing_ = false;
+        cancel_probe(now);  // Missing reports do not certify a probe.
+        heavy_ = 0; healthy_ = 0;
         hold_until_ = now + 15000;
       }
       const int total = received + lost;
@@ -32,8 +32,8 @@ namespace beam::network {
       const bool heavy = evidence && int64_t(lost) * 100 >= int64_t(total) * 50;
       const bool failed_probe = probing_ && evidence && int64_t(lost) * 100 >= int64_t(total) * 8;
       if (failed_probe) {
-        limit_ = safe_; probing_ = false; healthy_ = 0; heavy_ = 0;
-        ++failures_;
+        limit_ = safe_; probing_ = false; healthy_ = probe_good_ = 0; heavy_ = 0;
+        failures_ = std::min(3u, failures_ + 1);
         hold_until_ = now + std::min<uint64_t>(60000, 15000ull << std::min(failures_, 2u));
         changed_ = now;
         return;
@@ -44,35 +44,55 @@ namespace beam::network {
           const int next = std::max(floor_, (limit_ ? limit_ : ceiling_) / 2);
           if (next < (limit_ ? limit_ : ceiling_)) {
             limit_ = safe_ = next; changed_ = now;
-            hold_until_ = now + 15000; probing_ = false;
+            hold_until_ = now + 15000; probing_ = false; probe_good_ = 0;
           }
           heavy_ = 0;
         }
         return;
       }
       heavy_ = 0;
-      // Unknown/idle windows and even small losses cannot certify a recovery probe.
-      if (total < 8 || lost > 0 || elapsed > 6000) { healthy_ = 0; return; }
-      healthy_ += std::min<uint64_t>(elapsed, 2500);
+      if (total < 8 || elapsed > 6000) { cancel_probe(now); healthy_ = 0; return; }
+      const auto credited = std::min<uint64_t>(elapsed, 2500);
+      // An isolated missing frame should delay recovery, not hold a recovered
+      // Wi-Fi stream below its requested FPS forever. It earns no healthy time
+      // and removes one interval of credit. Sustained >=8% loss resets credit.
+      // Every actual upward step still needs five consecutive healthy seconds.
+      if (lost > 0) {
+        healthy_ = int64_t(lost) * 100 >= int64_t(total) * 8 || healthy_ <= credited ? 0 : healthy_ - credited;
+        probe_good_ = 0;
+        if (probing_ && now - changed_ >= 10000) cancel_probe(now);
+        return;
+      }
+      healthy_ = std::min<uint64_t>(60000, healthy_ + credited);
       if (!limit_) return;
-      if (probing_ && now - changed_ >= 5000) {
+      if (probing_) {
+        probe_good_ += credited;
+        if (probe_good_ < 5000) {
+          if (now - changed_ >= 10000) cancel_probe(now);
+          return;
+        }
         safe_ = limit_; probing_ = false;
         if (limit_ >= ceiling_) { limit_ = safe_ = 0; failures_ = 0; return; }
       }
       if (!probing_ && healthy_ >= 15000 && now >= hold_until_ && now - changed_ >= 5000) {
         safe_ = limit_;
         limit_ = std::min(ceiling_, limit_ + std::max(5, limit_ / 5));
-        probing_ = true; changed_ = now;
+        probing_ = true; changed_ = now; probe_good_ = 0;
       }
     }
 
     int limit() const { return limit_; }  ///< Zero preserves the original admission path.
 
   private:
+    void cancel_probe(uint64_t now) {
+      if (!probing_) return;
+      limit_ = safe_; probing_ = false; healthy_ = probe_good_ = 0;
+      changed_ = now; hold_until_ = now + 15000;
+    }
     int ceiling_, floor_, limit_ = 0, safe_ = 0;
     int pending_received_ = 0, pending_lost_ = 0;
     unsigned heavy_ = 0, failures_ = 0;
-    uint64_t last_ = 0, changed_ = 0, healthy_ = 0, hold_until_ = 0;
+    uint64_t last_ = 0, changed_ = 0, healthy_ = 0, hold_until_ = 0, probe_good_ = 0;
     bool started_ = false, probing_ = false;
   };
 

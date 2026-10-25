@@ -71,5 +71,25 @@ int main() {
     }
     sample.elapsedMs = 185000; incidents.push(sample); assert(!incidents.automaticReportDue());
     assert(incidents.automaticReports() == 6);
+    History whole;
+    for (uint64_t second = 1; second <= 1800; ++second) {
+        Sample observed;
+        observed.elapsedMs = second * 1000; observed.hasVideo = second % 17 != 0;
+        observed.hasVideoAge = true; observed.videoAgeMs = observed.hasVideo ? 30 : 1000;
+        observed.resources.memoryAvailable = observed.resources.cpuAvailable = true;
+        observed.resources.privateBytes = 200000000 + second * 1024;
+        observed.resources.workingSetBytes = 210000000;
+        observed.resources.cpuOneCorePercent = 12;
+        observed.video.durationMs = 1000; observed.video.renderedFps = 60; observed.video.targetFps = 60;
+        observed.video.networkPolicyRevision = 10; observed.video.networkBudgetKbps = 14000;
+        if (second == 600) { observed.video.networkDropPercent = 3; observed.video.queueMs = 55; observed.video.renderedFps = 40; }
+        whole.push(observed);
+    }
+    const auto& summary = whole.summary();
+    assert(whole.size() == 120 && summary.samples == 1800 && summary.elapsedMs == 1800000);
+    assert(summary.unknownWindows == 1800 / 17 && summary.videoWindows + summary.unknownWindows == summary.samples);
+    assert(summary.flaggedWindows[0] == 1 && summary.flaggedWindows[3] == 1);
+    assert(summary.minRenderedFps == 40 && summary.maxQueueMeanMs == 55 && summary.lastPolicyRevision == 10);
+    assert(summary.lastPrivateBytes == 201843200 && summary.peakPrivateBytes == summary.lastPrivateBytes);
     std::cout << "PASS: static/unknown frames, separate fault hints, startup/cooldown, six-report cap and fixed 24-hour history\n";
 }

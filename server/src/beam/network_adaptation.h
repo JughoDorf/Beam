@@ -14,6 +14,7 @@
 #include "network_cadence.h"
 
 namespace beam::network {
+  inline constexpr int PolicyRevision = 10;
   struct sample_t {
     int rtt_ms = 0;
     int received_frames = 0;
@@ -57,10 +58,14 @@ namespace beam::network {
       // minimum would otherwise hold a healthy VPN/P2P route at reduced quality forever.
       observe_rtt(s.rtt_ms, now_ms, elapsed > 6000);
       const int total = std::max(0, s.received_frames) + std::max(0, s.lost_frames);
-      const bool active = total >= 8;
+      // A negotiated 5/10/15 FPS stream cannot produce twenty observations per
+      // second. Keep the original guard for higher rates, but do not make actual
+      // losses invisible on intentionally low-FPS sessions.
+      const int evidence = std::min(20, fps_);
+      const bool active = total >= std::min(8, evidence);
       if (!active) { cancel_probe(now_ms); bad_ = 0; good_ = 0; return current_; }
-      const bool loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 2;
-      const bool severe_loss = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 8;
+      const bool loss = total >= evidence && int64_t(s.lost_frames) * 100 >= int64_t(total) * 2;
+      const bool severe_loss = total >= evidence && int64_t(s.lost_frames) * 100 >= int64_t(total) * 8;
       const bool blackout = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 90;
       // Discovery/decoder startup can be noisy, but a corroborated near-total
       // frame blackout is already actionable. Waiting four seconds (or rearming

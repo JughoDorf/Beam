@@ -46,6 +46,7 @@ int main(int argc, char** argv) {
     window.networkAdaptationActive = false; window.networkBudgetKbps = 14000; window.networkVideoKbps = 10300;
     window.networkFrameLimitFps = 30;
     window.networkFeedbackRetryCount = 6;
+    window.networkPolicyRevision = 10;
     recorder.publish(window, start + 1000);
     recorder.poll(start + 1000);
     // An idle wait is not event processing; stale video is null rather than repeated FPS.
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
     QFile saved(output.filePath(files[0])); assert(saved.open(QIODevice::ReadOnly));
     auto data = QJsonDocument::fromJson(saved.readAll()).object(); saved.close();
     assert(data["schema"].toInt() == 3 && data["requested_fps"].toInt() == 120);
-    assert(data["network_feedback_revision"].toInt() == 5);
+    assert(data["network_feedback_revision"].toInt() == 6);
     assert(data["startup_limit_ms"].toInt() == 30000 && data["startup_samples"].toArray().size() == 2);
     auto samples = data["samples"].toArray(); assert(samples.size() == 2);
     assert(samples[0].toObject()["video"].toObject()["received_fps"].toDouble() == 119.8);
@@ -68,6 +69,11 @@ int main(int argc, char** argv) {
     assert(network["network_budget_kbps"].toInt() == 14000 && network["network_video_target_kbps"].toInt() == 10300);
     assert(network["network_frame_limit_fps"].toInt() == 30);
     assert(network["network_feedback_retry_count"].toInt() == 6);
+    assert(network["network_policy_revision"].toInt() == 10);
+    const auto summary = data["session_summary"].toObject();
+    assert(summary["sample_count"].toInt() == 2 && summary["observed_video_windows"].toInt() == 1);
+    assert(summary["unknown_video_windows"].toInt() == 1 && summary["last_known_policy_revision"].toInt() == 10);
+    assert(summary["flagged_windows"].toObject()["network_feedback_retrying"].toInt() == 1);
     assert(samples[0].toObject()["flags"].toArray().contains("network_feedback_retrying"));
     assert(samples[1].toObject()["flags"].toArray().isEmpty());
     assert(samples[0].toObject()["video"].toObject()["rtt_ms"].isNull());

@@ -40,6 +40,25 @@ QJsonArray flags(uint32_t bits) {
     return result;
 }
 QJsonValue optional(bool present, double value) { return present ? QJsonValue(value) : QJsonValue(QJsonValue::Null); }
+QJsonObject serializeSummary(const BeamDiagnostics::Summary& s) {
+    const char* names[] = {"network_frames_lost", "pacing_frames_dropped", "slow_decode", "long_frame_queue",
+        "host_processing_spike", "slow_render", "client_event_processing", "network_feedback_retrying"};
+    QJsonObject flagged;
+    for (size_t i = 0; i < s.flaggedWindows.size(); ++i) flagged.insert(QString::fromLatin1(names[i]), double(s.flaggedWindows[i]));
+    return {{"elapsed_ms", double(s.elapsedMs)}, {"sample_count", double(s.samples)},
+        {"observed_video_windows", double(s.videoWindows)}, {"unknown_video_windows", double(s.unknownWindows)},
+        {"flagged_windows", flagged}, {"min_observed_rendered_fps", optional(s.hasFps, s.minRenderedFps)},
+        {"max_observed_queue_mean_ms", optional(s.hasFps, s.maxQueueMeanMs)},
+        {"max_video_age_ms", optional(s.hasAge, s.maxVideoAgeMs)}, {"peak_rtt_ms", optional(s.peakRttMs > 0, s.peakRttMs)},
+        {"first_private_bytes", optional(s.hasMemory, double(s.firstPrivateBytes))},
+        {"last_private_bytes", optional(s.hasMemory, double(s.lastPrivateBytes))},
+        {"peak_private_bytes", optional(s.hasMemory, double(s.peakPrivateBytes))},
+        {"peak_working_set_bytes", optional(s.hasMemory, double(s.peakWorkingSetBytes))},
+        {"peak_cpu_one_core_percent", optional(s.hasCpu, s.peakCpu)},
+        {"min_network_budget_kbps", optional(s.minBudgetKbps > 0, s.minBudgetKbps)},
+        {"minimum_emergency_fps_limit", optional(s.minimumEmergencyFps > 0, s.minimumEmergencyFps)},
+        {"last_known_policy_revision", optional(s.lastPolicyRevision > 0, s.lastPolicyRevision)}};
+}
 QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startup) {
     QJsonArray samples;
     for (size_t i = 0; i < (startup ? history.startupSize() : history.size()); ++i) {
@@ -67,7 +86,8 @@ QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startu
                 {"network_budget_kbps", optional(v.networkBudgetKbps > 0, v.networkBudgetKbps)},
                 {"network_video_target_kbps", optional(v.networkVideoKbps > 0, v.networkVideoKbps)},
                 {"network_frame_limit_fps", v.networkFrameLimitFps},
-                {"network_feedback_retry_count", int(v.networkFeedbackRetryCount)}});
+                {"network_feedback_retry_count", int(v.networkFeedbackRetryCount)},
+                {"network_policy_revision", optional(v.networkPolicyRevision > 0, v.networkPolicyRevision)}});
         } else row.insert("video", QJsonValue(QJsonValue::Null));
         samples.append(row);
     }
@@ -77,6 +97,7 @@ QByteArray serialize(const BeamDiagnostics::History& history, const QJsonObject&
     QJsonObject result = metadata;
     result.insert("samples", serializeSamples(history, false));
     result.insert("startup_samples", serializeSamples(history, true));
+    result.insert("session_summary", serializeSummary(history.summary()));
     return QJsonDocument(result).toJson(QJsonDocument::Compact);
 }
 }
@@ -161,7 +182,7 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const QString suffix = reason == "incident" ? QString("incident-%1").arg(history.automaticReports()) : reason;
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
     const QJsonObject metadata{{"schema", 3}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
-        {"network_feedback_revision", 5},
+        {"network_feedback_revision", 6},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},

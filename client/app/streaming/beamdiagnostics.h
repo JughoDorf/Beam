@@ -19,6 +19,7 @@ struct VideoWindow {
     bool networkAdaptationRequested = false, networkAdaptationActive = false;
     int networkAdaptationSupported = -1, networkBudgetKbps = 0, networkVideoKbps = 0, networkFrameLimitFps = 0;
     unsigned networkFeedbackRetryCount = 0;
+    int networkPolicyRevision = 0;
 };
 struct Resources {
     bool cpuAvailable = false, memoryAvailable = false;
@@ -37,6 +38,40 @@ struct Sample {
     Resources resources;
 };
 
+/** Fixed-size whole-session counters. These summarize observed windows, not
+ * every frame; missing observations remain explicit rather than fabricated. */
+struct Summary {
+    uint64_t elapsedMs = 0, samples = 0, videoWindows = 0, unknownWindows = 0;
+    std::array<uint64_t, 8> flaggedWindows {};
+    bool hasMemory = false, hasCpu = false, hasFps = false, hasAge = false;
+    uint64_t firstPrivateBytes = 0, lastPrivateBytes = 0, peakPrivateBytes = 0, peakWorkingSetBytes = 0;
+    double peakCpu = 0, minRenderedFps = 0, maxQueueMeanMs = 0;
+    uint32_t peakRttMs = 0, maxVideoAgeMs = 0;
+    int minBudgetKbps = 0, minimumEmergencyFps = 0, lastPolicyRevision = 0;
+    void observe(const Sample& s) {
+        ++samples; elapsedMs = s.elapsedMs;
+        for (size_t i = 0; i < flaggedWindows.size(); ++i)
+            if (s.flags & (1u << i)) ++flaggedWindows[i];
+        if (s.resources.memoryAvailable) {
+            if (!hasMemory) firstPrivateBytes = s.resources.privateBytes;
+            hasMemory = true; lastPrivateBytes = s.resources.privateBytes;
+            peakPrivateBytes = (std::max)(peakPrivateBytes, s.resources.privateBytes);
+            peakWorkingSetBytes = (std::max)(peakWorkingSetBytes, s.resources.workingSetBytes);
+        }
+        if (s.resources.cpuAvailable) { hasCpu = true; peakCpu = (std::max)(peakCpu, s.resources.cpuOneCorePercent); }
+        if (s.hasVideoAge) { hasAge = true; maxVideoAgeMs = (std::max)(maxVideoAgeMs, s.videoAgeMs); }
+        if (!s.hasVideo || s.video.durationMs <= 0) { ++unknownWindows; return; }
+        ++videoWindows;
+        const auto& v = s.video;
+        minRenderedFps = hasFps ? (std::min)(minRenderedFps, v.renderedFps) : v.renderedFps;
+        hasFps = true; maxQueueMeanMs = (std::max)(maxQueueMeanMs, v.queueMs);
+        peakRttMs = (std::max)(peakRttMs, v.rttMs);
+        if (v.networkBudgetKbps > 0) minBudgetKbps = minBudgetKbps ? (std::min)(minBudgetKbps, v.networkBudgetKbps) : v.networkBudgetKbps;
+        if (v.networkFrameLimitFps > 0) minimumEmergencyFps = minimumEmergencyFps ? (std::min)(minimumEmergencyFps, v.networkFrameLimitFps) : v.networkFrameLimitFps;
+        if (v.networkPolicyRevision > 0) lastPolicyRevision = v.networkPolicyRevision;
+    }
+};
+
 class History {
 public:
     static constexpr size_t Capacity = 120;
@@ -50,6 +85,7 @@ public:
             m_First = (m_First + 1) % Capacity; --m_Count;
         }
         sample.flags = classify(sample);
+        m_Summary.observe(sample);
         if (sample.elapsedMs <= StartupMs && m_StartupCount < StartupCapacity)
             m_Startup[m_StartupCount++] = sample;
         if (m_Count == Capacity) { m_First = (m_First + 1) % Capacity; --m_Count; }
@@ -59,6 +95,7 @@ public:
     const Sample& at(size_t index) const { return m_Samples[(m_First + index) % Capacity]; }
     size_t startupSize() const { return m_StartupCount; }
     const Sample& startupAt(size_t index) const { return m_Startup[index]; }
+    const Summary& summary() const { return m_Summary; }
 
     /** Capture at most six automatic incidents, at least 30 seconds apart.
      * Five seconds of startup are excluded; manual/final reports remain available. */
@@ -94,5 +131,6 @@ private:
     size_t m_First = 0, m_Count = 0;
     uint64_t m_LastReportMs = 0;
     unsigned m_AutomaticReports = 0;
+    Summary m_Summary;
 };
 }
