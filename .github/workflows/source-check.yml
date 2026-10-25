@@ -153,6 +153,8 @@ jobs:
         run: python3 client/tests/network/dependencies_test.py
       - name: Reject incomplete Android release payloads
         run: python3 android/tests/package_test.py
+      - name: Detect implicit losses in the network measurement forwarder
+        run: python3 client/tests/perf/relay_test.py
   web-interface:
     runs-on: ubuntu-latest
     defaults:

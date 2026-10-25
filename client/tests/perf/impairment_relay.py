@@ -25,6 +25,42 @@ import xml.etree.ElementTree as ET
 HOST = '127.0.0.1'
 
 
+def configure_receive_buffer(sock, requested=1024 * 1024):
+    # This is a measurement forwarder, not a production media queue. Windows'
+    # default 64 KiB can silently lose a burst before recvfrom() sees it.
+    # Record the OS-clamped result rather than assuming the request was honored.
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, requested)
+    return sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+
+
+class RtpSequence:
+    """Gap observations for the fixture's plaintext Moonlight RTP input.
+
+    Gaps are not exact loss counts: a late/reordered packet may fill one later.
+    Encrypted/unrecognized datagrams are counted separately, never as gap-free.
+    """
+    def __init__(self):
+        self.last = None
+        self.packets = self.unrecognized = self.gaps = self.duplicates = self.reordered = 0
+
+    def observe(self, data):
+        if len(data) < 12 or data[0] != 0x90 or data[1] != 0:
+            self.unrecognized += 1
+            return
+        self.packets += 1
+        sequence = int.from_bytes(data[2:4], 'big')
+        if self.last is not None:
+            delta = (sequence - self.last) & 0xffff
+            if delta == 0:
+                self.duplicates += 1
+                return
+            if delta > 0x8000:
+                self.reordered += 1
+                return
+            self.gaps += delta - 1
+        self.last = sequence
+
+
 def mapped(data):
     # Match protocol fields, never arbitrary occurrences in keys/certificates.
     data = re.sub(rb'(<HttpsPort>)47995(</HttpsPort>)', rb'\g<1>46995\2', data)
@@ -186,8 +222,10 @@ class Relay:
         self.spawn(server.serve_forever, .05)
         for offset in (9, 10, 11):
             front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.stats['receive_buffer_front_'+str(offset)] = configure_receive_buffer(front)
             front.bind((HOST, 47000 + offset))
             back = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.stats['receive_buffer_back_'+str(offset)] = configure_receive_buffer(back)
             back.bind((HOST, 0))
             self.sockets.extend([front, back])
             self.spawn(self.udp, front, back, offset)
@@ -195,6 +233,7 @@ class Relay:
 
     def udp(self, front, back, offset):
         client, queue, serial, next_send, last_second = None, [], 0, 0., -1
+        sequence = RtpSequence()
         with selectors.DefaultSelector() as events:
             events.register(front, selectors.EVENT_READ)
             events.register(back, selectors.EVENT_READ)
@@ -225,6 +264,14 @@ class Relay:
                     if self.started is None:
                         self.started = now
                     t, due = now - self.started, now
+                    # Observe before intentional impairment. Forwarded == received
+                    # does not prove that the socket's kernel receive queue lost none.
+                    sequence.observe(data)
+                    self.stats['video_ingress_rtp_packets'] = sequence.packets
+                    self.stats['video_ingress_unrecognized_packets'] = sequence.unrecognized
+                    self.stats['video_ingress_sequence_gaps'] = sequence.gaps
+                    self.stats['video_ingress_duplicates'] = sequence.duplicates
+                    self.stats['video_ingress_reordered'] = sequence.reordered
                     self.stats['video_packets'] += 1
                     self.stats['video_bytes'] += len(data)
                     if self.profile == 'bursts':
