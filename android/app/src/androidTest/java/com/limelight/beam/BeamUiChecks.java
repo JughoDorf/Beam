@@ -77,6 +77,7 @@ public final class BeamUiChecks extends Instrumentation {
             settle(); waitLayout(true);
             AtomicReference<BeamOverlay> overlay=new AtomicReference<>(); AtomicReference<FrameLayout> layer=new AtomicReference<>();
             java.util.concurrent.atomic.AtomicBoolean sound=new java.util.concurrent.atomic.AtomicBoolean(true), keyboard=new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.atomic.AtomicBoolean inputGate=new java.util.concurrent.atomic.AtomicBoolean(), gamepadGate=new java.util.concurrent.atomic.AtomicBoolean();
             onUi(() -> {
                 activity.getIntent().putExtra(Game.EXTRA_PC_NAME,"Тестовый компьютер");
                 FrameLayout parent=new FrameLayout(activity); parent.setBackgroundColor(android.graphics.Color.rgb(13,17,24));
@@ -84,7 +85,8 @@ public final class BeamUiChecks extends Instrumentation {
                 // Game also adds the overlay above its existing content rather than replacing it.
                 ((ViewGroup)activity.findViewById(android.R.id.content)).addView(parent,new FrameLayout.LayoutParams(-1,-1)); layer.set(parent);
                 overlay.set(new BeamOverlay(activity,parent,null,true,false,new BeamOverlay.Actions(){
-                    public void inputBlocked(boolean value){} public void menuCapture(boolean value){} public void statistics(){} public void stretch(){}
+                    public void inputBlocked(boolean value, boolean gamepadValue){ inputGate.set(value); gamepadGate.set(gamepadValue); }
+                    public void menuCapture(boolean value){} public void statistics(){} public void stretch(){}
                     public void keyboard(){ keyboard.set(true); } public void disconnect(){} public void reconnect(BeamApi.Screen screen){}
                     public void sound(boolean on){ sound.set(on); } public boolean soundOn(){ return sound.get(); }
                     public String caption(){ return "1920 \u00d7 1080 \u00b7 60 FPS"; }
@@ -98,6 +100,7 @@ public final class BeamUiChecks extends Instrumentation {
                 check(Math.abs(button.getAlpha()-.7f)<.001f,"Overlay opacity setting");
                 check(button.getX()>=0 && button.getY()>=0 && button.getX()+button.getWidth()<=layer.get().getWidth(),"Overlay position");
                 overlay.get().show(); check(overlay.get().blocked(),"Menu must block input");
+                check(inputGate.get() && gamepadGate.get(),"Open menu must gate keyboard/mouse and gamepad independently");
                 check(!overlay.get().viewOnly(),"Opening a menu must not change the next session to view-only");
             });
             settle(); waitMenu(overlay.get()); screenshot("session-menu");
@@ -115,7 +118,8 @@ public final class BeamUiChecks extends Instrumentation {
             screenshot("session-menu-sound-off");
             moveFocus(overlay.get(), KeyEvent.KEYCODE_DPAD_DOWN, R.string.beam_keyboard);
             sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER); settle();
-            onUi(() -> { check(!overlay.get().isMenuOpen() && !overlay.get().blocked() && keyboard.get(), "Remote OK on an action must close menu and restore input"); overlay.get().show(); });
+            onUi(() -> { check(!overlay.get().isMenuOpen() && !overlay.get().blocked() && keyboard.get(), "Remote OK on an action must close menu and restore input");
+                check(!inputGate.get() && !gamepadGate.get(),"Closing an action must restore both granted input paths"); overlay.get().show(); });
             settle(); waitMenu(overlay.get());
             sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); settle();
             onUi(() -> {
