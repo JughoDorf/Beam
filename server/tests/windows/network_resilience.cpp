@@ -12,15 +12,17 @@ static void sparse_loss() {
   }
 }
 static void rare_loss() {
-  beam::network::cadence_controller_t c(60);
-  c.update(0,60,true,0);c.update(0,60,true,1000);
-  require(c.limit()==30,"fixture starts with emergency fallback");
-  for(uint64_t t=2000;t<180000;t+=1000) {
-    const int fps=c.limit()?c.limit():60;
-    const int missing=t%10000==0?1:0;
-    c.update(fps-missing,missing,true,t);
+  for(int requested:{60,120}) {
+    beam::network::cadence_controller_t c(requested);
+    c.update(0,requested,true,0);c.update(0,requested,true,1000);
+    require(c.limit()==requested/2,"fixture starts with emergency fallback");
+    for(uint64_t t=2000;t<180000;t+=1000) {
+      const int fps=c.limit()?c.limit():requested;
+      const int missing=t%10000==0?1:0;
+      c.update(fps-missing,missing,true,t);
+    }
+    require(c.limit()==0,"rare losses must not keep requested 60/120 FPS streams at half-rate forever");
   }
-  require(c.limit()==0,"one lost frame every ten seconds must not keep recovered video at 30 FPS forever");
 }
 static void probe_health() {
   beam::network::cadence_controller_t c(20);
