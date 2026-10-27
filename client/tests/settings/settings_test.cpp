@@ -482,6 +482,14 @@ int main(int argc, char** argv) {
     const int buttonEnd=cards.indexOf("\n    Component.onCompleted:",buttonBegin);
     const int cardBegin=cards.indexOf("    delegate: NavigableItemDelegate {");
     const int cardEnd=cards.indexOf("\n    ErrorMessageDialog {",cardBegin);
+    const int columnsBegin=cards.indexOf("    property bool tileLayout:");
+    const int columnsEnd=cards.indexOf("    function search",columnsBegin);
+    const int geometryBegin=cards.indexOf("    topMargin:");
+    const int geometryEnd=cards.indexOf("    boundsBehavior:",geometryBegin);
+    const int marginBegin=cards.indexOf("    onLeftMarginChanged:");
+    const int marginEnd=cards.indexOf('\n',marginBegin);
+    require(columnsBegin>=0 && columnsEnd>columnsBegin && geometryBegin>=0 && geometryEnd>geometryBegin && marginBegin>=0,
+            "computer fixture uses production columns, geometry and margin updates");
     const auto cardScene=QString(R"(
         import QtQuick 2.15
         import QtQuick.Controls 2.5
@@ -509,7 +517,9 @@ int main(int argc, char** argv) {
             function navigateTo(url,view) {}
             ListModel {
                 id:fixture
+                objectName:"computerFixture"
                 function wakeComputer(row) { window.lastAction=row }
+                function keepTwo() { while(count>2) remove(count-1) }
                 Component.onCompleted: {
                     for (var i=0;i<4;i++) append({name:["Office","Studio","Gaming","Offline"][i],
                         address:"192.168.100."+(10+i),online:i<3,paired:i===1||i===2,statusUnknown:false,
@@ -521,12 +531,10 @@ int main(int argc, char** argv) {
             property var computerModel:fixture
             %1
             GridView {
-                id:pcGrid;objectName:"cardGrid";anchors.fill:parent;clip:true
-                property bool tileLayout:true
-                readonly property int columns:beamStyle.swiss&&tileLayout?Math.max(1,Math.floor((width-40)/400)):1
-                topMargin:0;leftMargin:beamStyle.swiss?20:16
-                cellWidth:beamStyle.swiss?(width-40)/columns:width-32
-                cellHeight:beamStyle.swiss?(columns>1?260:144):132
+                id:pcGrid;objectName:"cardGrid";anchors.fill:parent
+                %5
+                %6
+                %7
                 property string searchText:""
                 function search(text) { searchText=text }
                 function quickLaunch(row,appId,name) { window.lastAction=row }
@@ -539,7 +547,9 @@ int main(int argc, char** argv) {
             %3
         })").arg(cards.mid(buttonBegin,buttonEnd-buttonBegin),
                  cards.mid(cardBegin,cardEnd-cardBegin).replace("qsTr(","qsTranslate(\"PcView\", "),headerSource,
-                 cards.mid(cards.indexOf("    header: Item {"),cards.indexOf("    // Beam: stream a screen")-cards.indexOf("    header: Item {"))).toUtf8();
+                 cards.mid(cards.indexOf("    header: Item {"),cards.indexOf("    // Beam: stream a screen")-cards.indexOf("    header: Item {")),
+                 cards.mid(columnsBegin,columnsEnd-columnsBegin),cards.mid(geometryBegin,geometryEnd-geometryBegin),
+                 cards.mid(marginBegin,marginEnd-marginBegin)).toUtf8();
     engine.loadData(cardScene,QUrl::fromLocalFile(QString::fromLocal8Bit(argv[1])+"/cards_test.qml"));
     QTest::qWait(150);window=qobject_cast<QQuickWindow*>(engine.rootObjects().last());
     auto grid=window->findChild<QQuickItem*>("cardGrid");require(grid,"real card grid loads");
@@ -550,7 +560,7 @@ int main(int argc, char** argv) {
         click(window,window->findChild<QQuickItem*>("beamGridLayoutButton"));
         require(grid->property("tileLayout").toBool() && grid->property("cellHeight").toInt()==260,"grid button restores actual layout");
     }
-    for (int width:{640,760,900,1040,1280}) {
+    for (int width:{640,760,840,900,1040,1280}) {
         window->resize(width,720);QTest::qWait(150);
         grid->setProperty("currentIndex",0);QTest::qWait(20);
         auto resizedCard=grid->property("currentItem").value<QQuickItem*>();
@@ -572,6 +582,29 @@ int main(int argc, char** argv) {
         }
         if(resizedCard->property("tile").toBool())
             require(resizedPreview->y()>=60,"tile preview stays below its metadata separator after resizing");
+        if(prefs->beamSwissTheme && grid->property("columns").toInt()>1) {
+            QMetaObject::invokeMethod(grid,"forceLayout");
+            QQuickItem* secondCard=nullptr;
+            require(QMetaObject::invokeMethod(grid,"itemAtIndex",Q_RETURN_ARG(QQuickItem*,secondCard),Q_ARG(int,1)),"second grid delegate can be inspected without scrolling");
+            require(secondCard,"second computer exists in grid mode");
+            const auto first=QRectF(resizedCard->mapToScene(QPointF()),QSizeF(resizedCard->width(),resizedCard->height()));
+            const auto second=QRectF(secondCard->mapToScene(QPointF()),QSizeF(secondCard->width(),secondCard->height()));
+            const auto viewport=grid->mapToScene(QPointF());
+            if(qAbs(first.top()-second.top())>=1 || second.left()<first.right()-1) {
+                std::fprintf(stderr,"PAIR width=%d columns=%d first=%.1f,%.1f,%.1f,%.1f second=%.1f,%.1f,%.1f,%.1f contentY=%.1f\n",width,grid->property("columns").toInt(),first.x(),first.y(),first.width(),first.height(),second.x(),second.y(),second.width(),second.height(),grid->property("contentY").toDouble());
+                window->grabWindow().save(QString("pair-failure-%1.png").arg(width));
+            }
+            require(qAbs(first.top()-second.top())<1 && second.left()>=first.right()-1,
+                    "the first two computers share a row without overlap");
+            require(first.left()>=viewport.x()-1 && second.right()<=viewport.x()+grid->width()+1,
+                    "both computer columns are visible, including their margins");
+            for(const char* name:{"beamGridLayoutButton","beamListLayoutButton"}) {
+                auto layoutButton=grid->findChild<QQuickItem*>(name);
+                require(layoutButton,"layout selector exists");
+                const auto point=layoutButton->mapToScene(QPointF());
+                require(point.x()>=0 && point.x()+layoutButton->width()<=width+1,"layout selectors stay inside the window");
+            }
+        }
         grid->setProperty("currentIndex",-1);
         require(window->grabWindow().save(QString("computers-%1.png").arg(width)),"cards screenshot saved");
     }
@@ -626,6 +659,26 @@ int main(int argc, char** argv) {
     require(window->grabWindow().save("offline-menu.png"),"offline computer menu screenshot saved");
     QTest::keyClick(window,Qt::Key_Escape);QTest::qWait(100);
     require(window->grabWindow().save("interface-preview.png"),"final interface screenshot saved");
+    if(prefs->beamSwissTheme) {
+        auto fixture=window->findChild<QObject*>("computerFixture");
+        require(fixture && QMetaObject::invokeMethod(fixture,"keepTwo"),"two-computer fixture is available");
+        require(QTest::qWaitFor([&]{return grid->property("count").toInt()==2;},2000),"grid updates to exactly two computers");
+        for(int width:{900,1280}) {
+            window->resize(width,600);QTest::qWait(150);
+            QMetaObject::invokeMethod(grid,"positionViewAtBeginning");
+            grid->setProperty("currentIndex",0);QTest::qWait(20);
+            auto first=grid->property("currentItem").value<QQuickItem*>();require(first,"first computer exists");
+            auto firstRect=QRectF(first->mapToScene(QPointF()),QSizeF(first->width(),first->height()));
+            QMetaObject::invokeMethod(grid,"forceLayout");
+            QQuickItem* second=nullptr;
+            require(QMetaObject::invokeMethod(grid,"itemAtIndex",Q_RETURN_ARG(QQuickItem*,second),Q_ARG(int,1)) && second,"second computer exists");
+            auto secondRect=QRectF(second->mapToScene(QPointF()),QSizeF(second->width(),second->height()));
+            require(qAbs(firstRect.top()-secondRect.top())<1 && secondRect.left()>=firstRect.right()-1 && firstRect.left()>=0 && secondRect.right()<=width+1,
+                    "exactly two computers fit side by side in the real production geometry");
+            grid->setProperty("currentIndex",-1);QTest::mouseMove(window,QPoint(4,4));QTest::qWait(100);
+            require(window->grabWindow().save(QString("two-computers-%1.png").arg(width)),"two-computer screenshot saved");
+        }
+    }
 
     // Render the production empty-list form, including its new scroll viewport.
     QFile pcFile(QString::fromLocal8Bit(argv[1])+"/PcView.qml");

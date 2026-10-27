@@ -28,11 +28,14 @@ GridView {
     activeFocusOnTab: true
     topMargin: 0
     bottomMargin: 8
-    cellWidth: beamStyle.swiss ? (width - 40) / columns : Math.min(1200, width - 32)
+    // Keep a pixel of slack so fractional DPI rounding cannot drop a column.
+    cellWidth: beamStyle.swiss ? Math.max(1, Math.floor((width - 41) / columns)) : Math.min(1200, width - 32)
     cellHeight: beamStyle.swiss ? (columns > 1 ? 260 : 144) : 132
     clip: true
-    leftMargin: (width - cellWidth) / 2
+    // Tile padding is independent of cell width: never centre one grid cell.
+    leftMargin: beamStyle.swiss ? 20 : (width - cellWidth) / 2
     rightMargin: leftMargin
+    onCellWidthChanged: Qt.callLater(pcGrid.forceLayout)
     boundsBehavior: Flickable.OvershootBounds
     objectName: qsTr("Серверы")
 
