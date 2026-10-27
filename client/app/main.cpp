@@ -10,6 +10,7 @@
 #include <QNetworkProxyFactory>
 #include <QPalette>
 #include <QFont>
+#include <QFontDatabase>
 #include <QCursor>
 #include <QElapsedTimer>
 #include <QTemporaryFile>
@@ -766,6 +767,13 @@ int main(int argc, char *argv[])
     }
 
     QGuiApplication app(argc, argv);
+    const int uiFontId = QFontDatabase::addApplicationFont(QStringLiteral(":/res/fonts/Onest-Variable.ttf"));
+    if (uiFontId >= 0) {
+        QFont uiFont(QFontDatabase::applicationFontFamilies(uiFontId).value(0));
+        uiFont.setPixelSize(13);
+        uiFont.setHintingPreference(QFont::PreferVerticalHinting);
+        app.setFont(uiFont);
+    }
 
 #ifdef Q_OS_DARWIN
     // macOS defaults "Keyboard navigation" to text fields and lists only, which

@@ -7,12 +7,12 @@ NavigableToolButton {
     BeamStyle { id: style }
     implicitWidth: 38; implicitHeight: 38
     icon.width: 22; icon.height: 22
-    icon.color: checked ? "white" : style.text
+    icon.color: checked ? style.primaryText : style.textSecondary
     background: Rectangle {
         radius: style.smallRadius
-        color: control.checked ? style.accent : control.down ? style.accentSoft : control.hovered ? style.surfaceHover : "transparent"
+        color: control.checked ? style.primary : control.down ? style.accentSoft : control.hovered ? style.surfaceHover : "transparent"
         border.width: control.visualFocus || style.swiss ? 1 : 0
-        border.color: style.accent
+        border.color: control.visualFocus ? style.accent : control.checked ? style.primary : style.border
     }
     opacity: enabled || working ? 1 : 0.45
     RotationAnimator {

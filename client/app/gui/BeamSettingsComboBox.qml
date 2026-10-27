@@ -19,7 +19,7 @@ AutoResizingComboBox {
         border.width: 1
         border.color: choice.visualFocus || choice.popup.visible ? choiceStyle.accent : choiceStyle.border
     }
-    contentItem: Label {
+    contentItem: BeamLabel {
         text: choice.displayText; font: choice.font
         color: choiceStyle.text
         verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
@@ -36,7 +36,7 @@ AutoResizingComboBox {
         text: choice.textAt(index)
         highlighted: choice.highlightedIndex === index
         background: Rectangle { radius: choiceStyle.smallRadius; color: option.highlighted ? choiceStyle.surfaceHover : "transparent" }
-        contentItem: Label {
+        contentItem: BeamLabel {
             id: optionText
             text: option.text
             font.pixelSize: 13; font.weight: choice.currentIndex === option.index ? Font.DemiBold : Font.Normal

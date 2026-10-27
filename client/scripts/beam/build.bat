@@ -37,6 +37,9 @@ windeployqt.exe --dir "%DEPLOY%" --release --qmldir "%SRC%\app\gui" --no-opengl-
 if errorlevel 1 goto fail
 copy /y "%BUILD%\app\release\Beam.exe" "%DEPLOY%" >nul
 if errorlevel 1 goto fail
+if not exist "%DEPLOY%\licenses" mkdir "%DEPLOY%\licenses"
+copy /y "%SRC%\app\res\fonts\Onest-OFL.txt" "%DEPLOY%\licenses\Onest-OFL.txt" >nul
+if errorlevel 1 goto fail
 rem Beam: the client used to be Moonlight.exe
 if exist "%DEPLOY%\Moonlight.exe" del "%DEPLOY%\Moonlight.exe"
 

@@ -9,16 +9,16 @@ GroupBox {
     font.pixelSize: 13
     background: Rectangle {
         radius: cardStyle.radius
-        color: cardStyle.toolbar
-        border.width: 1; border.color: cardStyle.toolbarBorder
-        Rectangle { visible: cardStyle.swiss; height: 2; width: parent.width; color: cardStyle.text }
+        color: cardStyle.surface
+        border.width: 1; border.color: cardStyle.surfaceBorder
+        Rectangle { visible: cardStyle.swiss; x: 14; y: 0; height: 2; width: 28; color: cardStyle.selectionLine }
     }
-    label: Label {
+    label: BeamLabel {
         x: card.leftPadding; y: 12
         width: card.availableWidth
         text: card.title
         color: cardStyle.text
-        font.pixelSize: cardStyle.swiss ? 17 : 14; font.weight: Font.Bold
+        font.pixelSize: cardStyle.swiss ? 16 : 15; font.weight: Font.DemiBold
         wrapMode: Text.WordWrap
     }
 }

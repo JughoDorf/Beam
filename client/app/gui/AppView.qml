@@ -171,8 +171,8 @@ CenteredGridView {
                 x: 12; y: 12
                 width: parent.width - 24
                 height: 132
-                radius: beamStyle.swiss ? 0 : 8
-                color: "#12151B"
+                radius: beamStyle.smallRadius
+                color: beamStyle.monitor
 
                 // The virtual screen is not part of the desktop yet: a screen outline
                 Rectangle {
@@ -187,15 +187,15 @@ CenteredGridView {
                     Column {
                         anchors.centerIn: parent
 
-                        Label {
+                        BeamLabel {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: appGrid.virtualModeName(StreamingPreferences.height)
                             color: beamStyle.accentText
                             font.pixelSize: 26
-                            font.bold: true
+                            font.weight: Font.DemiBold
                         }
 
-                        Label {
+                        BeamLabel {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: StreamingPreferences.fps + qsTr(" Гц")
                             color: beamStyle.accentText
@@ -241,17 +241,17 @@ CenteredGridView {
                             y: map.offsetY + (modelData.y - map.minY) * map.ratio + 2
                             width: Math.max(4, modelData.width * map.ratio - 4)
                             height: Math.max(4, modelData.height * map.ratio - 4)
-                            radius: beamStyle.swiss ? 0 : 4
-                            color: selected ? beamStyle.accent : beamStyle.monitor
+                            radius: beamStyle.smallRadius
+                            color: selected ? beamStyle.primary : beamStyle.monitor
                             border.width: 1
                             border.color: selected ? beamStyle.accentHover : beamStyle.monitorBorder
 
-                            Label {
+                            BeamLabel {
                                 anchors.centerIn: parent
                                 text: modelData.number > 0 ? modelData.number : ""
-                                color: parent.selected ? "white" : beamStyle.textSecondary
+                                color: parent.selected ? beamStyle.primaryText : beamStyle.textSecondary
                                 font.pixelSize: Math.max(10, Math.min(parent.height * 0.42, 26))
-                                font.bold: true
+                                font.weight: Font.DemiBold
                             }
                         }
                     }
@@ -262,7 +262,7 @@ CenteredGridView {
                         anchors.centerIn: parent
                         width: Math.min(parent.width, parent.height * 16 / 9)
                         height: width * 9 / 16
-                        radius: beamStyle.swiss ? 0 : 4
+                        radius: beamStyle.smallRadius
                         color: beamStyle.accent
                     }
                 }
@@ -281,13 +281,13 @@ CenteredGridView {
                     spacing: 8
                     width: parent.width
 
-                    Label {
+                    BeamLabel {
                         id: titleLabel
                         text: model.beamVirtual ? qsTr("Виртуальный экран")
                                             : (model.beamNumber > 0 ? qsTr("Экран %1").arg(model.beamNumber) : model.name)
                         color: beamStyle.text
                         font.pixelSize: 18
-                        font.bold: true
+                        font.weight: Font.DemiBold
                         elide: Text.ElideRight
                         width: Math.min(implicitWidth, parent.width - (primaryBadge.visible ? primaryBadge.width + 8 : 0))
                     }
@@ -298,10 +298,10 @@ CenteredGridView {
                         anchors.verticalCenter: titleLabel.verticalCenter
                         height: 20
                         width: badgeLabel.implicitWidth + 14
-                        radius: beamStyle.swiss ? 0 : 10
+                        radius: beamStyle.smallRadius
                         color: beamStyle.accentSoft
 
-                        Label {
+                        BeamLabel {
                             id: badgeLabel
                             anchors.centerIn: parent
                             text: qsTr("основной")
@@ -311,7 +311,7 @@ CenteredGridView {
                     }
                 }
 
-                Label {
+                BeamLabel {
                     width: parent.width
                     text: model.beamVirtual ? qsTr("Для игр: основной на время сеанса")
                                         : qsTr("Монитор")
@@ -320,7 +320,7 @@ CenteredGridView {
                     elide: Text.ElideRight
                 }
 
-                Label {
+                BeamLabel {
                     width: parent.width
                     visible: model.beamVirtual || model.beamWidth > 0
                     text: model.beamVirtual ? StreamingPreferences.width + " × " + StreamingPreferences.height + "  ·  " + StreamingPreferences.fps + qsTr(" Гц")
@@ -425,7 +425,7 @@ CenteredGridView {
         }
     }
 
-    Label {
+    BeamLabel {
         anchors.centerIn: parent
         width: Math.min(parent.width - 40, 520)
         visible: appGrid.count === 0

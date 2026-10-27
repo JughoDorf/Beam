@@ -37,7 +37,7 @@ Item {
             sectionLoader.item.firstControl.forceActiveFocus(Qt.TabFocus)
     }
 
-    component SettingsLabel: Label {
+    component SettingsLabel: BeamLabel {
         font.pixelSize: 13
         color: font.pixelSize <= 12 ? settingsStyle.textSecondary : settingsStyle.text
         wrapMode: Text.WordWrap
@@ -61,16 +61,16 @@ Item {
         indicator: Rectangle {
             implicitWidth: 34; implicitHeight: 20
             x: check.width - width - check.rightPadding; y: (check.height-height)/2
-            radius: settingsStyle.swiss ? 0 : 10
-            color: check.checked ? settingsStyle.accent : settingsStyle.border
+            radius: settingsStyle.smallRadius
+            color: check.checked ? settingsStyle.primary : settingsStyle.border
             Rectangle {
-                width: 14; height: 14; radius: settingsStyle.swiss ? 0 : 7; y: 3
+                width: 14; height: 14; radius: settingsStyle.smallRadius; y: 3
                 x: check.checked ? 17 : 3
-                color: check.checked ? "white" : settingsStyle.textSecondary
+                color: check.checked ? settingsStyle.primaryText : settingsStyle.textSecondary
                 Behavior on x { NumberAnimation { duration: 90 } }
             }
         }
-        contentItem: Label {
+        contentItem: BeamLabel {
             text: check.text; font: check.font
             color: settingsStyle.text
             rightPadding: check.indicator.width + check.spacing
@@ -143,8 +143,8 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
-            Label { text: qsTr("Профиль"); font.pixelSize: 12; color: settingsStyle.textSecondary }
-            Label {
+            BeamLabel { text: qsTr("Профиль"); font.pixelSize: 12; color: settingsStyle.textSecondary }
+            BeamLabel {
                 objectName: "settingsProfileBadge"
                 text: StreamingPreferences.beamMode === StreamingPreferences.BM_FULL ? qsTr("Полный захват") : qsTr("Рабочий")
                 font.pixelSize: 12; font.weight: Font.DemiBold
@@ -160,7 +160,7 @@ Item {
                 ToolTip.text: qsTr("Видео, звук и управление сохраняются отдельно для каждого профиля. Параметры интерфейса сеанса и приложения общие.")
             }
             Item { Layout.fillWidth: true }
-            Label {
+            BeamLabel {
                 visible: settingsPage.width >= 760
                 text: qsTr("Изменения сохраняются автоматически")
                 color: settingsStyle.textSecondary; font.pixelSize: 11
@@ -212,10 +212,10 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             opacity: sectionDelegate.highlighted ? 1 : 0.6
                         }
-                        Label {
+                        BeamLabel {
                             text: sectionDelegate.text
                             color: sectionDelegate.highlighted ? settingsStyle.accentText : settingsStyle.text
-                            font.pixelSize: 13; font.weight: sectionDelegate.highlighted ? Font.DemiBold : Font.Normal
+                            font.pixelSize: 13; font.weight: sectionDelegate.highlighted ? Font.Medium : Font.Normal
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
@@ -226,15 +226,15 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 8
-                Label {
+                BeamLabel {
                     Layout.fillWidth: true
                     visible: !settingsPage.narrowLayout
                     text: settingsPage.sections[settingsPage.sectionIndex].title
                     color: settingsStyle.text
                     font.pixelSize: settingsStyle.swiss ? 28 : 19
-                    font.bold: true
+                    font.weight: Font.DemiBold
                 }
-                Label {
+                BeamLabel {
                     Layout.fillWidth: true
                     text: settingsPage.sections[settingsPage.sectionIndex].description
                     color: settingsStyle.textSecondary
@@ -551,7 +551,7 @@ Item {
 
                                         SettingsLabel {
                                             text: qsTr("Enter a custom resolution:")
-                                            font.bold: true
+                                            font.weight: Font.DemiBold
                                         }
 
                                         RowLayout {
@@ -582,7 +582,7 @@ Item {
 
                                             SettingsLabel {
                                                 text: "x"
-                                                font.bold: true
+                                                font.weight: Font.DemiBold
                                             }
 
                                             TextField {
@@ -704,7 +704,7 @@ Item {
                                     ColumnLayout {
                                         SettingsLabel {
                                             text: qsTr("Enter a custom frame rate:")
-                                            font.bold: true
+                                            font.weight: Font.DemiBold
                                         }
 
                                         RowLayout {
@@ -1892,17 +1892,19 @@ Item {
     Component {
         id: applicationPage
         Column {
-            property Item firstControl: languageComboBox
+            property Item firstControl: appearanceSelector
             spacing: 12
             BeamSettingsGroup {
                 objectName: "beamAppearanceGroup"
                 width: parent.width
                 title: qsTr("Оформление")
                 Column {
-                    width: parent.width; spacing: 8
+                    width: parent.width; spacing: 10
+                    SettingsLabel { text: qsTr("Стиль интерфейса"); font.pixelSize: 12 }
                     BeamSettingsComboBox {
+                        id: appearanceSelector
                         objectName: "beamAppearanceChoice"
-                        model: [qsTr("Классический Beam"), qsTr("Неошвейцарский · эксперимент")]
+                        model: [qsTr("Beam"), qsTr("Неошвейцарская")]
                         currentIndex: StreamingPreferences.beamSwissTheme ? 1 : 0
                         onActivated: {
                             StreamingPreferences.beamSwissTheme = currentIndex === 1
@@ -1911,7 +1913,13 @@ Item {
                         Component.onCompleted: recalculateWidth()
                         Accessible.name: qsTr("Стиль интерфейса Beam")
                     }
-                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Новый светлый стиль: строгая сетка, контрастные кнопки и минимум декора. Применяется сразу; параметры соединения не меняются.") }
+                    SettingsLabel { text: qsTr("Цветовая схема"); font.pixelSize: 12; topPadding: 4 }
+                    Flow {
+                        width: parent.width; spacing: 8
+                        BeamColorChoice { objectName: "beamLightChoice"; light: true; width: (parent.width-8)/2 }
+                        BeamColorChoice { objectName: "beamDarkChoice"; light: false; width: (parent.width-8)/2 }
+                    }
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Оформление применяется сразу и сохраняется для всех режимов.") }
                 }
             }
             BeamSettingsGroup {

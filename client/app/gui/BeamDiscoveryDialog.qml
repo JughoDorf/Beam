@@ -15,7 +15,7 @@ Dialog {
     anchors.centerIn: parent
     BeamStyle { id: style }
     background: Rectangle { color: style.surface; radius: style.radius; border.color: style.border }
-    header: Label { text: dialog.title; padding: 16; color: style.text; font.pixelSize: 18; font.bold: true; elide: Text.ElideRight }
+    header: BeamLabel { text: dialog.title; padding: 16; color: style.text; font.pixelSize: 18; font.weight: Font.DemiBold; elide: Text.ElideRight }
     footer: DialogButtonBox {
         BeamSettingsButton { text: qsTr("Закрыть"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         onRejected: dialog.close()
@@ -28,7 +28,7 @@ Dialog {
     }
     contentItem: ColumnLayout {
         spacing: 8
-        Label {
+        BeamLabel {
             Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12
             text: qsTr("Для VPN без multicast: укажите подсеть или IP нужных ПК через запятую. Поиск не требует входа. Для Tailscale /32 проверьте адреса участников. Порт должен совпадать с портом сервера.")
         }
@@ -46,9 +46,9 @@ Dialog {
                 text: ComputerManager.discovery.busy ? qsTr("Остановить") : qsTr("Найти")
                 onClicked: ComputerManager.discovery.busy ? ComputerManager.discovery.cancel() : ComputerManager.discovery.start(targets.text, port.value)
             }
-            Label { Layout.fillWidth: true; text: qsTr("Проверено %1 из %2 · Найдено %3").arg(ComputerManager.discovery.completed).arg(ComputerManager.discovery.total).arg(ComputerManager.discovery.results.length); font.pixelSize: 12; wrapMode: Text.Wrap }
+            BeamLabel { Layout.fillWidth: true; text: qsTr("Проверено %1 из %2 · Найдено %3").arg(ComputerManager.discovery.completed).arg(ComputerManager.discovery.total).arg(ComputerManager.discovery.results.length); font.pixelSize: 12; wrapMode: Text.Wrap }
         }
-        Label { Layout.fillWidth: true; visible: text !== ""; text: ComputerManager.discovery.error; color: style.warning; wrapMode: Text.Wrap }
+        BeamLabel { Layout.fillWidth: true; visible: text !== ""; text: ComputerManager.discovery.error; color: style.warning; wrapMode: Text.Wrap }
         ListView {
             Layout.fillWidth: true; Layout.fillHeight: true; clip: true
             model: ComputerManager.discovery.results; spacing: 6
@@ -58,7 +58,7 @@ Dialog {
                 onClicked: { ComputerManager.addNewHostManually(modelData.address); dialog.close() }
             }
         }
-        Label {
+        BeamLabel {
             Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 11
             text: qsTr("Большая VPN-подсеть не сканируется целиком: до 1024 адресов за поиск. Маршрут и разрешение доступа между участниками должны быть настроены в VPN.")
         }

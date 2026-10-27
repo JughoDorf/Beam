@@ -109,6 +109,13 @@
         <file>res/swiss/ic_videogame_asset_white_48px.svg</file>
         <file>res/swiss/search.svg</file>
         <file>res/swiss/settings.svg</file>
+            <file>res/fonts/Onest-Variable.ttf</file>
+        <file>res/fonts/Onest-OFL.txt</file>
+        <file>res/fonts/SOURCE.json</file>
+        <file>res/beam-sun.svg</file>
+        <file>res/beam-moon.svg</file>
+        <file>res/swiss/beam-sun.svg</file>
+        <file>res/swiss/beam-moon.svg</file>
     </qresource>
     <qresource prefix="/data">
         <file alias="gamecontrollerdb.txt">SDL_GameControllerDB/gamecontrollerdb.txt</file>

@@ -26,10 +26,10 @@ GridView {
 
     focus: true
     activeFocusOnTab: true
-    topMargin: beamStyle.swiss ? 0 : 20
+    topMargin: 0
     bottomMargin: 8
     cellWidth: beamStyle.swiss ? (width - 40) / columns : Math.min(1200, width - 32)
-    cellHeight: beamStyle.swiss ? (columns > 1 ? 248 : 144) : 132
+    cellHeight: beamStyle.swiss ? (columns > 1 ? 260 : 144) : 132
     clip: true
     leftMargin: (width - cellWidth) / 2
     rightMargin: leftMargin
@@ -43,15 +43,15 @@ GridView {
 
     header: Item {
         width: pcGrid.width - 40
-        height: beamStyle.swiss ? 76 : 0
-        visible: beamStyle.swiss
+        height: beamStyle.swiss ? 76 : 64
+        visible: pcGrid.count > 0
         RowLayout {
             anchors.fill: parent
-            Label { text: qsTr("Компьютеры"); font.family: beamStyle.fontFamily; font.pixelSize: 28; font.bold: true; font.letterSpacing: -0.8; color: beamStyle.text }
-            Label { text: "/ " + (pcGrid.count < 10 ? "0" : "") + pcGrid.count; font.family: beamStyle.monoFamily; font.pixelSize: 12; color: beamStyle.textSecondary; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 23 }
+            BeamLabel { text: qsTr("Компьютеры"); font.family: beamStyle.fontFamily; font.pixelSize: beamStyle.swiss ? 27 : 23; font.weight: Font.DemiBold; font.letterSpacing: -0.6; color: beamStyle.text }
+            BeamLabel { text: "/ " + (pcGrid.count < 10 ? "0" : "") + pcGrid.count; font.family: beamStyle.fontFamily; font.pixelSize: 12; color: beamStyle.textSecondary }
             Item { Layout.fillWidth: true }
-            BeamIconButton { objectName: "beamGridLayoutButton"; Layout.preferredWidth: 36; Layout.preferredHeight: 36; iconSource: "qrc:/res/beam-grid.svg"; checked: pcGrid.tileLayout; onClicked: pcGrid.tileLayout = true; Accessible.name: qsTr("Показать сеткой"); ToolTip.visible: hovered; ToolTip.text: qsTr("Сетка") }
-            BeamIconButton { objectName: "beamListLayoutButton"; Layout.preferredWidth: 36; Layout.preferredHeight: 36; iconSource: "qrc:/res/beam-list.svg"; checked: !pcGrid.tileLayout; onClicked: pcGrid.tileLayout = false; Accessible.name: qsTr("Показать списком"); ToolTip.visible: hovered; ToolTip.text: qsTr("Список") }
+            BeamIconButton { visible: beamStyle.swiss; objectName: "beamGridLayoutButton"; Layout.preferredWidth: 36; Layout.preferredHeight: 36; iconSource: "qrc:/res/beam-grid.svg"; checked: pcGrid.tileLayout; onClicked: pcGrid.tileLayout = true; Accessible.name: qsTr("Показать сеткой"); ToolTip.visible: hovered; ToolTip.text: qsTr("Сетка") }
+            BeamIconButton { visible: beamStyle.swiss; objectName: "beamListLayoutButton"; Layout.preferredWidth: 36; Layout.preferredHeight: 36; iconSource: "qrc:/res/beam-list.svg"; checked: !pcGrid.tileLayout; onClicked: pcGrid.tileLayout = false; Accessible.name: qsTr("Показать списком"); ToolTip.visible: hovered; ToolTip.text: qsTr("Список") }
         }
     }
 
@@ -82,7 +82,7 @@ GridView {
         property string tip: ""
 
         // An inline component does not see the page's ids
-        BeamStyle { id: buttonStyle }
+        BeamStyle { id: buttonStyle; objectName: "beamActionStyle" }
 
         implicitHeight: 34
         implicitWidth: Math.max(100, buttonLabel.implicitWidth + 28)
@@ -92,21 +92,21 @@ GridView {
 
         background: Rectangle {
             radius: buttonStyle.smallRadius
-            color: beamButton.primary ? (beamButton.hovered ? buttonStyle.accentHover : buttonStyle.accent)
+            color: beamButton.primary ? (beamButton.hovered ? buttonStyle.primaryHover : buttonStyle.primary)
                                       : (beamButton.hovered ? buttonStyle.surfaceHover : buttonStyle.background)
             border.width: beamButton.primary ? 0 : 1
             border.color: buttonStyle.border
         }
 
-        contentItem: Label {
+        contentItem: BeamLabel {
             id: buttonLabel
             text: beamButton.text
-            color: beamButton.primary ? "white" : buttonStyle.text
-            font.bold: beamButton.primary
-            font.family: buttonStyle.swiss ? buttonStyle.monoFamily : buttonStyle.fontFamily
-            font.pixelSize: buttonStyle.swiss ? 12 : 14
-            font.capitalization: buttonStyle.swiss ? Font.AllUppercase : Font.MixedCase
-            font.letterSpacing: buttonStyle.swiss ? 1 : 0
+            color: beamButton.primary ? buttonStyle.primaryText : buttonStyle.text
+            font.weight: Font.Medium
+            font.family: buttonStyle.fontFamily
+            font.pixelSize: 13
+            font.capitalization: Font.MixedCase
+            font.letterSpacing: 0
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
@@ -255,7 +255,7 @@ GridView {
         Rectangle {
             width: parent.width
             height: startColumn.implicitHeight + 64
-            radius: beamStyle.swiss ? 0 : 16
+            radius: beamStyle.smallRadius
             color: beamStyle.surface
             border.width: 1
             border.color: beamStyle.border
@@ -275,16 +275,16 @@ GridView {
                     Layout.alignment: Qt.AlignHCenter
                 }
 
-                Label {
+                BeamLabel {
                     text: "Beam"
                     color: beamStyle.text
                     font.pixelSize: 26
-                    font.bold: true
+                    font.weight: Font.DemiBold
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: 4
                 }
 
-                Label {
+                BeamLabel {
                     text: qsTr("Подключение к удалённому компьютеру")
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
@@ -317,7 +317,7 @@ GridView {
                 running: emptyViewport.visible && ComputerManager.refreshing
             }
 
-            Label {
+            BeamLabel {
                 width: parent.width - searchSpinner.width - parent.spacing
                 text: qsTr("Серверы Beam в локальной сети появятся здесь сами")
                 color: beamStyle.textSecondary
@@ -329,7 +329,7 @@ GridView {
         }
     }
 
-    Label {
+    BeamLabel {
         anchors.centerIn: parent
         visible: pcGrid.count === 0 && pcGrid.searchText.trim() !== ""
         text: qsTr("Компьютеры не найдены. Измените поиск или добавьте сервер кнопкой +.")
@@ -342,10 +342,10 @@ GridView {
 
     delegate: NavigableItemDelegate {
         id: pcCard
-        width: pcGrid.cellWidth; height: tile ? 248 : beamStyle.swiss ? 144 : 120
+        width: pcGrid.cellWidth; height: tile ? 260 : beamStyle.swiss ? 144 : 120
         readonly property bool tile: beamStyle.swiss && pcGrid.width >= 840 && pcGrid.tileLayout !== false
         grid: pcGrid
-        padding: 0
+        padding: tile ? 6 : 0
 
         function showContext(atCursor) {
             pcContextMenuLoader.active = true
@@ -357,7 +357,7 @@ GridView {
         }
         property bool emphasized: hovered || highlighted
         readonly property bool offline: !model.online && !model.statusUnknown
-        opacity: offline ? (emphasized ? 0.85 : 0.62) : 1
+        opacity: offline ? (emphasized ? 0.88 : 0.68) : 1
         Behavior on opacity { NumberAnimation { duration: 120 } }
         property int pcIndex: model.sourceRow
         property string pcName: model.name
@@ -380,21 +380,25 @@ GridView {
                                   : (!model.beamServer || !model.paired) ? beamStyle.warning
                                   : beamStyle.online
 
-        background: Rectangle {
-            radius: beamStyle.radius
-            color: pcCard.emphasized ? beamStyle.surfaceHover : beamStyle.surface
-            border.width: 1
-            border.color: pcCard.emphasized ? beamStyle.accent : beamStyle.border
-            Rectangle { visible: beamStyle.swiss && pcCard.emphasized; anchors.top: parent.top; width: parent.width; height: 3; color: beamStyle.selectionLine }
+        background: Item {
+            Rectangle {
+                anchors.fill: parent; anchors.margins: pcCard.tile ? 6 : 0
+                radius: beamStyle.radius
+                color: pcCard.emphasized ? beamStyle.surfaceHover : beamStyle.surface
+                border.width: 1
+                border.color: pcCard.emphasized ? beamStyle.accent : beamStyle.border
+                Rectangle { visible: beamStyle.swiss && pcCard.emphasized; x: 18; y: 0; width: 28; height: 2; color: beamStyle.selectionLine }
+                Behavior on color { ColorAnimation { duration: 120 } }
+            }
         }
 
         contentItem: Item {
             RowLayout {
                 visible: pcCard.tile
                 x: 18; y: 12; width: parent.width - 36; height: 16
-                Label { text: (index + 1 < 10 ? "0" : "") + (index + 1) + " / BEAM"; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1.2; color: beamStyle.textSecondary }
+                BeamLabel { text: (index + 1 < 10 ? "0" : "") + (index + 1) + " / BEAM"; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 0.8; color: beamStyle.textSecondary }
                 Item { Layout.fillWidth: true }
-                Label { text: pcCard.offline ? qsTr("НЕ В СЕТИ") : model.statusUnknown ? qsTr("ПРОВЕРКА") : !model.paired ? qsTr("НУЖЕН ВХОД") : qsTr("В СЕТИ"); font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 0.8; color: pcCard.statusColor }
+                BeamLabel { text: pcCard.offline ? qsTr("НЕ В СЕТИ") : model.statusUnknown ? qsTr("ПРОВЕРКА") : !model.paired ? qsTr("НУЖЕН ВХОД") : qsTr("В СЕТИ"); font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 0.8; color: pcCard.statusColor }
             }
             Rectangle { visible: pcCard.tile; x: 0; y: 40; width: parent.width; height: 1; color: beamStyle.border }
             Rectangle {
@@ -404,7 +408,7 @@ GridView {
                 y: pcCard.tile ? 62 : (parent.height - height) / 2
                 width: pcCard.tile ? 96 : pcCard.width < 700 ? 108 : 152
                 height: pcCard.tile ? 68 : 90
-                radius: beamStyle.swiss ? 0 : 8
+                radius: beamStyle.smallRadius
                 color: beamStyle.swiss ? beamStyle.monitor : beamStyle.background
                 clip: true
                 Image {
@@ -427,7 +431,7 @@ GridView {
                         sourceSize.width: 32; sourceSize.height: 32
                         opacity: pcCard.offline ? 0.9 : 0.4
                     }
-                    Label {
+                    BeamLabel {
                         width: previewTile.width - 10
                         text: !model.online ? qsTr("Не в сети") : !model.paired ? qsTr("Нужен вход")
                               : model.busy ? qsTr("Идёт сеанс") : qsTr("Превью экрана")
@@ -453,23 +457,23 @@ GridView {
                         anchors.verticalCenter: parent.verticalCenter
                         color: pcCard.statusColor
                     }
-                    Label {
+                    BeamLabel {
                         width: parent.width - 17
                         text: model.name
                         color: beamStyle.text
-                        font.pixelSize: beamStyle.swiss ? 22 : 17
-                        font.bold: true
+                        font.pixelSize: beamStyle.swiss ? 22 : 18
+                        font.weight: Font.DemiBold
                         elide: Text.ElideRight
                     }
                 }
-                Label {
+                BeamLabel {
                     width: parent.width
                     text: pcCard.statusText + (model.address !== "" ? "  ·  " + model.address : "")
                     color: beamStyle.textSecondary
                     font.pixelSize: 12
                     elide: Text.ElideRight
                 }
-                Label {
+                BeamLabel {
                     width: parent.width
                     text: (model.online && model.beamPingMs >= 0 ? qsTr("Пинг: %1 мс").arg(model.beamPingMs) : qsTr("Пинг: —"))
                           + (model.online && model.paired ? "  ·  " + (model.busy ? qsTr("Сеанс активен") : qsTr("Готов к подключению")) : "")
@@ -477,7 +481,7 @@ GridView {
                     font.pixelSize: 12
                     elide: Text.ElideRight
                 }
-                Label {
+                BeamLabel {
                     width: parent.width
                     visible: model.online && model.paired
                     text: (model.beamControl ? qsTr("Клавиатура и мышь") : (model.beamGamepad ? qsTr("Просмотр + геймпад") : qsTr("Только просмотр"))) + "  ·  " + qsTr("Экранов: %1").arg(model.beamScreenCount)
@@ -566,17 +570,25 @@ GridView {
                 TextMetrics { id: actionTextMetrics }
                 onAboutToShow: {
                     var widest = 0
+                    var menuHeight = topPadding + bottomPadding
                     for (var i=0; i<count; ++i) {
                         var action = itemAt(i)
                         if (!action.visible) continue
+                        menuHeight += action.height
                         actionTextMetrics.font = action.font
                         actionTextMetrics.text = action.text
                         widest = Math.max(widest, actionTextMetrics.width)
                     }
                     width = Math.min(pcGrid.width - 16, 248, Math.max(188, Math.ceil(widest) + 40))
+                    var anchor = pcMoreButton.mapToItem(Overlay.overlay, 0, 0)
+                    var above = Math.max(0, anchor.y - 8)
+                    var below = Math.max(0, Overlay.overlay.height - anchor.y - pcMoreButton.height - 8)
+                    var openBelow = below >= menuHeight || below >= above
+                    height = Math.min(menuHeight, Math.max(64, (openBelow ? below : above) - 6))
+                    y = openBelow ? pcMoreButton.height + 6 : -height - 6
                 }
                 background: Rectangle {
-                    radius: beamStyle.swiss ? 0 : 10; color: beamStyle.toolbar
+                    radius: beamStyle.smallRadius; color: beamStyle.toolbar
                     border.width: 1; border.color: beamStyle.border
                 }
                 // Keep the menu inside the client window on Qt 6.8+, too.
@@ -585,7 +597,7 @@ GridView {
                 exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 70 } }
                 ComputerAction {
                     text: qsTr("PC Status: %1").arg(model.online ? qsTr("Online") : qsTr("Offline"))
-                    font.bold: true
+                    font.weight: Font.DemiBold
                     enabled: false
                 }
                 ComputerAction {
@@ -734,9 +746,9 @@ GridView {
         }
 
         ColumnLayout {
-            Label {
+            BeamLabel {
                 text: qsTr("Имя пользователя")
-                font.bold: true
+                font.weight: Font.DemiBold
             }
 
             TextField {
@@ -748,9 +760,9 @@ GridView {
                 Keys.onEnterPressed: loginPassword.forceActiveFocus()
             }
 
-            Label {
+            BeamLabel {
                 text: qsTr("Пароль")
-                font.bold: true
+                font.weight: Font.DemiBold
             }
 
             TextField {
@@ -875,7 +887,7 @@ GridView {
                 spacing: 10
                 visible: idDialog.waiting
                 BusyIndicator { running: idDialog.waiting; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
-                Label {
+                BeamLabel {
                     Layout.maximumWidth: 420
                     wrapMode: Text.Wrap
                     text: idDialog.network.busy ? qsTr("Подтвердите запрос Windows: Beam создаёт сетевой адаптер для соединения через интернет.")
@@ -884,14 +896,14 @@ GridView {
                         : qsTr("Компьютер найден: %1").arg(idDialog.network.route)
                 }
             }
-            Label {
+            BeamLabel {
                 visible: idDialog.failure !== ""
                 Layout.maximumWidth: 460
                 wrapMode: Text.Wrap
                 color: beamStyle.warning
                 text: idDialog.failure
             }
-            Label {
+            BeamLabel {
                 Layout.maximumWidth: 460
                 wrapMode: Text.Wrap
                 font.pixelSize: 12
@@ -977,9 +989,9 @@ GridView {
         }
 
         ColumnLayout {
-            Label {
+            BeamLabel {
                 text: renamePcDialog.label
-                font.bold: true
+                font.weight: Font.DemiBold
             }
 
             TextField {

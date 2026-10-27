@@ -20,7 +20,7 @@ CheckBox {
         color: control.checked ? featureStyle.accentSoft : (control.hovered ? featureStyle.surfaceHover : featureStyle.surface)
         border.width: 1
         // Mouse focus must not make a disabled feature look selected.
-        border.color: control.visualFocus ? featureStyle.accentHover : (control.checked ? featureStyle.accent : featureStyle.border)
+        border.color: control.visualFocus ? featureStyle.accentHover : (control.checked ? Qt.tint(featureStyle.border, Qt.rgba(featureStyle.accent.r, featureStyle.accent.g, featureStyle.accent.b, 0.28)) : featureStyle.border)
         Behavior on color { ColorAnimation { duration: 110 } }
     }
     contentItem: Row {
@@ -39,21 +39,21 @@ CheckBox {
             width: visible ? 14 : 0
             anchors.verticalCenter: parent.verticalCenter
             height: 14; radius: 7
-            color: control.checked ? featureStyle.accent : "transparent"
+            color: control.checked ? featureStyle.primary : "transparent"
             border.width: control.checked ? 0 : 1
             border.color: featureStyle.textSecondary
             Item {
                 anchors.fill: parent
                 visible: control.checked
-                Rectangle { x: 3; y: 7; width: 5; height: 2; radius: 1; rotation: 45; color: "white" }
-                Rectangle { x: 6; y: 6; width: 8; height: 2; radius: 1; rotation: -45; color: "white" }
+                Rectangle { x: 3; y: 7; width: 5; height: 2; radius: 1; rotation: 45; color: featureStyle.primaryText }
+                Rectangle { x: 6; y: 6; width: 8; height: 2; radius: 1; rotation: -45; color: featureStyle.primaryText }
             }
         }
-        Label {
+        BeamLabel {
             id: label
             text: control.text
             color: control.checked ? featureStyle.accentText : featureStyle.text
-            font.pixelSize: 12; font.weight: Font.DemiBold
+            font.pixelSize: 12; font.weight: Font.Medium
             anchors.verticalCenter: parent.verticalCenter
         }
     }

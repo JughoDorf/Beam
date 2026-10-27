@@ -118,11 +118,14 @@ static void click(QQuickWindow* window, QQuickItem* control) {
 }
 static void choose(QQuickWindow* window, QQuickItem* combo, int index) {
     click(window, combo);
+    auto popup=combo->property("popup").value<QObject*>();
+    require(popup && QTest::qWaitFor([&]{return popup->property("opened").toBool();},2000),"choice popup finishes opening before keyboard input");
     QTest::keyClick(window, Qt::Key_Home);
     QTest::qWait(50);
     for (int i=0; i<index; ++i) QTest::keyClick(window, Qt::Key_Down);
     QTest::keyClick(window, Qt::Key_Return);
-    QTest::qWait(100);
+    require(QTest::qWaitFor([&]{return !popup->property("visible").toBool();},2000),"choice popup finishes closing before the next action");
+    QTest::qWait(50);
 }
 int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
@@ -135,9 +138,9 @@ int main(int argc, char** argv) {
     for (auto scope : {QSettings::UserScope, QSettings::SystemScope})
         QSettings::setPath(QSettings::IniFormat, scope, temp.path());
     require(QFontDatabase::addApplicationFont("C:/Windows/Fonts/segoeui.ttf") >= 0, "offscreen test font");
-    for(const char* font : {"arial.ttf","arialbd.ttf","consola.ttf","consolab.ttf"})
-        require(QFontDatabase::addApplicationFont(QString("C:/Windows/Fonts/")+font)>=0,"offscreen Swiss fonts match Windows");
-    app.setFont(QFont("Segoe UI", 10));
+    const int fontId=QFontDatabase::addApplicationFont(":/res/fonts/Onest-Variable.ttf");
+    require(fontId>=0 && QFontDatabase::applicationFontFamilies(fontId).contains("Onest"),"bundled interface font loads");
+    QFont uiFont("Onest");uiFont.setPixelSize(13);uiFont.setHintingPreference(QFont::PreferVerticalHinting);app.setFont(uiFont);
     QQuickStyle::setStyle("Material");
     QTranslator translator;
     if (argc > 2 && translator.load(QString::fromLocal8Bit(argv[2]))) app.installTranslator(&translator);
@@ -150,14 +153,14 @@ int main(int argc, char** argv) {
     QQmlApplicationEngine engine;
     auto prefs = StreamingPreferences::get(&engine);
     qmlRegisterSingletonInstance("StreamingPreferences", 1, 0, "StreamingPreferences", prefs);
-    require(!prefs->beamSwissTheme, "experimental appearance is opt-in");
-    require(prefs->setProperty("beamSwissTheme", true), "appearance is writable from QML");
-    prefs->save(); prefs->reload();
-    require(prefs->beamSwissTheme, "appearance survives reload");
-    prefs->setBeamMode(StreamingPreferences::BM_WORK);
-    require(prefs->beamSwissTheme, "appearance is independent of stream profiles");
-    prefs->setProperty("beamSwissTheme", app.arguments().contains("--swiss"));
-    prefs->save();
+    require(!prefs->beamSwissTheme && !prefs->beamLightTheme,"existing clients keep standard dark appearance");
+    QSettings().setValue("beamSwissTheme",true);
+    prefs->reload();
+    require(prefs->beamSwissTheme && prefs->beamLightTheme,"light-only Swiss preview migrates without changing its appearance");
+    prefs->setProperty("beamSwissTheme",app.arguments().contains("--swiss"));
+    prefs->setProperty("beamLightTheme",app.arguments().contains("--light"));
+    prefs->save();prefs->reload();
+    require(prefs->beamSwissTheme==app.arguments().contains("--swiss") && prefs->beamLightTheme==app.arguments().contains("--light"),"style and scheme persist independently");
     require(!prefs->beamPip, "BeamPiP defaults off in a fresh profile");
     require(prefs->beamAdaptiveNetwork, "network adaptation defaults on in a fresh profile");
     prefs->setBeamMode(StreamingPreferences::BM_FULL);
@@ -183,7 +186,7 @@ int main(int argc, char** argv) {
             property bool pollingActive: false
             Beam.BeamStyle { id: appearance }
             font.family: appearance.fontFamily
-            Material.theme: appearance.swiss ? Material.Light : Material.Dark
+            Material.theme: appearance.dark ? Material.Dark : Material.Light
             Material.accent: appearance.accent; Material.foreground: appearance.text; color: appearance.background
             Item { id: stackView }
             Beam.SettingsView { id: page; objectName: "settingsPage"; anchors.fill: parent }
@@ -236,7 +239,12 @@ int main(int argc, char** argv) {
     const bool selectedAppearance=prefs->beamSwissTheme;
     choose(window,appearanceChoice,selectedAppearance?0:1);
     require(prefs->beamSwissTheme!=selectedAppearance,"appearance changes immediately from the selector");
+    require(prefs->beamLightTheme==original["beamLightTheme"].toBool(),"style changes preserve the selected color scheme");
     choose(window,appearanceChoice,selectedAppearance?1:0);
+    const bool selectedLight=prefs->beamLightTheme;
+    click(window,window->findChild<QQuickItem*>(selectedLight?"beamDarkChoice":"beamLightChoice"));
+    require(prefs->beamLightTheme!=selectedLight && prefs->beamSwissTheme==selectedAppearance,"scheme changes immediately and preserves style");
+    click(window,window->findChild<QQuickItem*>(selectedLight?"beamLightChoice":"beamDarkChoice"));
     unchanged(prefs,original);
     QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 2)); QTest::qWait(150);
     click(window, window->findChild<QQuickItem*>("captureSysKeysCheck"));
@@ -254,7 +262,8 @@ int main(int argc, char** argv) {
         auto custom=window->findChild<QObject*>(dialogName);
         require(custom && QMetaObject::invokeMethod(custom,"open"),"custom quality dialog remains accessible");
         require(QTest::qWaitFor([&]{return custom->property("opened").toBool();},2000),"custom quality dialog opens");
-        QMetaObject::invokeMethod(custom,"reject");QTest::qWait(250);
+        QMetaObject::invokeMethod(custom,"reject");
+        require(QTest::qWaitFor([&]{return !custom->property("visible").toBool();},2000),"custom dialog closes before the next click");
         unchanged(prefs,original);
     }
     auto slider = window->findChild<QObject*>("slider");
@@ -336,7 +345,7 @@ int main(int argc, char** argv) {
         import QtQuick.Window 2.15
         ApplicationWindow {
             width: 900; height: 600; visible: true
-            Material.theme: beamStyle.swiss ? Material.Light : Material.Dark
+            Material.theme: beamStyle.dark ? Material.Dark : Material.Light
             Material.accent: beamStyle.accent; Material.foreground: beamStyle.text; color: beamStyle.background
             font.family: beamStyle.fontFamily
             component PcView: Item { objectName: "Серверы"; property string searchText: ""; property string added: ""; function search(text) { searchText=text } function openConnectDialog(address) { added=address || "" } }
@@ -443,7 +452,7 @@ int main(int argc, char** argv) {
     require(!prefs->beamStartAudio,"preconnection sound can be disabled");
     require(audioSwitch->hasActiveFocus() && !audioSwitch->property("visualFocus").toBool(),"mouse focus does not mimic an enabled feature");
     auto audioBackground=audioSwitch->property("background").value<QQuickItem*>();
-    require(audioBackground && audioBackground->property("border").value<QObject*>()->property("color").value<QColor>()==QColor(prefs->beamSwissTheme ? "#CBC9C3" : "#3A444F"),
+    require(audioBackground && audioBackground->property("border").value<QObject*>()->property("color").value<QColor>()==QColor(prefs->beamSwissTheme ? (prefs->beamLightTheme ? "#D4D2C7" : "#374B3E") : (prefs->beamLightTheme ? "#D6DFEB" : "#314259")),
             "unchecked sound has a neutral border after clicking");
     auto audioIcon=audioSwitch->findChild<QQuickItem*>("beamFeatureIcon");
     require(audioIcon && audioIcon->property("source").toUrl().fileName()=="beam-sound-off.svg","disabled sound has a muted icon");
@@ -487,7 +496,7 @@ int main(int argc, char** argv) {
         import BeamEasyTier 1.0
         ApplicationWindow {
             id: window; width:1040;height:720;visible:true
-            Material.theme:beamStyle.swiss ? Material.Light : Material.Dark; Material.accent:beamStyle.accent; Material.foreground:beamStyle.text; color:beamStyle.background
+            Material.theme:beamStyle.dark ? Material.Dark : Material.Light; Material.accent:beamStyle.accent; Material.foreground:beamStyle.text; color:beamStyle.background
             font.family:beamStyle.fontFamily
             property int lastAction:-1
             BeamStyle { id:beamStyle }
@@ -515,9 +524,9 @@ int main(int argc, char** argv) {
                 id:pcGrid;objectName:"cardGrid";anchors.fill:parent;clip:true
                 property bool tileLayout:true
                 readonly property int columns:beamStyle.swiss&&tileLayout?Math.max(1,Math.floor((width-40)/400)):1
-                topMargin:beamStyle.swiss?0:16;leftMargin:beamStyle.swiss?20:16
+                topMargin:0;leftMargin:beamStyle.swiss?20:16
                 cellWidth:beamStyle.swiss?(width-40)/columns:width-32
-                cellHeight:beamStyle.swiss?(columns>1?248:144):132
+                cellHeight:beamStyle.swiss?(columns>1?260:144):132
                 property string searchText:""
                 function search(text) { searchText=text }
                 function quickLaunch(row,appId,name) { window.lastAction=row }
@@ -539,7 +548,7 @@ int main(int argc, char** argv) {
         require(!grid->property("tileLayout").toBool() && grid->property("cellHeight").toInt()==144,"list button changes actual layout");
         require(window->grabWindow().save("computers-list.png"),"Swiss list screenshot saved");
         click(window,window->findChild<QQuickItem*>("beamGridLayoutButton"));
-        require(grid->property("tileLayout").toBool() && grid->property("cellHeight").toInt()==248,"grid button restores actual layout");
+        require(grid->property("tileLayout").toBool() && grid->property("cellHeight").toInt()==260,"grid button restores actual layout");
     }
     for (int width:{640,760,900,1040,1280}) {
         window->resize(width,720);QTest::qWait(150);
@@ -551,6 +560,16 @@ int main(int argc, char** argv) {
         require(resizedAction && resizedPreview && resizedAction->height()<=40 &&
                 resizedAction->mapToItem(resizedCard,QPointF()).y()+resizedAction->height()<=resizedCard->height(),
                 "resizing never stretches the card action or moves it below its card");
+        auto actionText=resizedAction->property("contentItem").value<QQuickItem*>();
+        auto actionStyle=resizedAction->findChild<QObject*>("beamActionStyle");
+        require(actionText && actionStyle,"primary action exposes its text and style");
+        if(actionText && actionStyle) {
+            const auto foreground=actionText->property("color").value<QColor>();
+            const auto token=actionStyle->property("primaryText").value<QColor>();
+            if(foreground!=token)std::fprintf(stderr,"ACTION COLOR: actual %s token %s\n",qPrintable(foreground.name()),qPrintable(token.name()));
+            require(token==QColor(prefs->beamSwissTheme && !prefs->beamLightTheme ? "#1C2C20" : "#FFFFFF"),"primary text token matches the selected theme");
+            require(foreground==token,"primary action text follows its contrast token");
+        }
         if(resizedCard->property("tile").toBool())
             require(resizedPreview->y()>=60,"tile preview stays below its metadata separator after resizing");
         grid->setProperty("currentIndex",-1);
@@ -570,6 +589,7 @@ int main(int argc, char** argv) {
     require(context && context->property("visible").toBool(),"computer menu opens");
     for (int width:{640,900,1280}) {
         QMetaObject::invokeMethod(context,"close");
+        require(QTest::qWaitFor([&]{return !context->property("visible").toBool();},2000),"computer menu closes before resizing");
         window->resize(width,480);QTest::qWait(100);
         auto more=card->findChild<QQuickItem*>("beamCardMore");
         click(window,more);
@@ -582,6 +602,8 @@ int main(int argc, char** argv) {
                 qAbs(pos.x()+menuContent->width()-buttonPos.x()-more->width())<12,
                 "three-dot menu stays beside its own button, including grid cards");
         require(pos.y()>=0 && pos.y()+menuContent->height()<=480,"computer menu fits minimum-height window");
+        require(!QRectF(pos,QSizeF(menuContent->width(),menuContent->height())).intersects(QRectF(buttonPos,QSizeF(more->width(),more->height()))),
+                "computer menu opens above or below its trigger without covering it");
         require(window->grabWindow().save(QString("context-%1.png").arg(width)),"anchored context menu screenshot saved");
     }
     QTest::keyClick(window,Qt::Key_Escape);QTest::qWait(100);
@@ -610,7 +632,7 @@ int main(int argc, char** argv) {
     require(pcFile.open(QIODevice::ReadOnly),"production PC page source exists");
     const auto pcSource=QString::fromUtf8(pcFile.readAll()).replace("\r\n","\n");
     const int emptyBegin=pcSource.indexOf("    Flickable {\n        id: emptyViewport");
-    const int emptyEnd=pcSource.indexOf("\n    Label {\n        anchors.centerIn: parent",emptyBegin);
+    const int emptyEnd=pcSource.indexOf("\n    BeamLabel {\n        anchors.centerIn: parent",emptyBegin);
     require(emptyBegin>=0&&emptyEnd>emptyBegin,"production empty viewport boundaries exist");
     const auto emptySource=QString(R"(
         import QtQuick 2.15
@@ -622,7 +644,7 @@ int main(int argc, char** argv) {
         import QtQuick.Window 2.15
         ApplicationWindow {
             width:640;height:480;visible:true
-            Material.theme:beamStyle.swiss ? Material.Light : Material.Dark; Material.accent:beamStyle.accent; Material.foreground:beamStyle.text; color:beamStyle.background
+            Material.theme:beamStyle.dark ? Material.Dark : Material.Light; Material.accent:beamStyle.accent; Material.foreground:beamStyle.text; color:beamStyle.background
             font.family:beamStyle.fontFamily
             BeamStyle { id:beamStyle }
             Item { id:pcGrid;property int count:0;property string searchText:"" }

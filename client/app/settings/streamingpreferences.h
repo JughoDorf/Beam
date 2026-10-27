@@ -169,6 +169,7 @@ public:
     Q_PROPERTY(bool beamPip MEMBER beamPip NOTIFY beamPipChanged)
     Q_PROPERTY(bool beamStartAudio MEMBER beamStartAudio NOTIFY beamStartAudioChanged)
     Q_PROPERTY(bool beamSwissTheme MEMBER beamSwissTheme NOTIFY beamSwissThemeChanged)
+    Q_PROPERTY(bool beamLightTheme MEMBER beamLightTheme NOTIFY beamLightThemeChanged)
     Q_PROPERTY(bool beamClipboard MEMBER beamClipboard NOTIFY beamClipboardChanged)
     Q_PROPERTY(bool beamAdaptiveNetwork MEMBER beamAdaptiveNetwork NOTIFY beamAdaptiveNetworkChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
@@ -215,6 +216,7 @@ public:
     bool beamPip;
     bool beamStartAudio;
     bool beamSwissTheme; // Application appearance; independent of stream profiles.
+    bool beamLightTheme;
     bool beamViewOnly; // Beam: watch without sending any input
     bool beamClipboard; // Beam: text copied here can be pasted on the host and back
     bool beamAdaptiveNetwork;
@@ -273,6 +275,7 @@ signals:
     void beamPipChanged();
     void beamStartAudioChanged();
     void beamSwissThemeChanged();
+    void beamLightThemeChanged();
     void beamClipboardChanged();
     void beamAdaptiveNetworkChanged();
     void languageChanged();

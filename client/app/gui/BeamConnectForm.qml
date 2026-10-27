@@ -19,11 +19,11 @@ ColumnLayout {
         verticalAlignment: TextInput.AlignVCenter
         selectByMouse: true
         background: Rectangle {
-            radius: fieldStyle.swiss ? 0 : 8
+            radius: fieldStyle.smallRadius
             color: fieldStyle.background
             border.width: 1; border.color: field.activeFocus ? fieldStyle.accent : fieldStyle.border
         }
-        Label {
+        BeamLabel {
             x: field.leftPadding; width: field.availableWidth; height: parent.height
             text: field.inlineHint; color: fieldStyle.textSecondary; font: field.font
             verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
@@ -67,7 +67,7 @@ ColumnLayout {
         passwordField.clear()
     }
 
-    Label {
+    BeamLabel {
         text: qsTr("Адрес сервера или Beam ID")
         color: formStyle.textSecondary
         font.pixelSize: 13
@@ -86,7 +86,7 @@ ColumnLayout {
         Keys.onEnterPressed: userField.forceActiveFocus()
     }
 
-    Label {
+    BeamLabel {
         text: qsTr("Имя пользователя")
         color: formStyle.textSecondary
         font.pixelSize: 13
@@ -102,7 +102,7 @@ ColumnLayout {
         Keys.onEnterPressed: passwordField.forceActiveFocus()
     }
 
-    Label {
+    BeamLabel {
         text: qsTr("Пароль")
         color: formStyle.textSecondary
         font.pixelSize: 13

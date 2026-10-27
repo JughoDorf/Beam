@@ -29,7 +29,7 @@ ApplicationWindow {
 
     BeamStyle { id: beamStyle }
     font.family: beamStyle.fontFamily
-    Material.theme: beamStyle.swiss ? Material.Light : Material.Dark
+    Material.theme: beamStyle.dark ? Material.Dark : Material.Light
     Material.accent: beamStyle.accent
     Material.primary: beamStyle.toolbar
     Material.foreground: beamStyle.text
@@ -268,9 +268,9 @@ ApplicationWindow {
         }
         RowLayout {
             anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20
-            Label { text: "PROJECT BEAM / DESKTOP"; color: beamStyle.textSecondary; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1 }
+            BeamLabel { text: "PROJECT BEAM / DESKTOP"; color: beamStyle.textSecondary; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1 }
             Item { Layout.fillWidth: true }
-            Label { text: SystemProperties.versionString; color: beamStyle.textSecondary; font.family: beamStyle.monoFamily; font.pixelSize: 10 }
+            BeamLabel { text: SystemProperties.versionString; color: beamStyle.textSecondary; font.family: beamStyle.monoFamily; font.pixelSize: 10 }
         }
     }
 
@@ -278,7 +278,7 @@ ApplicationWindow {
         id: toolBar
         ToolTip.toolTip.contentWidth: Math.min(tooltipTextLayoutHelper.width, 400)
         property bool showModes: stackView.currentItem instanceof PcView || stackView.currentItem instanceof AppView
-        property int navigationHeight: beamStyle.swiss ? 64 : 54
+        property int navigationHeight: beamStyle.swiss ? 64 : 58
         height: showModes ? navigationHeight + modesFlow.height + 12 : navigationHeight
         background: Rectangle {
             color: beamStyle.toolbar
@@ -298,9 +298,9 @@ ApplicationWindow {
             Row {
                 visible: stackView.depth <= 1; spacing: 8
                 Image { source: "qrc:/res/moonlight.svg"; width: 26; height: 26; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: beamStyle.swiss ? "BEAM" : "Beam"; color: beamStyle.text; font.pixelSize: beamStyle.swiss ? 25 : 19; font.bold: true; font.letterSpacing: beamStyle.swiss ? -0.8 : 0 }
+                BeamLabel { text: beamStyle.swiss ? "BEAM" : "Beam"; color: beamStyle.text; font.pixelSize: beamStyle.swiss ? 24 : 21; font.weight: Font.Medium; font.letterSpacing: beamStyle.swiss ? -0.8 : 0 }
                 Rectangle { visible: beamStyle.swiss && window.width >= 1000; width: 1; height: 28; color: beamStyle.border }
-                Label { visible: beamStyle.swiss && window.width >= 1000; text: "PROJECT BEAM"; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1.6; color: beamStyle.textSecondary; anchors.verticalCenter: parent.verticalCenter }
+                BeamLabel { visible: beamStyle.swiss && window.width >= 1000; text: "PROJECT BEAM"; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1.2; color: beamStyle.textSecondary; anchors.verticalCenter: parent.verticalCenter }
             }
             Item { visible: stackView.currentItem instanceof PcView; Layout.fillWidth: true }
             TextField {
@@ -316,7 +316,7 @@ ApplicationWindow {
                 // Material's floating label escapes a compact custom background.
                 // Keep the hint in the same text rectangle, including while focused.
                 placeholderText: ""
-                Label {
+                BeamLabel {
                     objectName: "beamSearchHint"
                     x: serverSearch.leftPadding; width: serverSearch.availableWidth
                     height: parent.height; verticalAlignment: Text.AlignVCenter
@@ -350,15 +350,15 @@ ApplicationWindow {
                     }
                 }
             }
-            Label {
+            BeamLabel {
                 visible: !(stackView.currentItem instanceof PcView)
                 Layout.fillWidth: true; Layout.minimumWidth: 0
                 text: stackView.currentItem ? stackView.currentItem.objectName : ""
-                color: beamStyle.text; font.pixelSize: 17; font.bold: true
+                color: beamStyle.text; font.pixelSize: 17; font.weight: Font.Medium
                 horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
             }
             Item { visible: stackView.currentItem instanceof PcView; Layout.fillWidth: true }
-            Label {
+            BeamLabel {
                 visible: stackView.currentItem instanceof SettingsView
                 text: SystemProperties.versionString; color: beamStyle.textSecondary; font.pixelSize: 12
             }
@@ -425,15 +425,15 @@ ApplicationWindow {
                         leftPadding: 8; rightPadding: 8
                         onClicked: StreamingPreferences.beamMode = modelData.mode
                         background: Rectangle {
-                            radius: beamStyle.smallRadius; color: modeButton.current ? beamStyle.accent : modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface
-                            border.width: 1; border.color: modeButton.visualFocus ? beamStyle.accentHover : modeButton.current ? beamStyle.accent : beamStyle.border
+                            radius: beamStyle.smallRadius; color: modeButton.current ? beamStyle.primary : modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface
+                            border.width: 1; border.color: modeButton.visualFocus ? beamStyle.accentHover : modeButton.current ? beamStyle.primary : beamStyle.border
                         }
                         contentItem: Row {
                             spacing: 6
                             Image { width: 17; height: 17; source: beamStyle.icon(modelData.icon, modeButton.current); sourceSize.width: 17; sourceSize.height: 17; anchors.verticalCenter: parent.verticalCenter }
-                            Label {
-                                id: modeLabel; text: modelData.text; font.pixelSize: 12; font.weight: Font.DemiBold
-                                color: modeButton.current ? "white" : beamStyle.text
+                            BeamLabel {
+                                id: modeLabel; text: modelData.text; font.pixelSize: 12; font.weight: Font.Medium
+                                color: modeButton.current ? beamStyle.primaryText : beamStyle.text
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                         }
@@ -584,9 +584,9 @@ ApplicationWindow {
         }
 
         ColumnLayout {
-            Label {
+            BeamLabel {
                 text: addPcDialog.label
-                font.bold: true
+                font.weight: Font.Medium
             }
 
             TextField {

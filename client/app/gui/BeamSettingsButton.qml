@@ -11,16 +11,16 @@ Button {
     leftPadding: 12; rightPadding: 12; topPadding: 6; bottomPadding: 6
     topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
     hoverEnabled: true; activeFocusOnTab: true
-    font.pixelSize: 13; font.weight: Font.DemiBold
+    font.pixelSize: 13; font.weight: Font.Medium
     background: Rectangle {
         radius: buttonStyle.smallRadius
-        color: control.primary ? (control.hovered ? buttonStyle.accentHover : buttonStyle.accent) : control.checked ? buttonStyle.accentSoft : control.down || control.hovered ? buttonStyle.surfaceHover : buttonStyle.surface
+        color: control.primary ? (control.hovered ? buttonStyle.primaryHover : buttonStyle.primary) : control.checked ? buttonStyle.accentSoft : control.down || control.hovered ? buttonStyle.surfaceHover : buttonStyle.surface
         border.width: 1
         border.color: control.checked || control.visualFocus ? buttonStyle.accent : buttonStyle.border
     }
-    contentItem: Label {
+    contentItem: BeamLabel {
         text: control.text; font: control.font
-        color: control.primary ? "white" : control.checked ? buttonStyle.accentText : buttonStyle.text
+        color: control.primary ? buttonStyle.primaryText : control.checked ? buttonStyle.accentText : buttonStyle.text
         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
         wrapMode: Text.WordWrap
     }

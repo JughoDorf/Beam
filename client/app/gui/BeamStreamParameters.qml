@@ -14,14 +14,14 @@ AbstractButton {
     hoverEnabled: true; activeFocusOnTab: true
     onClicked: parameters.open()
     background: Rectangle {
-        radius: parameterStyle.swiss ? 0 : 9
+        radius: parameterStyle.smallRadius
         color: control.down || parameters.visible ? parameterStyle.surfaceHover : control.hovered ? parameterStyle.surfaceHover : parameterStyle.surface
         border.width: 1
         border.color: control.visualFocus || parameters.visible ? parameterStyle.accent : parameterStyle.border
     }
     contentItem: Row {
         spacing: 8
-        Label {
+        BeamLabel {
             id: summary
             anchors.verticalCenter: parent.verticalCenter
             text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
@@ -60,10 +60,10 @@ AbstractButton {
         }
         onAboutToShow: reposition()
         onOpened: if (control.visualFocus) resolution.forceActiveFocus(Qt.TabFocusReason)
-        background: Rectangle { color: parameterStyle.toolbar; radius: parameterStyle.swiss ? 0 : 12; border.width: 1; border.color: parameterStyle.border }
+        background: Rectangle { color: parameterStyle.toolbar; radius: parameterStyle.smallRadius; border.width: 1; border.color: parameterStyle.border }
         contentItem: ColumnLayout {
             spacing: 8
-            Label { text: qsTr("Разрешение"); color: parameterStyle.text; font.pixelSize: 13; font.weight: Font.DemiBold }
+            BeamLabel { text: qsTr("Разрешение"); color: parameterStyle.text; font.pixelSize: 13; font.weight: Font.DemiBold }
             ParameterChoice {
                 id: resolution
                 objectName: "beamResolutionChoice"
@@ -87,7 +87,7 @@ AbstractButton {
                 }
                 onActivated: function(index) { control.apply(model[index].w, model[index].h, StreamingPreferences.fps) }
             }
-            Label {
+            BeamLabel {
                 Layout.topMargin: 6
                 text: qsTr("Частота кадров"); color: parameterStyle.text; font.pixelSize: 13; font.weight: Font.DemiBold
             }
@@ -108,7 +108,7 @@ AbstractButton {
                 }
                 onActivated: function(index) { control.apply(StreamingPreferences.width, StreamingPreferences.height, model[index].fps) }
             }
-            Label {
+            BeamLabel {
                 objectName: "beamSelectedBitrate"
                 Layout.fillWidth: true; Layout.topMargin: 6
                 text: qsTr("Битрейт: %1 Мбит/с · %2")
@@ -121,8 +121,8 @@ AbstractButton {
                 id: more
                 Layout.fillWidth: true; implicitHeight: 30; Layout.topMargin: 4
                 hoverEnabled: true; activeFocusOnTab: true
-                background: Rectangle { radius: parameterStyle.swiss ? 0 : 6; color: more.hovered || more.visualFocus ? parameterStyle.surfaceHover : "transparent" }
-                contentItem: Label {
+                background: Rectangle { radius: parameterStyle.smallRadius; color: more.hovered || more.visualFocus ? parameterStyle.surfaceHover : "transparent" }
+                contentItem: BeamLabel {
                     text: qsTr("Все параметры →"); color: parameterStyle.accentText; font.pixelSize: 12
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -143,10 +143,10 @@ AbstractButton {
         topInset: 0; bottomInset: 0
         font.pixelSize: 13
         background: Rectangle {
-            radius: parameterStyle.swiss ? 0 : 8; color: choice.hovered ? parameterStyle.surfaceHover : parameterStyle.surface
+            radius: parameterStyle.smallRadius; color: choice.hovered ? parameterStyle.surfaceHover : parameterStyle.surface
             border.width: 1; border.color: choice.visualFocus || choice.popup.visible ? parameterStyle.accent : parameterStyle.border
         }
-        contentItem: Label {
+        contentItem: BeamLabel {
             text: choice.displayText; color: parameterStyle.text; font: choice.font
             verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
         }
@@ -163,10 +163,10 @@ AbstractButton {
             highlighted: choice.highlightedIndex === index
             leftPadding: 12; rightPadding: 12
             background: Rectangle {
-                radius: parameterStyle.swiss ? 0 : 6
+                radius: parameterStyle.smallRadius
                 color: option.highlighted ? parameterStyle.surfaceHover : "transparent"
             }
-            contentItem: Label {
+            contentItem: BeamLabel {
                 text: option.modelData.label; color: choice.currentIndex === option.index ? parameterStyle.accentText : parameterStyle.text
                 font.pixelSize: 13; font.weight: choice.currentIndex === option.index ? Font.DemiBold : Font.Normal
                 verticalAlignment: Text.AlignVCenter
@@ -181,7 +181,7 @@ AbstractButton {
             enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 80 } }
             exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 60 } }
             implicitHeight: Math.min(contentItem.implicitHeight + 8, 256)
-            background: Rectangle { color: parameterStyle.toolbar; radius: parameterStyle.swiss ? 0 : 8; border.width: 1; border.color: parameterStyle.border }
+            background: Rectangle { color: parameterStyle.toolbar; radius: parameterStyle.smallRadius; border.width: 1; border.color: parameterStyle.border }
             contentItem: ListView {
                 clip: true
                 implicitHeight: contentHeight
