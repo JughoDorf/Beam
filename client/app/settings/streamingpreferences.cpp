@@ -241,6 +241,7 @@ void StreamingPreferences::reload()
     beamStretch = settings.value(SER_BEAMSTRETCH, false).toBool();
     beamPip = settings.value(SER_BEAMPIP, false).toBool();
     beamStartAudio = settings.value(SER_BEAMSTARTAUDIO, true).toBool();
+    beamSwissTheme = settings.value("beamSwissTheme", false).toBool();
     beamClipboard = modeValue(SER_BEAMCLIPBOARD, true, false).toBool();
     beamAdaptiveNetwork = settings.value("beamAdaptiveNetwork", true).toBool();
     enableHdr = modeValue(SER_HDR, false, false).toBool();
@@ -465,6 +466,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_BEAMSTRETCH, beamStretch);
     settings.setValue(SER_BEAMPIP, beamPip);
     settings.setValue(SER_BEAMSTARTAUDIO, beamStartAudio);
+    settings.setValue("beamSwissTheme", beamSwissTheme);
     settings.remove("beamnetworkmode"); // Obsolete optimization profile; never used by transport.
     settings.setValue(modeKey(SER_BEAMCLIPBOARD), beamClipboard);
     settings.setValue("beamAdaptiveNetwork", beamAdaptiveNetwork);

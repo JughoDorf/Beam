@@ -14,7 +14,7 @@ AbstractButton {
     hoverEnabled: true; activeFocusOnTab: true
     onClicked: parameters.open()
     background: Rectangle {
-        radius: 9
+        radius: parameterStyle.swiss ? 0 : 9
         color: control.down || parameters.visible ? parameterStyle.surfaceHover : control.hovered ? parameterStyle.surfaceHover : parameterStyle.surface
         border.width: 1
         border.color: control.visualFocus || parameters.visible ? parameterStyle.accent : parameterStyle.border
@@ -27,7 +27,7 @@ AbstractButton {
             text: StreamingPreferences.width + " × " + StreamingPreferences.height + " · " + StreamingPreferences.fps + " FPS"
             color: parameterStyle.text; font.pixelSize: 12; font.weight: Font.DemiBold
         }
-        Image { source: "qrc:/res/beam-chevron.svg"; width: 14; height: 14; anchors.verticalCenter: parent.verticalCenter }
+        Image { source: parameterStyle.icon("qrc:/res/beam-chevron.svg"); width: 14; height: 14; anchors.verticalCenter: parent.verticalCenter }
     }
     ToolTip.visible: hovered; ToolTip.delay: 600
     ToolTip.text: qsTr("Параметры следующего подключения. Фактические FPS — в статистике сеанса.")
@@ -60,7 +60,7 @@ AbstractButton {
         }
         onAboutToShow: reposition()
         onOpened: if (control.visualFocus) resolution.forceActiveFocus(Qt.TabFocusReason)
-        background: Rectangle { color: parameterStyle.toolbar; radius: 12; border.width: 1; border.color: parameterStyle.border }
+        background: Rectangle { color: parameterStyle.toolbar; radius: parameterStyle.swiss ? 0 : 12; border.width: 1; border.color: parameterStyle.border }
         contentItem: ColumnLayout {
             spacing: 8
             Label { text: qsTr("Разрешение"); color: parameterStyle.text; font.pixelSize: 13; font.weight: Font.DemiBold }
@@ -121,7 +121,7 @@ AbstractButton {
                 id: more
                 Layout.fillWidth: true; implicitHeight: 30; Layout.topMargin: 4
                 hoverEnabled: true; activeFocusOnTab: true
-                background: Rectangle { radius: 6; color: more.hovered || more.visualFocus ? parameterStyle.surfaceHover : "transparent" }
+                background: Rectangle { radius: parameterStyle.swiss ? 0 : 6; color: more.hovered || more.visualFocus ? parameterStyle.surfaceHover : "transparent" }
                 contentItem: Label {
                     text: qsTr("Все параметры →"); color: parameterStyle.accentText; font.pixelSize: 12
                     verticalAlignment: Text.AlignVCenter
@@ -143,7 +143,7 @@ AbstractButton {
         topInset: 0; bottomInset: 0
         font.pixelSize: 13
         background: Rectangle {
-            radius: 8; color: choice.hovered ? parameterStyle.surfaceHover : parameterStyle.surface
+            radius: parameterStyle.swiss ? 0 : 8; color: choice.hovered ? parameterStyle.surfaceHover : parameterStyle.surface
             border.width: 1; border.color: choice.visualFocus || choice.popup.visible ? parameterStyle.accent : parameterStyle.border
         }
         contentItem: Label {
@@ -152,7 +152,7 @@ AbstractButton {
         }
         indicator: Image {
             x: choice.width - width - 12; y: (choice.height-height)/2
-            source: "qrc:/res/beam-chevron.svg"; width: 14; height: 14
+            source: parameterStyle.icon("qrc:/res/beam-chevron.svg"); width: 14; height: 14
         }
         delegate: ItemDelegate {
             id: option
@@ -163,7 +163,7 @@ AbstractButton {
             highlighted: choice.highlightedIndex === index
             leftPadding: 12; rightPadding: 12
             background: Rectangle {
-                radius: 6
+                radius: parameterStyle.swiss ? 0 : 6
                 color: option.highlighted ? parameterStyle.surfaceHover : "transparent"
             }
             contentItem: Label {
@@ -181,7 +181,7 @@ AbstractButton {
             enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 80 } }
             exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 60 } }
             implicitHeight: Math.min(contentItem.implicitHeight + 8, 256)
-            background: Rectangle { color: parameterStyle.toolbar; radius: 8; border.width: 1; border.color: parameterStyle.border }
+            background: Rectangle { color: parameterStyle.toolbar; radius: parameterStyle.swiss ? 0 : 8; border.width: 1; border.color: parameterStyle.border }
             contentItem: ListView {
                 clip: true
                 implicitHeight: contentHeight

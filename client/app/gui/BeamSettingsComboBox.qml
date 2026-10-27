@@ -14,7 +14,7 @@ AutoResizingComboBox {
     font.pixelSize: 13
     hoverEnabled: true; activeFocusOnTab: true
     background: Rectangle {
-        radius: 8
+        radius: choiceStyle.smallRadius
         color: choice.hovered ? choiceStyle.surfaceHover : choiceStyle.surface
         border.width: 1
         border.color: choice.visualFocus || choice.popup.visible ? choiceStyle.accent : choiceStyle.border
@@ -26,7 +26,7 @@ AutoResizingComboBox {
     }
     indicator: Image {
         x: choice.width - width - 12; y: (choice.height-height)/2
-        source: "qrc:/res/beam-chevron.svg"; width: 14; height: 14
+        source: choiceStyle.icon("qrc:/res/beam-chevron.svg"); width: 14; height: 14
     }
     delegate: ItemDelegate {
         id: option
@@ -35,7 +35,7 @@ AutoResizingComboBox {
         leftPadding: 12; rightPadding: 12
         text: choice.textAt(index)
         highlighted: choice.highlightedIndex === index
-        background: Rectangle { radius: 6; color: option.highlighted ? choiceStyle.surfaceHover : "transparent" }
+        background: Rectangle { radius: choiceStyle.smallRadius; color: option.highlighted ? choiceStyle.surfaceHover : "transparent" }
         contentItem: Label {
             id: optionText
             text: option.text
@@ -53,7 +53,7 @@ AutoResizingComboBox {
         font: choice.font
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 } }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 70 } }
-        background: Rectangle { radius: 8; color: choiceStyle.toolbar; border.width: 1; border.color: choiceStyle.border }
+        background: Rectangle { radius: choiceStyle.smallRadius; color: choiceStyle.toolbar; border.width: 1; border.color: choiceStyle.border }
         contentItem: ListView {
             clip: true; implicitHeight: contentHeight
             model: choice.popup.visible ? choice.delegateModel : null

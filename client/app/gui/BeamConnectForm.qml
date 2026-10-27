@@ -6,6 +6,30 @@ import QtQuick.Layouts 1.3
 // Used on the start screen and in the "connect to server" dialog.
 ColumnLayout {
     id: form
+    BeamStyle { id: formStyle }
+
+    component ConnectField: TextField {
+        id: field
+        BeamStyle { id: fieldStyle }
+        property string inlineHint: ""
+        implicitHeight: 38
+        leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
+        topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+        font.pixelSize: 13; color: fieldStyle.text
+        verticalAlignment: TextInput.AlignVCenter
+        selectByMouse: true
+        background: Rectangle {
+            radius: fieldStyle.swiss ? 0 : 8
+            color: fieldStyle.background
+            border.width: 1; border.color: field.activeFocus ? fieldStyle.accent : fieldStyle.border
+        }
+        Label {
+            x: field.leftPadding; width: field.availableWidth; height: parent.height
+            text: field.inlineHint; color: fieldStyle.textSecondary; font: field.font
+            verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+            visible: field.length === 0 && field.preeditText.length === 0
+        }
+    }
 
     signal submitted(string address, string user, string password)
 
@@ -45,16 +69,17 @@ ColumnLayout {
 
     Label {
         text: qsTr("Адрес сервера или Beam ID")
-        color: "#8D95A3"
+        color: formStyle.textSecondary
         font.pixelSize: 13
         Layout.topMargin: 4
     }
 
-    TextField {
+    ConnectField {
         id: addressField
         Layout.fillWidth: true
         Layout.minimumWidth: 320
-        placeholderText: qsTr("IP-адрес, имя или ID, например 482 913 557")
+        inlineHint: qsTr("IP-адрес, имя или ID, например 482 913 557")
+        Accessible.name: qsTr("Адрес сервера или Beam ID")
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
 
         Keys.onReturnPressed: userField.forceActiveFocus()
@@ -63,12 +88,12 @@ ColumnLayout {
 
     Label {
         text: qsTr("Имя пользователя")
-        color: "#8D95A3"
+        color: formStyle.textSecondary
         font.pixelSize: 13
         Layout.topMargin: 4
     }
 
-    TextField {
+    ConnectField {
         id: userField
         Layout.fillWidth: true
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
@@ -79,12 +104,12 @@ ColumnLayout {
 
     Label {
         text: qsTr("Пароль")
-        color: "#8D95A3"
+        color: formStyle.textSecondary
         font.pixelSize: 13
         Layout.topMargin: 4
     }
 
-    TextField {
+    ConnectField {
         id: passwordField
         Layout.fillWidth: true
         echoMode: TextInput.Password
@@ -94,10 +119,10 @@ ColumnLayout {
         Keys.onEnterPressed: form.submit()
     }
 
-    Button {
+    BeamSettingsButton {
         visible: form.showButton
         text: qsTr("Подключиться")
-        highlighted: true
+        primary: true
         Layout.fillWidth: true
         Layout.topMargin: 14
         Layout.preferredHeight: 48

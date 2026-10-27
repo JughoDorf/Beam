@@ -171,7 +171,7 @@ CenteredGridView {
                 x: 12; y: 12
                 width: parent.width - 24
                 height: 132
-                radius: 8
+                radius: beamStyle.swiss ? 0 : 8
                 color: "#12151B"
 
                 // The virtual screen is not part of the desktop yet: a screen outline
@@ -241,7 +241,7 @@ CenteredGridView {
                             y: map.offsetY + (modelData.y - map.minY) * map.ratio + 2
                             width: Math.max(4, modelData.width * map.ratio - 4)
                             height: Math.max(4, modelData.height * map.ratio - 4)
-                            radius: 4
+                            radius: beamStyle.swiss ? 0 : 4
                             color: selected ? beamStyle.accent : beamStyle.monitor
                             border.width: 1
                             border.color: selected ? beamStyle.accentHover : beamStyle.monitorBorder
@@ -262,7 +262,7 @@ CenteredGridView {
                         anchors.centerIn: parent
                         width: Math.min(parent.width, parent.height * 16 / 9)
                         height: width * 9 / 16
-                        radius: 4
+                        radius: beamStyle.swiss ? 0 : 4
                         color: beamStyle.accent
                     }
                 }
@@ -298,7 +298,7 @@ CenteredGridView {
                         anchors.verticalCenter: titleLabel.verticalCenter
                         height: 20
                         width: badgeLabel.implicitWidth + 14
-                        radius: 10
+                        radius: beamStyle.swiss ? 0 : 10
                         color: beamStyle.accentSoft
 
                         Label {

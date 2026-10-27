@@ -8,14 +8,16 @@ Dialog {
     id: dialog
     title: qsTr("Поиск серверов в LAN и VPN")
     modal: true
-    width: Math.min(540, parent.width - 24)
-    height: Math.min(430, parent.height - 24)
+    implicitWidth: 540
+    implicitHeight: 430
+    width: Math.max(0, Math.min(implicitWidth, parent.width - 24))
+    height: Math.max(0, Math.min(implicitHeight, parent.height - 24))
     anchors.centerIn: parent
     BeamStyle { id: style }
     background: Rectangle { color: style.surface; radius: style.radius; border.color: style.border }
     header: Label { text: dialog.title; padding: 16; color: style.text; font.pixelSize: 18; font.bold: true; elide: Text.ElideRight }
     footer: DialogButtonBox {
-        Button { text: qsTr("Закрыть"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+        BeamSettingsButton { text: qsTr("Закрыть"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
         onRejected: dialog.close()
     }
     onClosed: ComputerManager.discovery.cancel()
@@ -30,7 +32,7 @@ Dialog {
             Layout.fillWidth: true; wrapMode: Text.Wrap; font.pixelSize: 12
             text: qsTr("Для VPN без multicast: укажите подсеть или IP нужных ПК через запятую. Поиск не требует входа. Для Tailscale /32 проверьте адреса участников. Порт должен совпадать с портом сервера.")
         }
-        ComboBox {
+        BeamSettingsComboBox {
             id: networkBox; Layout.fillWidth: true; Layout.preferredHeight: 40
             onActivated: targets.text = currentText.split(" — ")[0]
         }
@@ -39,18 +41,18 @@ Dialog {
             SpinBox { id: port; from: 1; to: 65535; value: 49000; editable: true; enabled: !ComputerManager.discovery.busy; Layout.preferredWidth: 176; Layout.preferredHeight: 40 }
         }
         RowLayout {
-            Button {
+            BeamSettingsButton {
                 Layout.preferredHeight: 34
                 text: ComputerManager.discovery.busy ? qsTr("Остановить") : qsTr("Найти")
                 onClicked: ComputerManager.discovery.busy ? ComputerManager.discovery.cancel() : ComputerManager.discovery.start(targets.text, port.value)
             }
             Label { Layout.fillWidth: true; text: qsTr("Проверено %1 из %2 · Найдено %3").arg(ComputerManager.discovery.completed).arg(ComputerManager.discovery.total).arg(ComputerManager.discovery.results.length); font.pixelSize: 12; wrapMode: Text.Wrap }
         }
-        Label { Layout.fillWidth: true; visible: text !== ""; text: ComputerManager.discovery.error; color: "#F2B45C"; wrapMode: Text.Wrap }
+        Label { Layout.fillWidth: true; visible: text !== ""; text: ComputerManager.discovery.error; color: style.warning; wrapMode: Text.Wrap }
         ListView {
             Layout.fillWidth: true; Layout.fillHeight: true; clip: true
             model: ComputerManager.discovery.results; spacing: 6
-            delegate: Button {
+            delegate: BeamSettingsButton {
                 width: ListView.view.width
                 text: modelData.name + " · " + modelData.address + qsTr(" · Добавить")
                 onClicked: { ComputerManager.addNewHostManually(modelData.address); dialog.close() }

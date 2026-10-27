@@ -28,12 +28,15 @@ ApplicationWindow {
     minimumHeight: 480
 
     BeamStyle { id: beamStyle }
+    font.family: beamStyle.fontFamily
+    Material.theme: beamStyle.swiss ? Material.Light : Material.Dark
+    Material.accent: beamStyle.accent
+    Material.primary: beamStyle.toolbar
+    Material.foreground: beamStyle.text
+    Material.background: beamStyle.background
 
     // This function runs prior to creation of the initial StackView item
     function doEarlyInit() {
-        // Beam: the dark neutral background of BeamStyle
-        Material.background = beamStyle.background
-
         SdlGamepadKeyNavigation.enable()
     }
 
@@ -256,11 +259,27 @@ ApplicationWindow {
         }
     }
 
+    footer: ToolBar {
+        visible: beamStyle.swiss && toolBar.showModes
+        height: visible ? 30 : 0
+        background: Rectangle {
+            color: beamStyle.toolbar
+            Rectangle { width: parent.width; height: 1; color: beamStyle.border }
+        }
+        RowLayout {
+            anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20
+            Label { text: "PROJECT BEAM / DESKTOP"; color: beamStyle.textSecondary; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1 }
+            Item { Layout.fillWidth: true }
+            Label { text: SystemProperties.versionString; color: beamStyle.textSecondary; font.family: beamStyle.monoFamily; font.pixelSize: 10 }
+        }
+    }
+
     header: ToolBar {
         id: toolBar
         ToolTip.toolTip.contentWidth: Math.min(tooltipTextLayoutHelper.width, 400)
         property bool showModes: stackView.currentItem instanceof PcView || stackView.currentItem instanceof AppView
-        height: showModes ? 54 + modesFlow.height + 10 : 54
+        property int navigationHeight: beamStyle.swiss ? 64 : 54
+        height: showModes ? navigationHeight + modesFlow.height + 12 : navigationHeight
         background: Rectangle {
             color: beamStyle.toolbar
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: beamStyle.toolbarBorder }
@@ -269,7 +288,7 @@ ApplicationWindow {
             id: navigationRow
             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
             anchors.leftMargin: 12; anchors.rightMargin: 12
-            height: 54; spacing: 6
+            height: toolBar.navigationHeight; spacing: 6
             BeamIconButton {
                 visible: stackView.depth > 1
                 Layout.preferredWidth: 38; Layout.preferredHeight: 38
@@ -278,8 +297,10 @@ ApplicationWindow {
             }
             Row {
                 visible: stackView.depth <= 1; spacing: 8
-                Image { source: "qrc:/res/moonlight.svg"; width: 26; height: 26 }
-                Label { text: "Beam"; color: beamStyle.text; font.pixelSize: 19; font.bold: true }
+                Image { source: "qrc:/res/moonlight.svg"; width: 26; height: 26; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: beamStyle.swiss ? "BEAM" : "Beam"; color: beamStyle.text; font.pixelSize: beamStyle.swiss ? 25 : 19; font.bold: true; font.letterSpacing: beamStyle.swiss ? -0.8 : 0 }
+                Rectangle { visible: beamStyle.swiss && window.width >= 1000; width: 1; height: 28; color: beamStyle.border }
+                Label { visible: beamStyle.swiss && window.width >= 1000; text: "PROJECT BEAM"; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1.6; color: beamStyle.textSecondary; anchors.verticalCenter: parent.verticalCenter }
             }
             Item { visible: stackView.currentItem instanceof PcView; Layout.fillWidth: true }
             TextField {
@@ -306,10 +327,10 @@ ApplicationWindow {
                 }
                 selectByMouse: true; maximumLength: 256
                 background: Rectangle {
-                    radius: 9; color: beamStyle.background
+                    radius: beamStyle.smallRadius; color: beamStyle.background
                     border.width: 1; border.color: serverSearch.activeFocus ? beamStyle.accent : beamStyle.border
                 }
-                Image { x: 9; anchors.verticalCenter: parent.verticalCenter; width: 17; height: 17; source: "qrc:/res/search.svg"; opacity: 0.65 }
+                Image { x: 9; anchors.verticalCenter: parent.verticalCenter; width: 17; height: 17; source: beamStyle.icon("qrc:/res/search.svg"); opacity: 0.65 }
                 BeamIconButton {
                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                     width: 32; height: 32; icon.width: 17; icon.height: 17
@@ -404,12 +425,12 @@ ApplicationWindow {
                         leftPadding: 8; rightPadding: 8
                         onClicked: StreamingPreferences.beamMode = modelData.mode
                         background: Rectangle {
-                            radius: 9; color: modeButton.current ? beamStyle.accent : modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface
+                            radius: beamStyle.smallRadius; color: modeButton.current ? beamStyle.accent : modeButton.hovered ? beamStyle.surfaceHover : beamStyle.surface
                             border.width: 1; border.color: modeButton.visualFocus ? beamStyle.accentHover : modeButton.current ? beamStyle.accent : beamStyle.border
                         }
                         contentItem: Row {
                             spacing: 6
-                            Image { width: 17; height: 17; source: modelData.icon; sourceSize.width: 17; sourceSize.height: 17; anchors.verticalCenter: parent.verticalCenter }
+                            Image { width: 17; height: 17; source: beamStyle.icon(modelData.icon, modeButton.current); sourceSize.width: 17; sourceSize.height: 17; anchors.verticalCenter: parent.verticalCenter }
                             Label {
                                 id: modeLabel; text: modelData.text; font.pixelSize: 12; font.weight: Font.DemiBold
                                 color: modeButton.current ? "white" : beamStyle.text

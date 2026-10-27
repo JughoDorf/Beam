@@ -53,7 +53,7 @@ Item {
         hoverEnabled: true; activeFocusOnTab: true
         opacity: enabled ? 1 : 0.45
         background: Rectangle {
-            radius: 7
+            radius: settingsStyle.smallRadius
             color: check.hovered ? settingsStyle.surfaceHover : "transparent"
             border.width: check.visualFocus ? 1 : 0
             border.color: settingsStyle.accent
@@ -61,10 +61,10 @@ Item {
         indicator: Rectangle {
             implicitWidth: 34; implicitHeight: 20
             x: check.width - width - check.rightPadding; y: (check.height-height)/2
-            radius: 10
+            radius: settingsStyle.swiss ? 0 : 10
             color: check.checked ? settingsStyle.accent : settingsStyle.border
             Rectangle {
-                width: 14; height: 14; radius: 7; y: 3
+                width: 14; height: 14; radius: settingsStyle.swiss ? 0 : 7; y: 3
                 x: check.checked ? 17 : 3
                 color: check.checked ? "white" : settingsStyle.textSecondary
                 Behavior on x { NumberAnimation { duration: 90 } }
@@ -150,7 +150,7 @@ Item {
                 font.pixelSize: 12; font.weight: Font.DemiBold
                 color: settingsStyle.accentText
                 leftPadding: 9; rightPadding: 9; topPadding: 5; bottomPadding: 5
-                background: Rectangle { radius: 7; color: settingsStyle.accentSoft }
+                background: Rectangle { radius: settingsStyle.smallRadius; color: settingsStyle.accentSoft }
             }
             BeamIconButton {
                 Layout.preferredWidth: 26; Layout.preferredHeight: 26
@@ -208,7 +208,7 @@ Item {
                     contentItem: Row {
                         spacing: 9
                         Image {
-                            width: 16; height: 16; source: "qrc:/res/" + modelData.icon
+                            width: 16; height: 16; source: settingsStyle.icon("qrc:/res/" + modelData.icon)
                             anchors.verticalCenter: parent.verticalCenter
                             opacity: sectionDelegate.highlighted ? 1 : 0.6
                         }
@@ -231,7 +231,7 @@ Item {
                     visible: !settingsPage.narrowLayout
                     text: settingsPage.sections[settingsPage.sectionIndex].title
                     color: settingsStyle.text
-                    font.pixelSize: 19
+                    font.pixelSize: settingsStyle.swiss ? 28 : 19
                     font.bold: true
                 }
                 Label {
@@ -1894,6 +1894,26 @@ Item {
         Column {
             property Item firstControl: languageComboBox
             spacing: 12
+            BeamSettingsGroup {
+                objectName: "beamAppearanceGroup"
+                width: parent.width
+                title: qsTr("Оформление")
+                Column {
+                    width: parent.width; spacing: 8
+                    BeamSettingsComboBox {
+                        objectName: "beamAppearanceChoice"
+                        model: [qsTr("Классический Beam"), qsTr("Неошвейцарский · эксперимент")]
+                        currentIndex: StreamingPreferences.beamSwissTheme ? 1 : 0
+                        onActivated: {
+                            StreamingPreferences.beamSwissTheme = currentIndex === 1
+                            StreamingPreferences.save()
+                        }
+                        Component.onCompleted: recalculateWidth()
+                        Accessible.name: qsTr("Стиль интерфейса Beam")
+                    }
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Новый светлый стиль: строгая сетка, контрастные кнопки и минимум декора. Применяется сразу; параметры соединения не меняются.") }
+                }
+            }
             BeamSettingsGroup {
                 objectName: "beamUpdateGroup"
                 visible: AutoUpdateChecker.supported

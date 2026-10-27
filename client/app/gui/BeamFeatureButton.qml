@@ -16,7 +16,7 @@ CheckBox {
     spacing: 7
     indicator: null
     background: Rectangle {
-        radius: 9
+        radius: featureStyle.smallRadius
         color: control.checked ? featureStyle.accentSoft : (control.hovered ? featureStyle.surfaceHover : featureStyle.surface)
         border.width: 1
         // Mouse focus must not make a disabled feature look selected.
@@ -27,7 +27,7 @@ CheckBox {
         spacing: control.spacing
         Image {
             objectName: "beamFeatureIcon"
-            source: control.checked ? control.iconSource : control.offIconSource
+            source: featureStyle.icon(control.checked ? control.iconSource : control.offIconSource)
             visible: source.toString() !== ""
             width: visible ? 17 : 0; height: 17
             sourceSize.width: 17; sourceSize.height: 17

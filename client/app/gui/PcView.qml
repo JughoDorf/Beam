@@ -15,6 +15,8 @@ import SdlGamepadKeyNavigation 1.0
 GridView {
     property ComputerModel computerModel : createModel()
     property string searchText: ""
+    property bool tileLayout: true
+    readonly property int columns: beamStyle.swiss && tileLayout ? Math.max(1, Math.floor((width - 40) / 400)) : 1
     function search(text) { searchText = text }
     BeamComputerFilter { id: computerFilter; sourceModel: computerModel; query: pcGrid.searchText; addressMatch: BeamEasyTier.addressForId(pcGrid.searchText) }
 
@@ -24,10 +26,10 @@ GridView {
 
     focus: true
     activeFocusOnTab: true
-    topMargin: 20
+    topMargin: beamStyle.swiss ? 0 : 20
     bottomMargin: 8
-    cellWidth: Math.min(1200, width - 32)
-    cellHeight: 132
+    cellWidth: beamStyle.swiss ? (width - 40) / columns : Math.min(1200, width - 32)
+    cellHeight: beamStyle.swiss ? (columns > 1 ? 248 : 144) : 132
     clip: true
     leftMargin: (width - cellWidth) / 2
     rightMargin: leftMargin
@@ -38,6 +40,20 @@ GridView {
     onLeftMarginChanged: contentX = originX - leftMargin
 
     BeamStyle { id: beamStyle }
+
+    header: Item {
+        width: pcGrid.width - 40
+        height: beamStyle.swiss ? 76 : 0
+        visible: beamStyle.swiss
+        RowLayout {
+            anchors.fill: parent
+            Label { text: qsTr("Компьютеры"); font.family: beamStyle.fontFamily; font.pixelSize: 28; font.bold: true; font.letterSpacing: -0.8; color: beamStyle.text }
+            Label { text: "/ " + (pcGrid.count < 10 ? "0" : "") + pcGrid.count; font.family: beamStyle.monoFamily; font.pixelSize: 12; color: beamStyle.textSecondary; Layout.alignment: Qt.AlignBottom; Layout.bottomMargin: 23 }
+            Item { Layout.fillWidth: true }
+            BeamIconButton { objectName: "beamGridLayoutButton"; Layout.preferredWidth: 36; Layout.preferredHeight: 36; iconSource: "qrc:/res/beam-grid.svg"; checked: pcGrid.tileLayout; onClicked: pcGrid.tileLayout = true; Accessible.name: qsTr("Показать сеткой"); ToolTip.visible: hovered; ToolTip.text: qsTr("Сетка") }
+            BeamIconButton { objectName: "beamListLayoutButton"; Layout.preferredWidth: 36; Layout.preferredHeight: 36; iconSource: "qrc:/res/beam-list.svg"; checked: !pcGrid.tileLayout; onClicked: pcGrid.tileLayout = false; Accessible.name: qsTr("Показать списком"); ToolTip.visible: hovered; ToolTip.text: qsTr("Список") }
+        }
+    }
 
     // Beam: stream a screen straight from the list, as the screens page does
     function quickLaunch(pcIndex, appId, pcName)
@@ -71,6 +87,8 @@ GridView {
         implicitHeight: 34
         implicitWidth: Math.max(100, buttonLabel.implicitWidth + 28)
         hoverEnabled: true
+        topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+        padding: 0
 
         background: Rectangle {
             radius: buttonStyle.smallRadius
@@ -84,8 +102,11 @@ GridView {
             id: buttonLabel
             text: beamButton.text
             color: beamButton.primary ? "white" : buttonStyle.text
-            font.pixelSize: 14
             font.bold: beamButton.primary
+            font.family: buttonStyle.swiss ? buttonStyle.monoFamily : buttonStyle.fontFamily
+            font.pixelSize: buttonStyle.swiss ? 12 : 14
+            font.capitalization: buttonStyle.swiss ? Font.AllUppercase : Font.MixedCase
+            font.letterSpacing: buttonStyle.swiss ? 1 : 0
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
         }
@@ -234,7 +255,7 @@ GridView {
         Rectangle {
             width: parent.width
             height: startColumn.implicitHeight + 64
-            radius: 16
+            radius: beamStyle.swiss ? 0 : 16
             color: beamStyle.surface
             border.width: 1
             border.color: beamStyle.border
@@ -321,7 +342,8 @@ GridView {
 
     delegate: NavigableItemDelegate {
         id: pcCard
-        width: pcGrid.cellWidth; height: 120;
+        width: pcGrid.cellWidth; height: tile ? 248 : beamStyle.swiss ? 144 : 120
+        readonly property bool tile: beamStyle.swiss && pcGrid.width >= 840 && pcGrid.tileLayout !== false
         grid: pcGrid
         padding: 0
 
@@ -363,17 +385,27 @@ GridView {
             color: pcCard.emphasized ? beamStyle.surfaceHover : beamStyle.surface
             border.width: 1
             border.color: pcCard.emphasized ? beamStyle.accent : beamStyle.border
+            Rectangle { visible: beamStyle.swiss && pcCard.emphasized; anchors.top: parent.top; width: parent.width; height: 3; color: beamStyle.selectionLine }
         }
 
         contentItem: Item {
+            RowLayout {
+                visible: pcCard.tile
+                x: 18; y: 12; width: parent.width - 36; height: 16
+                Label { text: (index + 1 < 10 ? "0" : "") + (index + 1) + " / BEAM"; font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 1.2; color: beamStyle.textSecondary }
+                Item { Layout.fillWidth: true }
+                Label { text: pcCard.offline ? qsTr("НЕ В СЕТИ") : model.statusUnknown ? qsTr("ПРОВЕРКА") : !model.paired ? qsTr("НУЖЕН ВХОД") : qsTr("В СЕТИ"); font.family: beamStyle.monoFamily; font.pixelSize: 10; font.letterSpacing: 0.8; color: pcCard.statusColor }
+            }
+            Rectangle { visible: pcCard.tile; x: 0; y: 40; width: parent.width; height: 1; color: beamStyle.border }
             Rectangle {
                 id: previewTile
-                x: 14
-                width: pcCard.width < 700 ? 108 : 152
-                height: 90
-                anchors.verticalCenter: parent.verticalCenter
-                radius: 8
-                color: beamStyle.background
+                objectName: "beamCardPreview"
+                x: beamStyle.swiss ? 18 : 14
+                y: pcCard.tile ? 62 : (parent.height - height) / 2
+                width: pcCard.tile ? 96 : pcCard.width < 700 ? 108 : 152
+                height: pcCard.tile ? 68 : 90
+                radius: beamStyle.swiss ? 0 : 8
+                color: beamStyle.swiss ? beamStyle.monitor : beamStyle.background
                 clip: true
                 Image {
                     anchors.fill: parent
@@ -391,7 +423,7 @@ GridView {
                     Image {
                         anchors.horizontalCenter: parent.horizontalCenter
                         objectName: "beamCardStatusIcon"
-                        source: pcCard.offline ? "qrc:/res/beam-sleep.svg" : "qrc:/res/desktop_windows-48px.svg"
+                        source: beamStyle.icon(pcCard.offline ? "qrc:/res/beam-sleep.svg" : "qrc:/res/desktop_windows-48px.svg")
                         sourceSize.width: 32; sourceSize.height: 32
                         opacity: pcCard.offline ? 0.9 : 0.4
                     }
@@ -408,11 +440,9 @@ GridView {
             }
 
             Column {
-                anchors.left: previewTile.right
-                anchors.leftMargin: 16
-                anchors.right: actionButton.left
-                anchors.rightMargin: 16
-                anchors.verticalCenter: parent.verticalCenter
+                x: previewTile.x + previewTile.width + 16
+                y: pcCard.tile ? previewTile.y : (parent.height - height) / 2
+                width: Math.max(0, (pcCard.tile ? parent.width - 18 : actionButton.x - 16) - x)
                 spacing: 5
 
                 Row {
@@ -427,7 +457,7 @@ GridView {
                         width: parent.width - 17
                         text: model.name
                         color: beamStyle.text
-                        font.pixelSize: 17
+                        font.pixelSize: beamStyle.swiss ? 22 : 17
                         font.bold: true
                         elide: Text.ElideRight
                     }
@@ -462,9 +492,10 @@ GridView {
             BeamButton {
                 id: actionButton
                 objectName: "beamCardAction"
-                anchors.right: parent.right
-                anchors.rightMargin: 48
-                anchors.verticalCenter: parent.verticalCenter
+                x: pcCard.tile ? 18 : parent.width - width - 48
+                y: pcCard.tile ? parent.height - height - 18 : (parent.height - height) / 2
+                width: pcCard.tile ? parent.width - 66 : implicitWidth
+                height: beamStyle.swiss ? 38 : 34
                 visible: pcCard.ready || (model.online && model.beamServer && !model.paired) ||
                          (!model.online && !model.statusUnknown && pcCard.beamId !== "") ||
                          (!model.online && !model.statusUnknown && model.wakeable && !pcCard.waking)
@@ -500,7 +531,7 @@ GridView {
                 id: pcMoreButton
                 objectName: "beamCardMore"
                 anchors.right: parent.right; anchors.rightMargin: 6
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenter: actionButton.verticalCenter
                 width: 34; height: 38
                 iconSource: "qrc:/res/beam-more.svg"
                 Accessible.name: qsTr("Действия с компьютером %1").arg(pcCard.pcName)
@@ -545,7 +576,7 @@ GridView {
                     width = Math.min(pcGrid.width - 16, 248, Math.max(188, Math.ceil(widest) + 40))
                 }
                 background: Rectangle {
-                    radius: 10; color: beamStyle.toolbar
+                    radius: beamStyle.swiss ? 0 : 10; color: beamStyle.toolbar
                     border.width: 1; border.color: beamStyle.border
                 }
                 // Keep the menu inside the client window on Qt 6.8+, too.

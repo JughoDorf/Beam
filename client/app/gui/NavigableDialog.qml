@@ -2,6 +2,12 @@ import QtQuick 2.0
 import QtQuick.Controls 2.5
 
 Dialog {
+    BeamStyle { id: dialogStyle }
+    background: Rectangle {
+        color: dialogStyle.toolbar
+        radius: dialogStyle.radius
+        border.width: 1; border.color: dialogStyle.border
+    }
     modal: true
     anchors.centerIn: Overlay.overlay
 
