@@ -363,7 +363,22 @@ private:
     bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
-    enum class BeamMenu { Root, Displays, Windows, Pip, Diagnostics };
+    enum class BeamMenu { Root, Displays, Windows, Pip, Diagnostics, Drawing };
+    bool beamDrawingAllowed() const;
+    void beamSetDrawing(bool enabled, bool restoreCapture = true);
+    void beamPollDrawing();
+    bool beamDrawingHandleEvent(const SDL_Event& event);
+    void beamFlushDrawing();
+    std::unique_ptr<class BeamDrawing> m_BeamDrawing;
+    bool m_BeamDrawingActive = false, m_BeamDrawingPressed = false, m_BeamDrawingRestoreCapture = false;
+    bool m_BeamDesktopProfile = false;
+    QString m_BeamDrawingStroke;
+    QVector<QPoint> m_BeamDrawingPoints;
+    Uint32 m_BeamDrawingLastSample = 0, m_BeamDrawingLastFlush = 0;
+    unsigned m_BeamDrawingPointCount = 0;
+    int m_BeamDrawingColor = 0xffca28;
+    int m_BeamDrawingWidth = 4;
+    SDL_Cursor* m_BeamDrawingCursor = nullptr;
     BeamMenu m_BeamMenu = BeamMenu::Root;
     BeamDiagnosticReport m_BeamDiagnostics;
     std::unique_ptr<BeamPipWindow> m_BeamPip;

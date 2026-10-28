@@ -150,6 +150,18 @@ namespace beam::displays {
   }
 
   std::optional<display_t> find_capture(std::string_view capture_name) {
+    if (proc::proc.virtual_display && (capture_name.empty() || capture_name == VIRTUAL_ID || capture_name == proc::proc.display_name)) {
+      for (const auto &device : display_device::enumerate_devices()) {
+        if (!device.m_info || device.m_display_name != proc::proc.display_name) continue;
+        auto display = virtual_entry();
+        display.capture_name = device.m_display_name;
+        display.width = static_cast<int>(device.m_info->m_resolution.m_width);
+        display.height = static_cast<int>(device.m_info->m_resolution.m_height);
+        display.x = device.m_info->m_origin_point.m_x;
+        display.y = device.m_info->m_origin_point.m_y;
+        return display;
+      }
+    }
     auto displays = list();
     for (auto &display : displays) {
       if (display.capture_name == capture_name) {

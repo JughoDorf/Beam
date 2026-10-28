@@ -79,6 +79,9 @@ static void pushBeamClipboardReply(uint32_t generation, BeamClipboardSync<QStrin
 #include <QCursor>
 #include <QScreen>
 #include <QHostAddress>
+#include <QJsonArray>
+#include "beamdrawing.h"
+#include "beamdrawinggeometry.h"
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QQuickOpenGLUtils>
@@ -1047,6 +1050,118 @@ bool Session::beamGamepadAllowed() const
     return m_Computer->isBeamServer ? m_Computer->beamGamepad : !m_BeamViewOnly;
 }
 
+bool Session::beamDrawingAllowed() const
+{
+    QReadLocker lock(&m_Computer->lock);
+    return m_BeamDesktopProfile && !m_BeamAuxiliaryWindow && m_BeamPipToken.isEmpty() &&
+           m_Computer->isBeamServer && m_Computer->beamDrawing;
+}
+
+void Session::beamSetDrawing(bool enabled, bool restoreCapture)
+{
+    if (enabled && !beamDrawingAllowed()) return;
+    if (enabled == m_BeamDrawingActive) return;
+    if (!enabled && m_BeamDrawingPressed) {
+        SDL_Event owned {}; owned.type = SDL_MOUSEBUTTONDOWN; owned.button.button = SDL_BUTTON_LEFT;
+        m_BeamOverlayInput.remember(owned); // Swallow a release after Esc/focus loss ended the stroke.
+    }
+    m_BeamDrawingActive = enabled; m_BeamDrawingPressed = false; m_BeamDrawingPoints.clear();
+    if (enabled) {
+        m_BeamDrawingRestoreCapture = m_InputHandler->isCaptureActive();
+        m_InputHandler->raiseAllInputs(); m_InputHandler->setCaptureActive(false);
+        if (!m_BeamDrawing) { m_BeamDrawing.reset(new BeamDrawing(m_Computer, m_BeamChannel)); m_BeamDrawing->start(); }
+        m_BeamDrawingCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
+        if (m_BeamDrawingCursor) SDL_SetCursor(m_BeamDrawingCursor);
+        SDL_ShowCursor(SDL_ENABLE);
+        beamShowMessage("Рисование · экспериментально. ЛКМ — рисовать, Esc — закончить", 6000);
+    } else {
+        SDL_SetCursor(SDL_GetDefaultCursor());
+        if (m_BeamDrawingCursor) { SDL_FreeCursor(m_BeamDrawingCursor); m_BeamDrawingCursor = nullptr; }
+        if (restoreCapture && m_BeamDrawingRestoreCapture) m_InputHandler->setCaptureActive(true);
+    }
+}
+
+void Session::beamFlushDrawing()
+{
+    if (!m_BeamDrawing || m_BeamDrawingPoints.isEmpty()) return;
+    QJsonArray points;
+    for (const auto &p : m_BeamDrawingPoints) points.append(QJsonArray {p.x(), p.y()});
+    const QJsonObject batch {{"stroke", m_BeamDrawingStroke}, {"appid", m_BeamDisplayAppId},
+                             {"color", m_BeamDrawingColor}, {"size", m_BeamDrawingWidth}, {"points", points}};
+    m_BeamDrawing->enqueue(batch); m_BeamDrawingPoints.clear(); m_BeamDrawingLastFlush = SDL_GetTicks();
+}
+
+void Session::beamPollDrawing()
+{
+    if (m_BeamDrawing && m_BeamDrawing->failed()) {
+        beamSetDrawing(false); m_BeamDrawing.reset();
+        beamShowMessage("Рисование остановлено: проверьте право пользователя и соединение");
+    }
+    if (m_BeamDrawingActive && !beamDrawingAllowed()) beamSetDrawing(false);
+    if (m_BeamDrawingActive && SDL_GetTicks() - m_BeamDrawingLastFlush >= 35) beamFlushDrawing();
+}
+
+bool Session::beamDrawingHandleEvent(const SDL_Event& event)
+{
+    if (!m_BeamDrawingActive) return false;
+    if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        beamFlushDrawing(); beamSetDrawing(false, false); return false;
+    }
+    if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP || event.type == SDL_TEXTINPUT) {
+        m_BeamOverlayInput.remember(event);
+        if (event.type == SDL_KEYDOWN && !event.key.repeat && event.key.keysym.scancode == SDL_SCANCODE_B &&
+            (event.key.keysym.mod & KMOD_CTRL) && (event.key.keysym.mod & KMOD_ALT) && (event.key.keysym.mod & KMOD_SHIFT)) {
+            m_BeamDrawingPressed = false; beamFlushDrawing(); beamShowBar(true); return true;
+        }
+        if (event.type == SDL_KEYDOWN && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+            beamFlushDrawing(); beamSetDrawing(false);
+        }
+        return true;
+    }
+    auto point = [&](int x, int y, bool force) {
+        const auto now = SDL_GetTicks();
+        if (!force && now - m_BeamDrawingLastSample < 16) return;
+        int w, h; SDL_GetWindowSize(m_Window, &w, &h);
+        int mw = m_StreamConfig.width, mh = m_StreamConfig.height;
+        for (const auto &display : beamDisplays()) if (display.id == m_BeamDisplayAppId && display.beamWidth > 0 && display.beamHeight > 0) {
+            mw = display.beamWidth; mh = display.beamHeight; break;
+        }
+        const auto normalized = BeamDrawingGeometry::normalize(x,y,w,h,m_StreamConfig.width,m_StreamConfig.height,mw,mh,m_BeamStretch);
+        if (!normalized) {
+            m_BeamDrawingPressed = false; beamFlushDrawing(); return;
+        }
+        const QPoint p(normalized->x, normalized->y);
+        if (!m_BeamDrawingPoints.isEmpty() && m_BeamDrawingPoints.last() == p) return;
+        m_BeamDrawingPoints.append(p); m_BeamDrawingLastSample = now;
+        if (++m_BeamDrawingPointCount >= 480) {
+            beamFlushDrawing(); m_BeamDrawingStroke = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            m_BeamDrawingPointCount = 1; m_BeamDrawingPoints.append(p);
+        } else if (m_BeamDrawingPoints.size() >= 32) beamFlushDrawing();
+    };
+    if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
+        if (event.button.which != SDL_TOUCH_MOUSEID && event.button.button == SDL_BUTTON_LEFT) {
+            if (event.type == SDL_MOUSEBUTTONDOWN) {
+                m_BeamDrawingStroke = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                m_BeamDrawingPointCount = 0; m_BeamDrawingPressed = true;
+                point(event.button.x, event.button.y, true);
+            } else {
+                if (m_BeamDrawingPressed) point(event.button.x, event.button.y, true);
+                m_BeamDrawingPressed = false; beamFlushDrawing();
+            }
+        }
+        return true;
+    }
+    if (event.type == SDL_MOUSEMOTION) {
+        if (m_BeamDrawingPressed && !(event.motion.state & SDL_BUTTON_LMASK)) {
+            m_BeamDrawingPressed = false; beamFlushDrawing();
+        }
+        if (m_BeamDrawingPressed && event.motion.which != SDL_TOUCH_MOUSEID) point(event.motion.x, event.motion.y, false);
+        return true;
+    }
+    if (event.type == SDL_FINGERDOWN) m_BeamOverlayInput.remember(event);
+    return event.type == SDL_MOUSEWHEEL || event.type == SDL_FINGERDOWN || event.type == SDL_FINGERMOTION || event.type == SDL_FINGERUP;
+}
+
 void Session::setBeamViewOnly(bool viewOnly)
 {
     m_BeamViewOnly = viewOnly || !m_BeamPipToken.isEmpty();
@@ -1136,6 +1251,8 @@ private:
 
 void Session::beamStartDisplaySwitch(int appId, const QString& label)
 {
+    beamSetDrawing(false);
+    m_BeamDrawing.reset();
 
     // The virtual screen streams at its own size and refresh rate: going to or from it
     // starts the stream again in this window. Between ordinary screens the capture just
@@ -1315,6 +1432,18 @@ void Session::beamRenderBar(bool force)
         sub.last().shortcut = "Ctrl+Alt+Shift+S";
         sub.append(make(BeamBar::ActionSaveDiagnostics, "Сохранить отчёт", BeamBar::IconStats));
     }
+    if (m_BeamMenu == BeamMenu::Drawing) {
+        sub.append(make(BeamBar::ActionDrawingToggle, m_BeamDrawingActive ? "Закончить рисование" : "Рисовать", BeamBar::IconPen));
+        sub.last().active = m_BeamDrawingActive;
+        sub.append(make(BeamBar::ActionDrawingYellow, "Жёлтый", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xffca28;
+        sub.append(make(BeamBar::ActionDrawingRed, "Красный", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xff5252;
+        sub.append(make(BeamBar::ActionDrawingBlue, "Синий", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0x40c4ff;
+        sub.append(make(BeamBar::ActionDrawingGreen, "Зелёный", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0x69f0ae;
+        sub.append(make(BeamBar::ActionDrawingClear, "Очистить мои рисунки", BeamBar::IconClose));
+        sub.append(make(BeamBar::ActionDrawingWidth, QString("Толщина: %1 пикс.").arg(m_BeamDrawingWidth), BeamBar::IconPen));
+        sub.append(make(BeamBar::ActionDrawingInfo, QString("Исчезают через %1 с · настраивается на сервере").arg(m_Computer->beamDrawingSeconds), BeamBar::IconStats));
+        sub.last().enabled = false;
+    }
     if (m_BeamMenu == BeamMenu::Displays || m_BeamMenu == BeamMenu::Windows || m_BeamMenu == BeamMenu::Pip) {
         const bool pip = m_BeamMenu == BeamMenu::Pip;
         if (m_BeamMenu == BeamMenu::Windows) sub.append(make(BeamBar::ActionMenuBack, "Экраны", BeamBar::IconBack));
@@ -1354,7 +1483,7 @@ void Session::beamRenderBar(bool force)
     const SDL_Point launcher = m_BeamOverlayDrag.position;
     // Hovering a row opens its side panel only where the largest one fits beside the menu.
     m_BeamBarHoverOpens = BeamBar::sidePanelFits(scale, windowWidth, windowHeight, launcher, buttonSize,
-                                                 SDL_max(3, (int)displays.size() + 2));
+                                                 SDL_max(beamDrawingAllowed() ? 9 : 3, (int)displays.size() + 2));
     const bool side = !sub.isEmpty() &&
         BeamBar::sidePanelFits(scale, windowWidth, windowHeight, launcher, buttonSize, sub.size());
 
@@ -1390,6 +1519,11 @@ void Session::beamRenderBar(bool force)
         buttons.append(make(BeamBar::ActionDiagnosticsMenu, "Диагностика", BeamBar::IconStats));
         buttons.last().submenu = true;
         buttons.last().open = side && m_BeamMenu == BeamMenu::Diagnostics;
+        if (beamDrawingAllowed()) {
+            buttons.append(make(BeamBar::ActionDrawingMenu, "Рисование · экспериментально", BeamBar::IconPen));
+            buttons.last().active = m_BeamDrawingActive;
+            buttons.last().submenu = true; buttons.last().open = side && m_BeamMenu == BeamMenu::Drawing;
+        }
         buttons.append(make(BeamBar::ActionDisconnect, "Отключиться", BeamBar::IconDisconnect));
         buttons.last().danger = true; buttons.last().separator = true;
         for (auto row : sub) { row.panel = 1; buttons.append(row); }
@@ -1431,6 +1565,7 @@ void Session::beamHoverSubmenu(int index)
             if (row.action == BeamBar::ActionDisplaysMenu) m_BeamMenu = BeamMenu::Displays;
             else if (row.action == BeamBar::ActionPipMenu) m_BeamMenu = BeamMenu::Pip;
             else if (row.action == BeamBar::ActionDiagnosticsMenu) m_BeamMenu = BeamMenu::Diagnostics;
+            else if (row.action == BeamBar::ActionDrawingMenu) m_BeamMenu = BeamMenu::Drawing;
         }
     }
     beamRenderBar(); // also redraws the hover highlight
@@ -1449,6 +1584,22 @@ void Session::beamBarActivate(int index)
     case BeamBar::ActionWindowMenu: m_BeamMenu = BeamMenu::Windows; break;
     case BeamBar::ActionPipMenu: m_BeamMenu = BeamMenu::Pip; break;
     case BeamBar::ActionDiagnosticsMenu: m_BeamMenu = BeamMenu::Diagnostics; break;
+    case BeamBar::ActionDrawingMenu: m_BeamMenu = BeamMenu::Drawing; break;
+    case BeamBar::ActionDrawingToggle:
+        beamSetDrawing(!m_BeamDrawingActive); beamHideBar(false); beamRenderBar(true); return;
+    case BeamBar::ActionDrawingClear:
+        if (beamDrawingAllowed()) {
+            if (!m_BeamDrawing) { m_BeamDrawing.reset(new BeamDrawing(m_Computer, m_BeamChannel)); m_BeamDrawing->start(); }
+            m_BeamDrawing->enqueue(QJsonObject {{"clear", true}}); m_BeamDrawingPoints.clear(); m_BeamDrawingPressed = false;
+        }
+        beamRenderBar(); return;
+    case BeamBar::ActionDrawingYellow: m_BeamDrawingColor = 0xffca28; beamRenderBar(); return;
+    case BeamBar::ActionDrawingRed: m_BeamDrawingColor = 0xff5252; beamRenderBar(); return;
+    case BeamBar::ActionDrawingBlue: m_BeamDrawingColor = 0x40c4ff; beamRenderBar(); return;
+    case BeamBar::ActionDrawingGreen: m_BeamDrawingColor = 0x69f0ae; beamRenderBar(); return;
+    case BeamBar::ActionDrawingWidth:
+        m_BeamDrawingWidth = m_BeamDrawingWidth == 2 ? 4 : m_BeamDrawingWidth == 4 ? 8 : 2;
+        beamRenderBar(); return;
     case BeamBar::ActionSaveDiagnostics:
         beamShowMessage(m_BeamDiagnostics.save("manual") ? QString("Отчёт сохраняется: %1").arg(BeamDiagnosticReport::directory()) : QString("Отчёт пока недоступен. Попробуйте через несколько секунд"), 7000);
         beamHideBar(); return;
@@ -1757,7 +1908,8 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
                 const bool windows = m_BeamMenu == BeamMenu::Windows;
                 const int parent = windows ? BeamBar::ActionWindowMenu
                     : m_BeamMenu == BeamMenu::Pip ? BeamBar::ActionPipMenu
-                    : m_BeamMenu == BeamMenu::Diagnostics ? BeamBar::ActionDiagnosticsMenu : BeamBar::ActionDisplaysMenu;
+                    : m_BeamMenu == BeamMenu::Diagnostics ? BeamBar::ActionDiagnosticsMenu
+                    : m_BeamMenu == BeamMenu::Drawing ? BeamBar::ActionDrawingMenu : BeamBar::ActionDisplaysMenu;
                 m_BeamMenu = windows ? BeamMenu::Displays : BeamMenu::Root;
                 m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
                 m_BeamBarFocusAction = windows ? BeamBarFocusSide : parent;
@@ -1848,6 +2000,7 @@ Session::~Session()
 
 bool Session::initialize(QQuickWindow* qtWindow)
 {
+    m_BeamDesktopProfile = m_Preferences->getBeamMode() == StreamingPreferences::BM_WORK;
     QElapsedTimer preparationTimer;
     preparationTimer.start();
     m_QtWindow = qtWindow;
@@ -2922,6 +3075,7 @@ bool Session::startConnectionAsync()
         NvHTTP http(m_Computer);
         http.setBeamChannel(m_BeamChannel);
         http.setBeamParentChannel(m_BeamParentChannel);
+        http.setBeamWorkMode(m_BeamDesktopProfile && !m_BeamAuxiliaryWindow);
         http.startApp(m_Computer->isBeamServer || m_Computer->currentGameId == 0 ? "launch" : "resume",
                       m_Computer->isNvidiaServerSoftware,
                       m_App.id, &m_StreamConfig,
@@ -3334,6 +3488,7 @@ void Session::exec()
         m_BeamDiagnostics.eventStarted(SDL_GetTicks());
         beamPollClipboard();
         beamPollPip();
+        beamPollDrawing();
         m_BeamDiagnostics.eventFinished(SDL_GetTicks());
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
@@ -3395,7 +3550,7 @@ void Session::exec()
         }
 
         // Beam: the screen switcher owns local mouse, keyboard and touch gestures while it is open
-        if ((m_BeamPip && m_BeamPip->handleEvent(event)) || beamBarHandleEvent(event)) {
+        if ((m_BeamPip && m_BeamPip->handleEvent(event)) || beamBarHandleEvent(event) || beamDrawingHandleEvent(event)) {
             continue;
         }
 
@@ -3799,6 +3954,8 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    beamSetDrawing(false, false);
+    m_BeamDrawing.reset();
     m_BeamNetwork->stop();
     // Close only our embedded helper before destroying its native parent window.
     m_BeamPip.reset();

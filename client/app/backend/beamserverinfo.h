@@ -19,7 +19,8 @@ public:
             QStringLiteral("currentgame"), QStringLiteral("appversion"), QStringLiteral("GfeVersion"),
             QStringLiteral("gputype"), QStringLiteral("BeamServer"), QStringLiteral("BeamUser"),
             QStringLiteral("BeamControl"), QStringLiteral("BeamGamepad"), QStringLiteral("BeamIndependentDisplays"),
-            QStringLiteral("BeamPreviewSupported"), QStringLiteral("BeamActiveSessions")
+            QStringLiteral("BeamPreviewSupported"), QStringLiteral("BeamActiveSessions"),
+            QStringLiteral("BeamDrawingSupported"), QStringLiteral("BeamDrawing"), QStringLiteral("BeamDrawingSeconds")
         };
         m_Values.reserve(fields.size());
         QXmlStreamReader reader(xml);

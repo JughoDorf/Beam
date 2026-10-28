@@ -41,6 +41,7 @@ namespace rtsp_stream {
     bool beam_moonlight = false;
     std::string beam_channel;
     bool beam_auxiliary = false;  ///< Validated additional window of an active authenticated session.
+    bool beam_work_mode = false; ///< Negotiated desktop profile; required for experimental drawing.
     std::shared_ptr<beam::screens::capture_target_t> beam_target;
     std::string unique_id;
     crypto::PERM perm;

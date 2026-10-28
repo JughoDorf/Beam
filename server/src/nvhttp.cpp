@@ -53,6 +53,7 @@
 #include "src/beam/users.h"
 #include "src/beam/access.h"
 #include "src/beam/preview.h"
+#include "src/beam/drawing.h"
 #include "src/beam/connections.h"
 #include "src/beam/encoder_warmup.h"
 
@@ -1379,6 +1380,12 @@ namespace nvhttp {
       }
       tree.put("root.BeamControl", !!(named_cert_p->perm & beam::access::desktop_inputs) ? 1 : 0);
       tree.put("root.BeamGamepad", !!(named_cert_p->perm & PERM::input_controller) ? 1 : 0);
+#ifdef _WIN32
+      const auto drawing_user = beam::users::find(named_cert_p->beam_user);
+      tree.put("root.BeamDrawingSupported", 1);
+      tree.put("root.BeamDrawing", drawing_user && drawing_user->enabled && drawing_user->drawing ? 1 : 0);
+      tree.put("root.BeamDrawingSeconds", drawing_user ? drawing_user->drawing_seconds : 5);
+#endif
 
     #ifdef _WIN32
       tree.put("root.VirtualDisplayCapable", true);
@@ -1966,6 +1973,7 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, is_input_only, args, named_cert_p);
+    launch_session->beam_work_mode = get_arg(args, "beamwork", "0") == "1";
 
     if (beam_ctx) {
       // Beam: viewing blocks desktop input/clipboard; the independent gamepad grant remains.
@@ -2389,6 +2397,92 @@ namespace nvhttp {
     // Keep this authenticated connection alive; telemetry must not force a TLS handshake each second.
   }
 
+  /** Monitor enumeration is expensive. Cache only geometry briefly, never grants. */
+  std::optional<beam::displays::display_t> beam_drawing_display(const std::string &owner, const std::string &capture) {
+    using clock = std::chrono::steady_clock;
+    struct entry_t { std::string capture; std::optional<beam::displays::display_t> display; clock::time_point expires; };
+    static std::mutex mutex;
+    static std::map<std::string, entry_t> entries;
+    const auto now = clock::now();
+    {
+      std::lock_guard lock(mutex);
+      const auto found = entries.find(owner);
+      if (found != entries.end() && found->second.capture == capture && found->second.expires > now) return found->second.display;
+    }
+    const auto display = beam::displays::find_capture(capture);
+    {
+      std::lock_guard lock(mutex);
+      if (entries.size() >= 64) std::erase_if(entries, [&](const auto &value) { return value.second.expires <= now; });
+      if (entries.size() < 64 || entries.contains(owner)) entries[owner] = {capture, display, now + 500ms};
+    }
+    return display;
+  }
+
+  /** Authenticated annotations never pass through the input injection path. */
+  void beam_drawing(resp_https_t response, req_https_t request) {
+#ifndef _WIN32
+    beam_reply(response, 501, "Рисование поддерживается сервером Windows"); return;
+#else
+    if (request->query_string.size() > 512) { beam_reply(response, 400); return; }
+    const auto cert = get_verified_cert(request);
+    const auto user = beam::users::find(cert->beam_user);
+    if (!user || !user->enabled || !user->drawing) { beam_reply(response, 403, "Рисование не разрешено"); return; }
+    const auto args = request->parse_query_string();
+    const auto channel = get_arg(args, "beamchannel", "");
+    std::shared_ptr<stream::session_t> session;
+    for (const auto &candidate : rtsp_stream::find_sessions(cert->uuid)) {
+      if (!stream::session::channel_match(*candidate, channel)) continue;
+      if (session) { beam_reply(response, 409); return; }
+      session = candidate;
+    }
+    if (!session || !stream::session::drawing_allowed(*session)) { beam_reply(response, 409, "Рисование доступно только в рабочем режиме активного сеанса"); return; }
+    const auto state = stream::session::network_state(*session);
+    if (!state) { beam_reply(response, 409); return; }
+    if (request->method == "GET") {
+      pt::ptree tree; tree.put("root.<xmlattr>.status_code", 200);
+      tree.put("root.drawing_epoch", state->epoch); tree.put("root.drawing_seconds", user->drawing_seconds);
+      std::ostringstream data; pt::write_xml(data, tree); response->write(data.str()); return;
+    }
+    try {
+      const auto body = request->content.string();
+      if (body.size() > 8192) { beam_reply(response, 413); return; }
+      const auto json = nlohmann::json::parse(body);
+      if (json.value("epoch", "") != state->epoch) { beam_reply(response, 409, "Сеанс изменился"); return; }
+      beam::drawing::command_t command;
+      command.owner = cert->uuid + "|" + channel + "|" + state->epoch;
+      command.clear = json.value("clear", false);
+      if (!command.clear) {
+        const auto target = stream::session::capture_target(*session);
+        const auto name = target ? target->active() : video::beam_current_display();
+        const auto display = beam_drawing_display(command.owner, name);
+        if (!display || !beam::displays::allowed(*user, *display) || json.value("appid", 0) != display->app_id) {
+          beam_reply(response, 409, "Выбранный экран изменился"); return;
+        }
+        command.display = display->id; command.x = display->x; command.y = display->y;
+        command.width = display->width; command.height = display->height; command.seconds = user->drawing_seconds;
+        command.stroke = json.at("stroke").get<std::string>();
+        const auto color = json.at("color").get<int64_t>();
+        if (color < 0 || color > 0xffffff) { beam_reply(response, 400); return; }
+        command.color = uint32_t(color);
+        command.thickness = json.value("size", 4);
+        const auto &points = json.at("points");
+        if (!points.is_array() || points.empty() || points.size() > 32) { beam_reply(response, 400); return; }
+        for (const auto &point : points) {
+          if (!point.is_array() || point.size() != 2 || !point[0].is_number_integer() || !point[1].is_number_integer()) {
+            beam_reply(response, 400); return;
+          }
+          command.points.push_back({point[0].get<int>(), point[1].get<int>()});
+        }
+      }
+      if (!beam::drawing::valid(command)) { beam_reply(response, 400); return; }
+      if (!beam::drawing::submit(std::move(command))) { beam_reply(response, 429, "Рисование временно недоступно"); return; }
+      pt::ptree reply; reply.put("root.<xmlattr>.status_code", 200);
+      std::ostringstream data; pt::write_xml(data, reply); response->write(data.str());
+      // This worker keeps one mTLS connection; never handshake per pointer batch.
+    } catch (const std::exception &) { beam_reply(response, 400, "Некорректный рисунок"); }
+#endif
+  }
+
   void beam_mode(resp_https_t response, req_https_t request) {
     print_req<SunshineHTTPS>(request);
 
@@ -2717,6 +2811,8 @@ namespace nvhttp {
     https_server.resource["^/beam/switch$"]["GET"] = beam_paired_only(beam_switch);
     https_server.resource["^/beam/mode$"]["GET"] = beam_paired_only(beam_mode);
     https_server.resource["^/beam/network$"]["GET"] = beam_paired_only(beam_network);
+    https_server.resource["^/beam/drawing$"]["GET"] = beam_paired_only(beam_drawing);
+    https_server.resource["^/beam/drawing$"]["POST"] = beam_paired_only(beam_drawing);
     https_server.resource["^/beam/logout$"]["GET"] = beam_paired_only(beam_logout);
     https_server.resource["^/beam/preview$"]["GET"] = beam_paired_only(beam_preview);
 

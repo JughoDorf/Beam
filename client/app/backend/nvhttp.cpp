@@ -249,6 +249,7 @@ NvHTTP::startApp(QString verb,
                                    "&gcmap="+QString::number(gamepadMask)+
                                    "&gcpersist="+QString::number(persistGameControllersOnDisconnect ? 1 : 0)+
                                    (viewOnly ? "&beamview=1" : "")+
+                                   (m_BeamWorkMode ? "&beamwork=1" : "")+
                                    (blockGamepad ? "&beamgamepad=0" : "")+
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
@@ -278,6 +279,14 @@ QString NvHTTP::beamNetworkFeedback(const QString& query)
 {
     const auto response = openConnectionToString(m_BaseUrlHttps, "beam/network", query, 2000, NVLL_NONE);
     if (response.size() > 4096) throw GfeHttpResponseException(400, "Invalid network feedback");
+    verifyResponseStatus(response);
+    return response;
+}
+
+QString NvHTTP::beamDrawing(const QByteArray* body)
+{
+    const auto response = openConnectionToString(m_BaseUrlHttps, "beam/drawing", QString(), 1500, NVLL_NONE, body);
+    if (response.size() > 4096) throw GfeHttpResponseException(400, "Invalid drawing response");
     verifyResponseStatus(response);
     return response;
 }
@@ -661,7 +670,7 @@ NvHTTP::openConnection(QUrl baseUrl,
     // which tears down the NAM's global thread each time. We must not keep persistent connections
     // or GFE will puke.
     // Only the new Beam feedback worker keeps a connection; legacy GFE requests retain their policy.
-    request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, command == "beam/network" ? 30 : 0);
+    request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, command == "beam/network" || command == "beam/drawing" ? 30 : 0);
 #endif
 
     auto sslErrorsConnection = connect(m_Nam, &QNetworkAccessManager::sslErrors, this, &NvHTTP::handleSslErrors);
@@ -704,7 +713,7 @@ NvHTTP::openConnection(QUrl baseUrl,
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
     // If we couldn't use fine-grained connection idle timeouts, kill them all now
-    if (command != "beam/network") m_Nam->clearAccessCache();
+    if (command != "beam/network" && command != "beam/drawing") m_Nam->clearAccessCache();
 #endif
     disconnect(sslErrorsConnection);
 

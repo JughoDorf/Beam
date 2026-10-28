@@ -55,6 +55,7 @@ namespace stream {
     std::shared_ptr<session_t> alloc(config_t &config, rtsp_stream::launch_session_t &launch_session);
     std::string uuid(const session_t& session);
     bool channel_match(const session_t &session, std::string_view channel);
+    bool drawing_allowed(const session_t &session);
     std::shared_ptr<beam::screens::capture_target_t> capture_target(const session_t &session);
     bool uuid_match(const session_t& session, const std::string_view& uuid);
     /** @brief Read the effective rights of this stream, including the client's view-only choice. */

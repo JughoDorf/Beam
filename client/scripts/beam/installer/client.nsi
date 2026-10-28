@@ -6,7 +6,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 RequestExecutionLevel admin
 !ifndef VERSION
-  !define VERSION "2.3.2"
+  !define VERSION "2.3.3"
 !endif
 !ifndef STAGE
   !error "STAGE is required"

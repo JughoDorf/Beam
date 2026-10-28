@@ -142,6 +142,9 @@ void drawIcon(QPainter& p, int icon, const QRectF& box, const QColor& color, flo
         p.drawPolyline(QPolygonF({{13, 4}, {5, 4}, {5, 20}, {13, 20}}));
         p.drawLine(QPointF(10, 12), QPointF(21, 12)); arrowHead({21, 12}, {17, 8}, {17, 16});
         break;
+    case BeamBar::IconPen:
+        p.drawPolygon(QPolygonF({{5, 15}, {15, 5}, {19, 9}, {9, 19}, {4, 20}}));
+        p.drawLine(QPointF(13, 7), QPointF(17, 11)); break;
     case BeamBar::IconBack:
         p.drawPolyline(QPolygonF({{15, 5}, {8, 12}, {15, 19}})); break;
     default: break;

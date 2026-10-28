@@ -193,6 +193,7 @@ public:
     void
     beamSwitchDisplay(int appId);
     void setBeamChannel(const QString& channel) { m_BeamChannel = channel; }
+    void setBeamWorkMode(bool work) { m_BeamWorkMode = work; }
     void setBeamParentChannel(const QString& channel) { m_BeamParentChannel = channel; }
     void setCancelableRequests(bool enabled) { m_CancelableRequests = enabled; }
 
@@ -216,6 +217,7 @@ public:
     // Small preview from an authenticated server; an empty result means capture is paused.
     QByteArray beamGetPreview(int appId);
     QString beamNetworkFeedback(const QString& query);
+    QString beamDrawing(const QByteArray* body = nullptr);
 
     QVector<NvApp>
     getAppList();
@@ -248,6 +250,7 @@ private:
     bool m_TrustOnFirstUse = false;
     bool m_CancelableRequests = false;
     QString m_BeamChannel;
+    bool m_BeamWorkMode = false;
     QString m_BeamParentChannel;
     QSslCertificate m_LastPeerCert;
 };

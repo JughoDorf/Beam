@@ -33,3 +33,9 @@ Four compact system-theme cases also verify fresh/unset and stored automatic
 mode in both system appearances. They exercise live OS changes, fixed manual
 themes, switching back to automatic, selected-state labels and reload persistence.
 These cases write `theme-auto-results.json` without adding screenshots.
+
+`node tests/web/drawing.cjs <built-web-root> <output-dir>` checks the experimental
+drawing grant editor with a synthetic API in four themes at two widths. It covers
+viewers without either input grant, custom/preset lifetimes, save payloads,
+new-admin defaults, explicit opt-out, and other new users remaining unprivileged.
+It does not start Beam or write real accounts. Playwright must be available.

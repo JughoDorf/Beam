@@ -424,6 +424,7 @@ namespace stream {
     bool beam_moonlight = false;
     std::string beam_channel;
     bool beam_auxiliary = false;
+    bool beam_work_mode = false;
     bool beam_gamepad_blocked = false;
     bool beam_notification_silent = false;
     std::atomic<crypto::PERM> permission {crypto::PERM::_no};  ///< Effective session rights shared with HTTP handlers.
@@ -2295,6 +2296,11 @@ namespace stream {
       return session.config.monitor.beam_network;
     }
 
+    bool drawing_allowed(const session_t &session) {
+      return session.beam_work_mode && !session.beam_auxiliary &&
+             session.state.load(std::memory_order_relaxed) == state_e::RUNNING;
+    }
+
     std::shared_ptr<session_t> alloc(config_t &config, rtsp_stream::launch_session_t &launch_session) {
       auto session = std::make_shared<session_t>();
 
@@ -2309,6 +2315,7 @@ namespace stream {
       session->beam_moonlight = launch_session.beam_moonlight;
       session->beam_channel = launch_session.beam_channel;
       session->beam_auxiliary = launch_session.beam_auxiliary;
+      session->beam_work_mode = launch_session.beam_work_mode;
       session->beam_gamepad_blocked = launch_session.beam_gamepad_blocked;
       if (const auto user = beam::users::find(session->beam_user)) session->beam_notification_silent = user->silent;
       session->beam_view_only.store(launch_session.beam_view_only);

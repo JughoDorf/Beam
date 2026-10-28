@@ -1,0 +1,24 @@
+#include "src/beam/drawing.h"
+#include <cassert>
+#include <iostream>
+
+int main() {
+  using namespace beam::drawing;
+  command_t c; c.owner = "paired-device|session|epoch"; c.stroke = "one"; c.display = "monitor";
+  c.width = 1920; c.height = 1080; c.points = {{0, 0}, {10000, 10000}};
+  assert(valid(c));
+  auto bad = c; bad.owner.clear(); assert(!valid(bad));
+  bad = c; bad.width = -1; assert(!valid(bad));
+  bad = c; bad.width = bad.height = 16000; assert(!valid(bad));
+  bad = c; bad.points[0].x = -1; assert(!valid(bad));
+  bad = c; bad.points[0].y = 10001; assert(!valid(bad));
+  bad = c; bad.points.resize(33); assert(!valid(bad));
+  bad = c; bad.seconds = 0; assert(!valid(bad));
+  bad = c; bad.seconds = 61; assert(!valid(bad));
+  bad = c; bad.color = 0x1000000; assert(!valid(bad));
+  bad = c; bad.thickness = 0; assert(!valid(bad));
+  bad = c; bad.thickness = 13; assert(!valid(bad));
+  bad = c; bad.stroke.resize(65); assert(!valid(bad));
+  c.clear = true; assert(!valid(c)); c.points.clear(); assert(valid(c));
+  std::cout << "PASS: bounded drawing commands, coordinates, lifetimes, colors and owner clearing\n";
+}

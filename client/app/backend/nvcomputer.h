@@ -108,6 +108,8 @@ public:
     QString beamPreview;  // In-memory data URI only, never serialized or written to disk.
     int beamPreviewAppId = 0;
     bool beamGamepad = true; // Independent server grant, refreshed from authenticated serverinfo.
+    bool beamDrawing = false; // Runtime-only experimental annotation grant, never an input grant.
+    int beamDrawingSeconds = 5;
     bool beamControl; // Beam: the logged-in user may control, not just view
 
     // Persisted traits

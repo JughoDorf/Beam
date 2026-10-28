@@ -201,6 +201,7 @@ SOURCES += \
     streaming/beamdiagnosticreport.cpp \
     streaming/beamnetworkfeedback.cpp \
     streaming/beambar.cpp \
+    streaming/beamdrawing.cpp \
     streaming/pipwindow.cpp \
     streaming/beamdecodercachestore.cpp \
     streaming/audio/audio.cpp \
@@ -248,6 +249,8 @@ HEADERS += \
     streaming/beamdiagnosticreport.h \
     streaming/beamnetworkfeedback.h \
     streaming/beambar.h \
+    streaming/beamdrawing.h \
+    streaming/beamdrawinggeometry.h \
     streaming/pipwindow.h \
     streaming/beamdecodercache.h \
     streaming/beamdecodercachestore.h \

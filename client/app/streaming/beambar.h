@@ -23,7 +23,7 @@ public:
     {
         IconNone, IconHide, IconShow, IconFullscreen, IconWindowed, IconSound, IconSoundOff,
         IconScreens, IconScreen, IconVirtualScreen, IconPip, IconSwap, IconDetach, IconClose,
-        IconWindow, IconControl, IconViewOnly, IconStats, IconDisconnect, IconBack,
+        IconWindow, IconControl, IconViewOnly, IconStats, IconDisconnect, IconBack, IconPen,
     };
 
     struct Button
@@ -66,6 +66,15 @@ public:
         ActionSwapPip = -19,
         ActionDiagnosticsMenu = -20,
         ActionSaveDiagnostics = -21,
+        ActionDrawingMenu = -22,
+        ActionDrawingToggle = -23,
+        ActionDrawingClear = -24,
+        ActionDrawingInfo = -25,
+        ActionDrawingYellow = -26,
+        ActionDrawingRed = -27,
+        ActionDrawingBlue = -28,
+        ActionDrawingGreen = -29,
+        ActionDrawingWidth = -30,
     };
 
     BeamBar();

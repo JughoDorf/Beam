@@ -83,6 +83,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/nvhttp.h"
         "${CMAKE_SOURCE_DIR}/src/beam/displays.cpp"
         "${CMAKE_SOURCE_DIR}/src/beam/preview.cpp"
+        "${CMAKE_SOURCE_DIR}/src/beam/drawing.cpp"
+        "${CMAKE_SOURCE_DIR}/src/beam/drawing.h"
         "${CMAKE_SOURCE_DIR}/src/beam/displays.h"
         "${CMAKE_SOURCE_DIR}/src/beam/users.cpp"
         "${CMAKE_SOURCE_DIR}/src/beam/users.h"
