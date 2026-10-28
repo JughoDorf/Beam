@@ -57,6 +57,18 @@ onMounted(() => {
           {{ $t('navbar.theme_random') }}
         </button>
       </li>
+      <!-- Neo-Swiss -->
+      <li class="theme-menu-group theme-menu-swiss">
+        <h6 class="dropdown-header">{{ $t('navbar.theme_group_swiss') }}</h6>
+        <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="swiss-light" aria-pressed="false" :aria-label="$t('navbar.theme_group_swiss') + ': ' + $t('navbar.theme_swiss_light')">
+          <Sun :size="18" class="theme-icon icon"></Sun>
+          {{ $t('navbar.theme_swiss_light') }}
+        </button>
+        <button type="button" class="dropdown-item d-flex align-items-center" data-bs-theme-value="swiss-dark" aria-pressed="false" :aria-label="$t('navbar.theme_group_swiss') + ': ' + $t('navbar.theme_swiss_dark')">
+          <Moon :size="18" class="theme-icon icon"></Moon>
+          {{ $t('navbar.theme_swiss_dark') }}
+        </button>
+      </li>
       <!-- Dark Themes -->
       <li class="theme-menu-group">
         <h6 class="dropdown-header">{{ $t('navbar.theme_group_dark') }}</h6>

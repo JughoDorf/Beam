@@ -21,6 +21,7 @@ const darkThemes = new Set([
     'nord',
     'rose-pine',
     'slate',
+    'swiss-dark',
 ])
 
 const setTheme = theme => {
@@ -73,7 +74,8 @@ export const showActiveTheme = (theme, focus = false) => {
     const clonedIcon = btnIcon.cloneNode(true)
     activeThemeIcon.parentNode.replaceChild(clonedIcon, activeThemeIcon)
 
-    const themeSwitcherLabel = `${themeSwitcherText.textContent} (${btnToActive.textContent.trim()})`
+    const choiceLabel = btnToActive.getAttribute('aria-label') || btnToActive.textContent.trim()
+    const themeSwitcherLabel = `${themeSwitcherText.textContent} (${choiceLabel})`
     themeSwitcher.setAttribute('aria-label', themeSwitcherLabel)
 
     if (focus) {

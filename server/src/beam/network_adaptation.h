@@ -14,7 +14,7 @@
 #include "network_cadence.h"
 
 namespace beam::network {
-  inline constexpr int PolicyRevision = 10;
+  inline constexpr int PolicyRevision = 11;
   struct sample_t {
     int rtt_ms = 0;
     int received_frames = 0;
@@ -74,8 +74,12 @@ namespace beam::network {
       if (!blackout && (now_ms - start_ < 4000 || now_ms < warm_until_)) return current_;
       const bool inflated = base_rtt_ > 0 && s.rtt_ms > base_rtt_ + std::max(15, base_rtt_ / 2);
       const bool slow_decode = s.decode_us > 1000000 / fps_ + 2000;
+      // Moonlight's warning covers a longer window and may remain latched after
+      // the loss has ended. It cannot override fresh loss-free frame counts or
+      // turn an RTT-only reduction into a cut below the RTT quality safeguard.
+      const bool warned_loss = s.poor && s.lost_frames > 0 && !slow_decode;
       // A slow decoder, high geographical RTT or a single jitter spike is not congestion.
-      const bool bad = loss || (s.poor && !slow_decode) || inflated;
+      const bool bad = loss || warned_loss || inflated;
       if (bad) {
         good_ = probe_good_ = 0; ++bad_;
         // An upward probe has not earned its extra bandwidth yet. A confirmed
@@ -84,7 +88,7 @@ namespace beam::network {
         const bool failed_probe = probing_ && (severe_loss || bad_ >= 2);
         if ((severe_loss || bad_ >= 2) && (failed_probe || !changed_ || now_ms - last_change_ >= (blackout ? 1000u : 4000u))) {
           // RTT alone is deliberately limited: a different route can have a higher base RTT.
-          const int minimum = (loss || s.poor) ? floor_ : std::max(floor_, ceiling_ * 65 / 100);
+          const int minimum = (loss || warned_loss) ? floor_ : std::max(floor_, ceiling_ * 65 / 100);
           // Near-total frame loss cannot wait through several four-second
           // steps. Only this corroborated blackout uses the faster backoff;
           // ordinary loss, RTT jitter and healthy image quality are unchanged.

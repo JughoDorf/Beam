@@ -7,6 +7,8 @@ for (const [saved, darkSystem, expectedTheme, expectedBootstrap] of [
   ['light', true, 'light', 'light'],
   ['dracula', false, 'dracula', 'dark'],
   ['ocean', true, 'ocean', 'light'],
+  ['swiss-light', true, 'swiss-light', 'light'],
+  ['swiss-dark', false, 'swiss-dark', 'dark'],
   ['auto', true, 'dark', 'dark'],
   [null, false, 'light', 'light'],
 ]) {

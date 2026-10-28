@@ -25,7 +25,7 @@ const fixtures={
 };
 const writes=[];
 const logRequests=[];
-const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.woff2':'font/woff2','.woff':'font/woff'};
+const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.woff2':'font/woff2','.woff':'font/woff','.ttf':'font/ttf'};
 const server=http.createServer((req,res)=>{
   const pathname=new URL(req.url,'http://localhost').pathname;
   if(req.method!=='GET') {writes.push(pathname);res.writeHead(405);res.end('Read-only fixture');return;}
@@ -50,9 +50,9 @@ const server=http.createServer((req,res)=>{
   fs.mkdirSync(output,{recursive:true});
   const results=[];
   try {
-    for(const theme of ['light','dark']) {
+    for(const theme of ['light','dark','swiss-light','swiss-dark']) {
       const context=await browser.newContext({reducedMotion:'reduce'});
-      await context.addInitScript(theme=>localStorage.setItem('theme',theme),theme);
+      await context.addInitScript(theme=>{if(!localStorage.getItem('theme'))localStorage.setItem('theme',theme)},theme);
       const page=await context.newPage();
       const errors=[];
       page.on('pageerror',error=>errors.push(error.message));
@@ -62,6 +62,12 @@ const server=http.createServer((req,res)=>{
         for(const name of ['index','screens','users','config','internet','login','troubleshooting']) {
           await page.goto(origin+'/'+(name==='index'?'':name),{waitUntil:'networkidle'});
           await page.waitForFunction(()=>!document.querySelector('[v-cloak]'));
+          if(theme.startsWith('swiss-')) {
+            await page.evaluate(()=>document.fonts.ready);
+            assert.ok(await page.evaluate(()=>document.fonts.check('500 16px "Beam Onest"')),'local Swiss font loaded');
+            assert.match(await page.locator('body').evaluate(e=>getComputedStyle(e).fontFamily),/Beam Onest/);
+            assert.equal(await page.locator('html').getAttribute('data-bs-theme'),theme==='swiss-dark'?'dark':'light');
+          }
           const overflow=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,
             offenders:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1 && getComputedStyle(e).position!=='absolute').slice(0,5).map(e=>e.tagName+'.'+e.className)}));
           assert.ok(overflow.scroll<=width+1,`${theme}/${name}/${width}: horizontal overflow ${JSON.stringify(overflow)}`);
@@ -93,6 +99,7 @@ const server=http.createServer((req,res)=>{
             assert.equal(await log.innerText(),'Recent event\n','304 keeps the rendered log');
           }
           if(name==='index') {
+            if(theme.startsWith('swiss-'))assert.equal(await page.locator('.beam-hero').evaluate(e=>getComputedStyle(e).borderTopLeftRadius),'4px','Swiss hero uses the compact desktop corners');
             await page.mouse.move(1,1);
             const palette=await page.locator('.beam-hero .btn-primary').evaluate(button=>{
               const probe=document.createElement('span');probe.style.background='var(--color-primary)';document.body.append(probe);
@@ -100,17 +107,47 @@ const server=http.createServer((req,res)=>{
             });
             assert.equal(palette.actual,palette.expected,'built page uses the selected theme instead of Bootstrap blue');
             assert.equal(await page.locator('.beam-launch-card').count(),4,'home exposes all four main sections');
-            if(width===360) {
+            {
+              if(width===360)await page.setViewportSize({width,height:520});
+              if(width<1200) {
               await page.getByRole('button',{name:'Открыть меню'}).click();
               await page.locator('#beamNavigation.show').waitFor();
+              }
               const toggle=page.locator('#bd-theme');
               assert.equal(await toggle.evaluate(e=>e.tagName),'BUTTON','theme selector is keyboard-accessible');
               await toggle.focus();
               await page.keyboard.press('Enter');
               await page.locator('.theme-menu.show').waitFor();
               const bounds=await page.locator('.theme-menu').boundingBox();
-              assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1,'theme selector fits a phone');
+              const height=page.viewportSize().height;
+              assert.ok(bounds.x>=0 && bounds.x+bounds.width<=width+1 && bounds.y>=0 && bounds.y+bounds.height<=height+1,'theme selector fits the viewport');
               assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'expanded theme selector does not widen the page');
+              await page.keyboard.press('ArrowDown');
+              assert.equal(await page.evaluate(()=>document.activeElement.dataset.bsThemeValue),'auto','arrow key reaches the first choice');
+              const choices=await page.locator('.theme-menu .dropdown-item').count();
+              for(let index=1;index<choices;index++)await page.keyboard.press('ArrowDown');
+              assert.equal(await page.evaluate(()=>document.activeElement.dataset.bsThemeValue),'monochrome','arrow keys reach the last existing choice');
+              const last=await page.locator('[data-bs-theme-value="monochrome"]').boundingBox();
+              assert.ok(last.y>=bounds.y && last.y+last.height<=bounds.y+bounds.height+1,'last existing theme scrolls into view');
+              if(width===360)await page.screenshot({path:path.join(output,`theme-menu-${theme}-360x520.png`)});
+              await page.keyboard.press('Escape');
+              await page.locator('.theme-menu.show').waitFor({state:'hidden'});
+              assert.ok(await toggle.evaluate(e=>document.activeElement===e),'Escape returns focus to the theme button');
+              for(const choice of ['swiss-light','swiss-dark']) {
+                await toggle.click();
+                await page.locator(`[data-bs-theme-value="${choice}"]`).click();
+                assert.equal(await page.evaluate(()=>localStorage.getItem('theme')),choice);
+                assert.equal(await page.locator(`[data-bs-theme-value="${choice}"]`).getAttribute('aria-pressed'),'true');
+                await page.reload({waitUntil:'networkidle'});
+                assert.equal(await page.locator('html').getAttribute('data-theme'),choice,'new style persists across navigation');
+                assert.match(await page.locator('#bd-theme').getAttribute('aria-label'),/Неошвейцарская/);
+                if(width<1200) {
+                  await page.getByRole('button',{name:'Открыть меню'}).click();
+                  await page.locator('#beamNavigation.show').waitFor();
+                }
+              }
+              await page.setViewportSize({width,height:900});
+              await page.evaluate(value=>localStorage.setItem('theme',value),theme);
             }
           }
           results.push({theme,page:name,width,overflow:overflow.scroll-width});

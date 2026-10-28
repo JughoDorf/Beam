@@ -9,6 +9,36 @@ static void require(bool ok, const char *reason) {
   if (!ok) { std::fprintf(stderr, "FAIL: %s\n", reason); std::exit(1); }
 }
 static sample_t good(int rtt = 10) { return {rtt, 60, 0, 1000, false}; }
+static void latched_warning_cases() {
+  controller_t clean(14000, 60), rtt_only(14000, 60), stale_warning(14000, 60);
+  for (uint64_t t=0;t<=5000;t+=1000) {
+    clean.update(good(),t);rtt_only.update(good(),t);stale_warning.update(good(),t);
+  }
+  // The warning's source window can still cover an earlier outage even though
+  // every frame in these newly acknowledged intervals arrived successfully.
+  for (uint64_t t=6000;t<=9000;t+=1000)
+    require(clean.update({10,60,0,1000,true},t)==14000,
+            "a latched warning cannot lower quality on fresh loss-free frames");
+  for (uint64_t t=6000;t<=29000;t+=1000) {
+    const int expected=rtt_only.update({50,60,0,1000,false},t);
+    require(stale_warning.update({50,60,0,1000,true},t)==expected,
+            "a stale warning cannot bypass the RTT-only quality safeguard");
+  }
+  require(stale_warning.current()>=14000*65/100,"RTT-only congestion keeps its existing quality floor");
+  controller_t after_loss(14000,60);
+  for(uint64_t t=0;t<=5000;t+=1000)after_loss.update(good(),t);
+  const int reduced=after_loss.update({10,40,20,1000,true},6000);
+  require(reduced<14000,"real-loss recovery case starts below the requested bitrate");
+  for(uint64_t t=7000;t<=12000;t+=1000)
+    require(after_loss.update({10,60,0,1000,true},t)==reduced,
+            "an old warning cannot cause another cut after actual loss has stopped");
+  for(uint64_t t=13000;t<=60000;t+=1000)after_loss.update(good(),t);
+  require(after_loss.current()==14000,"quality returns after a loss episode and a lingering warning");
+  controller_t corroborated(14000,120);
+  for(uint64_t t=0;t<=5000;t+=1000)corroborated.update({10,120,0,1000,false},t);
+  for(uint64_t t=6000;t<=7000;t+=1000)corroborated.update({10,119,1,1000,true},t);
+  require(corroborated.current()<14000,"a warning with fresh losses still triggers backoff");
+}
 static void recovery_cases() {
   controller_t restored(14000,60);
   for(uint64_t t=0;t<=7000;t+=1000)restored.update({1,0,60,0,true},t);
@@ -130,6 +160,7 @@ static void cadence_cases() {
   require(gate.ready(20000000000ull,0) && gate.ready(20000000000ull,15),"disable and re-enable clear obsolete deadlines");
 }
 int main() {
+  latched_warning_cases();
   recovery_cases();
   cadence_cases();
   controller_t stable(50000, 60), geographic(50000, 60), jitter(50000, 60), idle(50000, 60), cpu(50000, 60);
