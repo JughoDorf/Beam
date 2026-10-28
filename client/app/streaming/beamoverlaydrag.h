@@ -26,8 +26,8 @@ public:
         points = points < 32.0f ? 32.0f : (points > 64.0f ? 64.0f : points);
         return SDL_max(1, SDL_min((int)std::lround(points * dpi), shortSide / 3));
     }
-    /** Gap between the launcher and the window edges. */
-    static int margin(int buttonSize) { return SDL_max(6, buttonSize / 4); }
+    /** Gap between the launcher and the window edges: half its size, at least 12 pixels. */
+    static int margin(int buttonSize) { return SDL_max(12, buttonSize / 2); }
 
     void begin(int x, int y)
     {

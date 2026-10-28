@@ -30,7 +30,7 @@ int main()
                     drag.position = {(corner & 1) ? w - size : 0, (corner & 2) ? h - size : 0};
                     drag.snap(w, h, size);
                     assert(drag.corner == corner);
-                    if (w > 4 * size && h > 4 * size) {
+                    if (w > 6 * size && h > 6 * size) {
                         const int gap = BeamOverlayDrag::margin(size);
                         assert(drag.position.x == ((corner & 1) ? w - size - gap : gap));
                         assert(drag.position.y == ((corner & 2) ? h - size - gap : gap));
@@ -44,6 +44,7 @@ int main()
     drag.snap(1920, 1080, 49);
     assert(drag.corner == BeamOverlayDrag::BottomRight);
     drag.anchor(1280, 720, BeamOverlayDrag::launcherSize(1.0f, 1280, 720));
-    assert(drag.position.x == 1280 - 32 - 8 && drag.position.y == 720 - 32 - 8);
+    assert(drag.position.x == 1280 - 32 - 16 && drag.position.y == 720 - 32 - 16);
+    assert(BeamOverlayDrag::margin(49) == 24 && BeamOverlayDrag::margin(20) == 12);
     std::puts("PASS: Beam launcher corners, margins and window-adaptive size");
 }
