@@ -20,6 +20,7 @@
 #include "beamoverlaydrag.h"
 #include "beamscreenswitch.h"
 #include "beamdecodercache.h"
+#include "beamwindowpolicy.h"
 #include "backend/nvhttp.h"
 #include "beambar.h"
 #include "beamclipboardsync.h"
@@ -410,8 +411,8 @@ private:
     BeamOverlayInput m_BeamOverlayInput;
     BeamOverlayDrag m_BeamOverlayDrag;
     bool m_BeamOverlayLegacyPosition = false;
-    bool m_BeamVulkanWindowSkipped = false;
-    bool m_BeamVulkanWindowChecked = false;
+    BeamWindowFallback m_BeamWindowFallback;
+    std::string m_BeamWindowFingerprint;
     std::thread m_BeamDrainThread;
     std::mutex m_BeamDrainLock;
     std::atomic<bool> m_BeamDrainStop{false};

@@ -14,4 +14,7 @@ void save(BeamDecoderCache& cache);
 std::string systemFingerprint();
 // Default playback endpoint and its mix channel count (empty if unknown): keys the audio test.
 std::string defaultAudioEndpoint();
+// A Vulkan-capable window restored hardware decoding on this exact system.
+bool needsVulkanWindow(const std::string& fingerprint);
+void rememberVulkanWindow(const std::string& fingerprint);
 }

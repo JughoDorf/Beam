@@ -10,7 +10,7 @@ relay on 47000. Each run: 1080p at the chosen FPS/bitrate with a moving pattern,
 Results: <root>/results/<label>-hard.jsonl, one line per run with the client's global stats, its
 per-second report (frame drop windows, worst windows), forwarder counters and server bitrate windows.
 """
-import argparse, json, os, re, shlex, statistics, subprocess, sys, time
+import argparse, hashlib, json, os, re, shlex, statistics, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,6 +30,7 @@ parser.add_argument('--seconds', type=int, default=60)
 parser.add_argument('--fps', type=int, default=120)
 parser.add_argument('--bitrate', type=int, default=80000)
 parser.add_argument('--codec', default='h264')
+parser.add_argument('--seed', type=int, default=1000)
 args = parser.parse_args()
 profiles = args.profiles.split(',')
 assert all(p in NATIVE_PROFILES for p in profiles), profiles
@@ -66,29 +67,52 @@ def drift(rows, summary, warmup=60.0):
 
 
 def report_summary(path, fps):
-    samples = [s['video'] for s in json.loads(path.read_text(encoding='utf-8'))['samples'] if s.get('video')]
+    raw = json.loads(path.read_text(encoding='utf-8'))
+    rows = raw['samples']
+    samples = [s['video'] for s in rows if s.get('video')]
+    fresh = [s for s in rows if s.get('video') and s.get('video_age_ms', 10**9) <= 2000]
     rendered = [v['rendered_fps'] for v in samples]
     bad = [v for v in samples if v['rendered_fps'] < fps * 0.8]
-    return dict(windows=len(samples), min_window_fps=min(rendered) if rendered else None,
+    return dict(windows=len(samples), fresh_video_windows=len(fresh),
+                last_video_age_ms=rows[-1].get('video_age_ms') if rows else None,
+                history_limit_ms=raw.get('history_limit_ms'), session_summary=raw.get('session_summary'),
+                client_version=raw.get('client_version'), network_feedback_revision=raw.get('network_feedback_revision'),
+                min_window_fps=min(rendered) if rendered else None,
                 p10_window_fps=sorted(rendered)[len(rendered) // 10] if rendered else None,
                 windows_below_80pct=len(bad),
                 network_loss_windows=sum(1 for v in samples if v['network_frame_drop_percent'] > 0),
                 worst_rtt_ms=max((v['rtt_ms'] or 0) for v in samples) if samples else None)
 
 
+def forwarder_health(stats):
+    """Separate intentionally impaired traffic from hidden test-forwarder errors."""
+    if not stats or stats.get('stats_version') != 2:
+        return dict(accounting_complete=False, io_error_free=None, ingress_fully_recognized=None)
+    server_total = sum(stats[k] for k in ('forwarded', 'lost_in_bursts', 'dropped_queue',
+                                          'server_send_drops', 'no_client_drops', 'queued_packets'))
+    client_total = stats['client_forwarded'] + stats['client_send_drops']
+    return dict(accounting_complete=server_total == stats['server_packets'] and client_total == stats['client_packets'],
+                io_error_free=not any(stats[k] for k in ('send_errors', 'receive_errors', 'poll_errors', 'buffer_query_errors')),
+                ingress_fully_recognized=stats['rtp_ingress_packets'] > 0 and not stats['unrecognized_ingress_packets'])
+
+
 f = rs.Fixture(args.root, args.variant, fps=args.fps, resolution='1080', bitrate=args.bitrate, codec=args.codec)
+binary_hashes = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in
+                 (('client', f.client_exe), ('server', f.server_exe), ('forwarder', args.forwarder), ('motion', args.motion))}
 order = []
 for i in range(args.rounds):
     order += profiles if i % 2 == 0 else list(reversed(profiles))
 for i, profile in enumerate(order):
     tag = f'{args.label}-{profile}-{i}'
     relay = None
+    probe = None
+    probe_stopped = False
     native_stats = out / f'{tag}-forwarder.json'
     try:
         server = f.start_server(tag)
         cert = f.server_exe.parent / 'config/credentials'
         relay = Relay(str(cert / 'cacert.pem'), str(cert / 'cakey.pem'), f.identity(), profile,
-                      native=args.forwarder, seed=1000 + i, native_stats=native_stats).start()
+                      native=args.forwarder, seed=args.seed + i, native_stats=native_stats).start()
         env = os.environ.copy()
         env['PATH'] = str(rs.QT / 'bin') + ';' + env['PATH']
         motion = subprocess.Popen([str(args.motion), *shlex.split(args.motion_args)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -98,18 +122,35 @@ for i, profile in enumerate(order):
         client = f.client('stream', '127.0.0.1:47000', rs.screen_title(f), *f.stream_args, tag=tag)
         assert rs.wait_for_session(f, client), 'no session'
         probe = rs.rp.Probe(dict(client=client.pid, server=server.pid)).start()
-        time.sleep(args.seconds)
+        deadline = time.monotonic() + args.seconds
+        while time.monotonic() < deadline and client.poll() is None and server.poll() is None:
+            time.sleep(min(1., max(0., deadline - time.monotonic())))
         resources = probe.stop()
-        alive = client.poll() is None and server.poll() is None
+        probe_stopped = True
+        rows = {name: [dict(row, t=row['t'] - values[0]['t']) for row in values]
+                for name, values in probe.samples.items() if values}
+        resource_path = out / f'{tag}-resources.json'
+        resource_path.write_text(json.dumps(rows), encoding='utf-8')
+        processes_alive = client.poll() is None and server.poll() is None
+        try:
+            session_active = f.sessions() == 1 if processes_alive else False
+        except (OSError, ValueError):
+            session_active = False
+        alive = processes_alive and session_active
         f.close(client)
         time.sleep(1)
         text = (f.dir / f'client-{tag}.log').read_text(encoding='utf-8', errors='replace')
         server_text = (f.dir / f'server-{tag}.log').read_text(errors='replace')
         windows = re.findall(r'Beam: stream to [^:]+: ([0-9.]+) fps, ([0-9.]+) Mbit/s, \d+ packets, (\d+) key frames', server_text)
         new_reports = sorted(set(reports.glob('*-finished.json')) - before, key=lambda p: p.stat().st_mtime_ns)
+        forwarder_stats = json.loads(native_stats.read_text()) if native_stats.exists() else None
         result = dict(tag=tag, profile=profile, alive=alive, settings=f.stream_settings,
+                      processes_alive=processes_alive, session_active_end=session_active, seed=args.seed + i,
+                      binary_sha256=binary_hashes, motion_args=args.motion_args, requested_duration_s=args.seconds,
+                      resources_timeline=resource_path.name, relay_error_count=len(relay.errors),
+                      feedback_timeline=relay.feedback_timeline,
                       client=global_stats(text), report=report_summary(new_reports[-1], args.fps) if new_reports else None,
-                      forwarder=json.loads(native_stats.read_text()) if native_stats.exists() else None,
+                      forwarder=forwarder_stats, forwarder_health=forwarder_health(forwarder_stats),
                       server_mbps_median=statistics.median([float(w[1]) for w in windows]) if windows else None,
                       server_mbps_min=min([float(w[1]) for w in windows]) if windows else None,
                       key_frames=sum(int(w[2]) for w in windows),
@@ -121,6 +162,8 @@ for i, profile in enumerate(order):
         print(tag, 'fps', result['client']['rendered_fps'], 'drop', result['client']['network_drop_pct'],
               'keys', result['key_frames'], 'mbps', result['server_mbps_median'], flush=True)
     finally:
+        if probe is not None and not probe_stopped:
+            probe.stop()
         f.stop_all()
         if relay:
             relay.close()

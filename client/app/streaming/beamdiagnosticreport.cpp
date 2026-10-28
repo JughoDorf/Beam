@@ -182,7 +182,7 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const QString suffix = reason == "incident" ? QString("incident-%1").arg(history.automaticReports()) : reason;
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
     const QJsonObject metadata{{"schema", 3}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
-        {"network_feedback_revision", 6},
+        {"network_feedback_revision", 7},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},

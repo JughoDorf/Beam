@@ -13,10 +13,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Fetch pinned NVENC headers for the native capability tests
         run: git submodule update --init --depth 1 -- server/third-party/nv-codec-headers
+      - name: Fetch pinned transport headers for the RTP completion regression
+        run: git submodule update --init --depth 1 -- client/moonlight-common-c/moonlight-common-c/enet client/moonlight-common-c/moonlight-common-c/nanors
       - name: Check Windows tray notification lifecycle and Unicode
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c11 /D_CRT_SECURE_NO_WARNINGS /Iclient\moonlight-common-c\moonlight-common-c\src /Iclient\moonlight-common-c\moonlight-common-c\enet\include /Iclient\moonlight-common-c\moonlight-common-c\nanors /Iclient\moonlight-common-c\moonlight-common-c\nanors\deps\obl client\tests\network\transport_completion.c client\moonlight-common-c\moonlight-common-c\src\RtpVideoQueue.c client\moonlight-common-c\moonlight-common-c\src\VideoDepacketizer.c client\moonlight-common-c\moonlight-common-c\src\ByteBuffer.c /Fe:transport-completion.exe
+          if errorlevel 1 exit /b 1
+          transport-completion.exe
           if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c11 /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_WARNINGS server\tests\windows\tray_notifications.c /Fe:tray-notifications.exe /link shell32.lib user32.lib
           if errorlevel 1 exit /b 1
@@ -60,6 +66,14 @@ jobs:
           if errorlevel 1 exit /b 1
           network-adaptation.exe
           if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++20 /O2 /EHsc /W4 /Iserver server\tests\windows\login_attempts.cpp /Fe:login-attempts.exe
+          if errorlevel 1 exit /b 1
+          login-attempts.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /O2 /EHsc /W4 client\tests\perf\udp_impair_test.cpp /Fe:udp-impair-test.exe /link ws2_32.lib winmm.lib
+          if errorlevel 1 exit /b 1
+          udp-impair-test.exe
+          if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++20 /EHsc /W4 /Iserver server\tests\windows\drawing.cpp /Fe:drawing-policy.exe
           if errorlevel 1 exit /b 1
           drawing-policy.exe
@@ -84,6 +98,10 @@ jobs:
           cl /nologo /utf-8 /std:c++17 /EHsc /W4 client\tests\responsiveness\decoder_cache.cpp /Fe:decoder-cache.exe
           if errorlevel 1 exit /b 1
           decoder-cache.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /utf-8 /std:c++17 /EHsc /W4 client\tests\responsiveness\window_policy.cpp /Fe:window-policy.exe
+          if errorlevel 1 exit /b 1
+          window-policy.exe
           if errorlevel 1 exit /b 1
           cl /nologo /utf-8 /std:c++17 /EHsc /W4 client\tests\responsiveness\diagnostics.cpp /Fe:diagnostics.exe
           if errorlevel 1 exit /b 1
@@ -169,6 +187,8 @@ jobs:
         run: python3 android/tests/package_test.py
       - name: Detect implicit losses in the network measurement forwarder
         run: python3 client/tests/perf/relay_test.py
+      - name: Check full-session benchmark accounting and report selection
+        run: python3 client/tests/perf/hard_bench_test.py
   web-interface:
     runs-on: ubuntu-latest
     defaults:

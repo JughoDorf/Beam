@@ -97,9 +97,63 @@ struct Packet {
 
 struct Stats {
   uint64_t fromClient = 0, fromServer = 0, forwarded = 0, bytes = 0;
+  uint64_t clientForwarded = 0, clientBytes = 0;
   uint64_t lostBurst = 0, droppedQueue = 0, stalled = 0, stalls = 0, rtpGaps = 0;
-  double maxQueueDelay = 0, maxExtraDelay = 0;
+  uint64_t rtpPackets = 0, unknownPackets = 0, duplicates = 0, reordered = 0, estimatedMissing = 0;
+  uint64_t sendErrors = 0, sendWouldBlock = 0, receiveErrors = 0, pollErrors = 0, bufferQueryErrors = 0;
+  uint64_t serverSendDrops = 0, clientSendDrops = 0, noClientDrops = 0;
+  uint64_t queuedPackets = 0, queuedBytes = 0, peakQueuedPackets = 0, peakQueuedBytes = 0;
+  int lastSendError = 0, lastReceiveError = 0, frontReceiveBuffer = 0, frontSendBuffer = 0;
+  int backReceiveBuffer = 0, backSendBuffer = 0, lastSequence = -1;
+  double maxQueueDelay = 0, maxExtraDelay = 0, maxSendLateness = 0;
 };
+
+/// Observe ingress before intentional drops; gaps are estimates, never proof of loss-free delivery.
+void observeRtp(const char *data, int size, Stats &stats) {
+  if (size < 12 || static_cast<unsigned char>(data[0]) != 0x90 || data[1] != 0) {
+    ++stats.unknownPackets; return;
+  }
+  ++stats.rtpPackets;
+  const int sequence = (static_cast<unsigned char>(data[2]) << 8) | static_cast<unsigned char>(data[3]);
+  if (stats.lastSequence >= 0) {
+    const unsigned delta = unsigned(sequence - stats.lastSequence) & 0xffff;
+    if (!delta) { ++stats.duplicates; return; }
+    if (delta > 0x8000) { ++stats.reordered; return; }
+    if (delta > 1) { ++stats.rtpGaps; stats.estimatedMissing += delta - 1; }
+  }
+  stats.lastSequence = sequence;
+}
+
+/// A failed nonblocking send is an unintentional test-fixture drop, not a forwarded packet.
+bool forwardPacket(SOCKET socket, const char *data, int size, const sockaddr_in &to, Stats &stats, bool toClient) {
+  const int sent = sendto(socket, data, size, 0, reinterpret_cast<const sockaddr *>(&to), sizeof to);
+  if (sent != size) {
+    ++stats.sendErrors; stats.lastSendError = sent == SOCKET_ERROR ? WSAGetLastError() : WSAEMSGSIZE;
+    if (toClient) ++stats.serverSendDrops; else ++stats.clientSendDrops;
+    if (stats.lastSendError == WSAEWOULDBLOCK) ++stats.sendWouldBlock;
+    return false;
+  }
+  if (toClient) { ++stats.forwarded; stats.bytes += size; }
+  else { ++stats.clientForwarded; stats.clientBytes += size; }
+  return true;
+}
+
+int receivePacket(SOCKET socket, char *data, int size, sockaddr_in *from, Stats &stats) {
+  int length = sizeof(sockaddr_in);
+  const int n = recvfrom(socket, data, size, 0, reinterpret_cast<sockaddr *>(from), from ? &length : nullptr);
+  if (n == SOCKET_ERROR) {
+    const int error = WSAGetLastError();
+    if (error != WSAEWOULDBLOCK) { ++stats.receiveErrors; stats.lastReceiveError = error; }
+  }
+  return n;
+}
+
+void observeBuffers(SOCKET socket, int &receive, int &send, Stats &stats) {
+  int length = sizeof receive;
+  if (getsockopt(socket, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<char *>(&receive), &length)) ++stats.bufferQueryErrors;
+  length = sizeof send;
+  if (getsockopt(socket, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<char *>(&send), &length)) ++stats.bufferQueryErrors;
+}
 
 void writeStats(const std::string &path, const Stats &s, const std::string &profile, double elapsed) {
   if (path.empty()) return;
@@ -110,11 +164,33 @@ void writeStats(const std::string &path, const Stats &s, const std::string &prof
                "{\"profile\":\"%s\",\"elapsed_s\":%.3f,\"client_packets\":%llu,\"server_packets\":%llu,"
                "\"forwarded\":%llu,\"forwarded_bytes\":%llu,\"lost_in_bursts\":%llu,\"dropped_queue\":%llu,"
                "\"stalled_packets\":%llu,\"stalls\":%llu,\"rtp_sequence_gaps\":%llu,\"max_queue_delay_ms\":%.2f,"
-               "\"max_extra_delay_ms\":%.2f}\n",
+               "\"max_extra_delay_ms\":%.2f,",
                profile.c_str(), elapsed, (unsigned long long) s.fromClient, (unsigned long long) s.fromServer,
                (unsigned long long) s.forwarded, (unsigned long long) s.bytes, (unsigned long long) s.lostBurst,
                (unsigned long long) s.droppedQueue, (unsigned long long) s.stalled, (unsigned long long) s.stalls,
                (unsigned long long) s.rtpGaps, s.maxQueueDelay * 1000, s.maxExtraDelay * 1000);
+  // Keep the old fields for earlier receipts, and add explicit accounting/validity evidence.
+  std::fprintf(f,
+               "\"stats_version\":2,\"client_forwarded\":%llu,\"client_forwarded_bytes\":%llu,"
+               "\"rtp_ingress_packets\":%llu,\"unrecognized_ingress_packets\":%llu,\"rtp_duplicates\":%llu,"
+               "\"rtp_reordered\":%llu,\"rtp_estimated_missing_packets\":%llu,"
+               "\"send_errors\":%llu,\"send_would_block_drops\":%llu,\"receive_errors\":%llu,\"poll_errors\":%llu,"
+               "\"server_send_drops\":%llu,\"client_send_drops\":%llu,\"no_client_drops\":%llu,"
+               "\"buffer_query_errors\":%llu,\"last_send_error\":%d,\"last_receive_error\":%d,"
+               "\"front_receive_buffer\":%d,\"front_send_buffer\":%d,\"back_receive_buffer\":%d,\"back_send_buffer\":%d,"
+               "\"queued_packets\":%llu,\"queued_bytes\":%llu,\"peak_queued_packets\":%llu,\"peak_queued_bytes\":%llu,"
+               "\"max_send_lateness_ms\":%.2f}\n",
+               (unsigned long long) s.clientForwarded, (unsigned long long) s.clientBytes,
+               (unsigned long long) s.rtpPackets, (unsigned long long) s.unknownPackets, (unsigned long long) s.duplicates,
+               (unsigned long long) s.reordered, (unsigned long long) s.estimatedMissing,
+               (unsigned long long) s.sendErrors, (unsigned long long) s.sendWouldBlock,
+               (unsigned long long) s.receiveErrors, (unsigned long long) s.pollErrors,
+               (unsigned long long) s.serverSendDrops, (unsigned long long) s.clientSendDrops, (unsigned long long) s.noClientDrops,
+               (unsigned long long) s.bufferQueryErrors, s.lastSendError, s.lastReceiveError,
+               s.frontReceiveBuffer, s.frontSendBuffer, s.backReceiveBuffer, s.backSendBuffer,
+               (unsigned long long) s.queuedPackets, (unsigned long long) s.queuedBytes,
+               (unsigned long long) s.peakQueuedPackets, (unsigned long long) s.peakQueuedBytes,
+               s.maxSendLateness * 1000);
   std::fclose(f);
   MoveFileExA(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
@@ -165,9 +241,10 @@ int main(int argc, char **argv) {
   std::deque<Packet> queue;
   double started = -1, nextFree = 0, stallStart = -1, stallEnd = -1, nextStall = -1, lastDue = 0, lastStats = 0;
   bool inBurst = false;
-  int lastSequence = -1;
   std::vector<char> buffer(65536);
   const bool video = impair;
+  observeBuffers(front, stats.frontReceiveBuffer, stats.frontSendBuffer, stats);
+  observeBuffers(back, stats.backReceiveBuffer, stats.backSendBuffer, stats);
 
   for (;;) {
     // Wait for data or the next due packet; 1 ms timer resolution is enough at 120 FPS.
@@ -178,28 +255,25 @@ int main(int argc, char **argv) {
       timeout = wait <= 0 ? 0 : int(std::ceil(wait * 1000));
       if (timeout > 20) timeout = 20;
     }
-    WSAPoll(fds, 2, timeout);
+    if (WSAPoll(fds, 2, timeout) == SOCKET_ERROR) ++stats.pollErrors;
     // Drain the client side first: control/feedback is never impaired.
     for (;;) {
       sockaddr_in from = {};
-      int length = sizeof from;
-      const int n = recvfrom(front, buffer.data(), int(buffer.size()), 0, reinterpret_cast<sockaddr *>(&from), &length);
+      const int n = receivePacket(front, buffer.data(), int(buffer.size()), &from, stats);
       if (n < 0) break;
       client = from;
       haveClient = true;
       ++stats.fromClient;
-      sendto(back, buffer.data(), n, 0, reinterpret_cast<sockaddr *>(&server), sizeof server);
+      forwardPacket(back, buffer.data(), n, server, stats, false);
     }
     for (;;) {
-      const int n = recvfrom(back, buffer.data(), int(buffer.size()), 0, nullptr, nullptr);
+      const int n = receivePacket(back, buffer.data(), int(buffer.size()), nullptr, stats);
       if (n < 0) break;
       ++stats.fromServer;
-      if (!haveClient) continue;
+      if (!haveClient) { ++stats.noClientDrops; continue; }
       const double t0 = now();
       if (!video) {
-        sendto(front, buffer.data(), n, 0, reinterpret_cast<sockaddr *>(&client), sizeof client);
-        ++stats.forwarded;
-        stats.bytes += n;
+        forwardPacket(front, buffer.data(), n, client, stats, true);
         continue;
       }
       if (started < 0) {
@@ -207,11 +281,7 @@ int main(int argc, char **argv) {
         nextStall = profile.stallEvery[1] > 0 ? t0 + between(profile.stallEvery) : -1;
       }
       // Moonlight RTP header: sequence number observed before any impairment.
-      if (n >= 12 && (unsigned char) buffer[0] == 0x90) {
-        const int sequence = ((unsigned char) buffer[2] << 8) | (unsigned char) buffer[3];
-        if (lastSequence >= 0 && ((lastSequence + 1) & 0xffff) != sequence) ++stats.rtpGaps;
-        lastSequence = sequence;
-      }
+      observeRtp(buffer.data(), n, stats);
       // Loss bursts (Gilbert-Elliott).
       inBurst = inBurst ? unit(random) < profile.lossStay : unit(random) < profile.lossEnter;
       if (inBurst) {
@@ -247,13 +317,16 @@ int main(int argc, char **argv) {
       lastDue = due;
       if (due - t0 > stats.maxExtraDelay) stats.maxExtraDelay = due - t0;
       queue.push_back({due, std::vector<char>(buffer.begin(), buffer.begin() + n)});
+      ++stats.queuedPackets; stats.queuedBytes += n;
+      if (stats.queuedPackets > stats.peakQueuedPackets) stats.peakQueuedPackets = stats.queuedPackets;
+      if (stats.queuedBytes > stats.peakQueuedBytes) stats.peakQueuedBytes = stats.queuedBytes;
     }
     const double t = now();
     while (!queue.empty() && queue.front().due <= t) {
       const auto &packet = queue.front();
-      sendto(front, packet.data.data(), int(packet.data.size()), 0, reinterpret_cast<sockaddr *>(&client), sizeof client);
-      ++stats.forwarded;
-      stats.bytes += packet.data.size();
+      if (t - packet.due > stats.maxSendLateness) stats.maxSendLateness = t - packet.due;
+      forwardPacket(front, packet.data.data(), int(packet.data.size()), client, stats, true);
+      --stats.queuedPackets; stats.queuedBytes -= packet.data.size();
       queue.pop_front();
     }
     if (t - lastStats >= 1.0) {

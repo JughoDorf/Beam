@@ -34,6 +34,8 @@ private:
     std::atomic<uint64_t> networkSequence_ {0}, networkReceived_ {0}, networkLost_ {0}, networkAt_ {0};
     // Only the RTP receive thread touches these two fields. Each previous frame
     // is finalized once at the next frame, avoiding a boundary's false loss.
+    // Completion means all RTP/FEC blocks arrived, even if the depacketizer
+    // must discard this frame while waiting for a valid reference/IDR.
     uint32_t lastFrame_ = 0;
     unsigned networkStream_ = 0;
     bool haveFrame_ = false, completeFrame_ = false;

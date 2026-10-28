@@ -956,12 +956,11 @@ namespace nvhttp {
       return;
     }
 
-    if (!beam::users::attempt_allowed(user_name, address)) {
+    if (!beam::users::attempt_started(user_name, address)) {
       BOOST_LOG(warning) << "Beam: login throttled for ["sv << user_name << "] from "sv << address;
       refuse(429, "Слишком много попыток входа. Подождите несколько минут.");
       return;
     }
-    beam::users::attempt_started(user_name, address);
 
     std::string pin;
     std::string user_salt;

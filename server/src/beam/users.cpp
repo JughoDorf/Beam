@@ -5,10 +5,8 @@
 // standard includes
 #include <algorithm>
 #include <chrono>
-#include <deque>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <mutex>
 
 // lib includes
@@ -19,6 +17,7 @@
 
 // local includes
 #include "src/beam/users.h"
+#include "src/beam/login_attempts.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 
@@ -34,17 +33,8 @@ namespace beam::users {
     notifications_t notify;  ///< Notifications shown on this computer.
     bool moonlight = true;
 
-    /**
-     * @brief Throttle window and limit: after this many unfinished attempts
-     * within the window, further attempts are refused until old ones age out.
-     */
-    constexpr auto ATTEMPT_WINDOW = std::chrono::minutes {5};
-    constexpr std::size_t MAX_ATTEMPTS_PER_NAME = 5;
-    constexpr std::size_t MAX_ATTEMPTS_PER_ADDRESS = 10;
-
     std::mutex attempts_mutex;
-    std::map<std::string, std::deque<std::chrono::steady_clock::time_point>, std::less<>> attempts_by_name;
-    std::map<std::string, std::deque<std::chrono::steady_clock::time_point>, std::less<>> attempts_by_address;
+    login_attempts_t attempts;
 
     fs::path store_path() {
       return platf::appdata() / "beam_users.json";
@@ -143,12 +133,6 @@ namespace beam::users {
         return false;
       }
       return true;
-    }
-
-    void prune(std::deque<std::chrono::steady_clock::time_point> &list, std::chrono::steady_clock::time_point now) {
-      while (!list.empty() && now - list.front() > ATTEMPT_WINDOW) {
-        list.pop_front();
-      }
     }
 
     bool valid_name(std::string_view name) {
@@ -309,36 +293,15 @@ namespace beam::users {
     return to_hex(digest, 16);
   }
 
-  bool attempt_allowed(std::string_view name, std::string_view address) {
+  bool attempt_started(std::string_view name, std::string_view address) {
     const auto now = std::chrono::steady_clock::now();
     std::lock_guard lock {attempts_mutex};
-
-    auto check = [&](auto &map, std::string_view key, std::size_t limit) {
-      const auto it = map.find(key);
-      if (it == map.end()) {
-        return true;
-      }
-      prune(it->second, now);
-      return it->second.size() < limit;
-    };
-    return check(attempts_by_name, name, MAX_ATTEMPTS_PER_NAME) && check(attempts_by_address, address, MAX_ATTEMPTS_PER_ADDRESS);
-  }
-
-  void attempt_started(std::string_view name, std::string_view address) {
-    const auto now = std::chrono::steady_clock::now();
-    std::lock_guard lock {attempts_mutex};
-    attempts_by_name[std::string {name}].push_back(now);
-    attempts_by_address[std::string {address}].push_back(now);
+    return attempts.start(name, address, now);
   }
 
   void attempt_succeeded(std::string_view name, std::string_view address) {
     std::lock_guard lock {attempts_mutex};
-    if (const auto it = attempts_by_name.find(name); it != attempts_by_name.end()) {
-      attempts_by_name.erase(it);
-    }
-    if (const auto it = attempts_by_address.find(address); it != attempts_by_address.end()) {
-      attempts_by_address.erase(it);
-    }
+    attempts.succeeded(name, address);
   }
 
   bool display_allowed(const user_t &user, std::string_view device_id) {

@@ -103,21 +103,12 @@ namespace beam::users {
   std::string decoy_salt(std::string_view name);
 
   /**
-   * @brief Check the login throttle before starting a login attempt.
-   *
+   * @brief Check the login limits and reserve an unfinished attempt under one lock.
    * @param name Login name.
    * @param address Client network address.
-   * @return `true` when another attempt is allowed now.
+   * @return `true` when the attempt was recorded; false when rate/capacity limits apply.
    */
-  bool attempt_allowed(std::string_view name, std::string_view address);
-
-  /**
-   * @brief Record a login attempt that has not succeeded yet.
-   *
-   * @param name Login name.
-   * @param address Client network address.
-   */
-  void attempt_started(std::string_view name, std::string_view address);
+  bool attempt_started(std::string_view name, std::string_view address);
 
   /**
    * @brief Clear the throttle after a successful login.

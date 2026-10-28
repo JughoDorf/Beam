@@ -29,6 +29,11 @@
       "path": "moonlight-common-c/moonlight-common-c/src/Limelight.h",
       "ref": "5d6d0e75 pre-observer public header (includes existing Beam input gate)",
       "sha256": "4f6980878e48d4701863cd8a1698110655e757fc542f245fcfb690275cc57ba3"
+    },
+    {
+      "path": "moonlight-common-c/moonlight-common-c/src/RtpVideoQueue.c",
+      "ref": "f684176b imported Moonlight RTP queue, unchanged through 3c8b3df4 before transport observer",
+      "sha256": "4399b84d71dae1c9e9133a4f23badec065acde569479c3be40db263498dfa32d"
     }
   ],
   "server_regions": [

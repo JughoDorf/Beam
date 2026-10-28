@@ -90,16 +90,20 @@ for entry in data['files']:
     source=(C/entry['path']).read_text(encoding='utf-8')
     if entry['path'].endswith('/ControlStream.c'):
         observers=[
-            '\n    // Beam read-only observer; recovery and upstream counters remain unchanged.\n'
-            '    if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(frameIndex, true);\n',
             '\n    // Beam read-only observer, including frames that cannot be reconstructed.\n'
             '    if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(frameIndex, false);\n',
         ]
-        assert 'intervalGoodFrameCount++;\n'+observers[0] in source
-        assert 'uint64_t now = PltGetMillis();\n'+observers[1] in source
+        assert 'ListenerCallbacks.beamVideoFrame(frameIndex, true)' not in source
+        assert 'uint64_t now = PltGetMillis();\n'+observers[0] in source
         for observer in observers:
             assert source.count(observer)==1
             source=source.replace(observer,'')
+    if entry['path'].endswith('/RtpVideoQueue.c'):
+        observer=('                // Beam read-only transport completion, before reference/decoder drops.\n'
+                  '                if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(queue->currentFrameNumber, true);\n\n')
+        assert source.count(observer)==1
+        assert '            else {\n'+observer+'                // Submit all FEC blocks to the depacketizer\n                submitCompletedFrame(queue);' in source
+        source=source.replace(observer,'')
     if entry['path'].endswith('/Limelight.h'):
         observer='    // Beam read-only observer on the video receive thread. Optional; must not block.\n    void (*beamVideoFrame)(uint32_t frameIndex, bool complete);\n'
         assert source.count(observer)==1

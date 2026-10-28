@@ -715,14 +715,6 @@ SDL_Window* Session::beamProbeWindow()
 
 void Session::beamVerifyDecoderCache(bool created)
 {
-    if (m_BeamVulkanWindowSkipped && !m_BeamVulkanWindowChecked) {
-        m_BeamVulkanWindowChecked = true;
-        if (!created || m_VideoDecoder == nullptr || !m_VideoDecoder->isHardwareAccelerated()) {
-            QSettings().setValue("beamstream/vulkanwindow", true);
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Beam: hardware decoding did not start without a Vulkan window; later sessions create one");
-        }
-    }
     if (!m_BeamDecoderCache || !m_BeamDecoderCacheUsed || m_BeamDecoderVerified) {
         return;
     }
@@ -3421,19 +3413,22 @@ void Session::exec()
 #ifdef Q_OS_WIN32
         // Beam: Windows hardware decoding renders through D3D11VA, but a Vulkan-capable window
         // first loads the Vulkan driver of every GPU (0.7-1.8 s on a hybrid laptop). Keep it where
-        // Vulkan may render: software decoding, an explicit renderer choice, or a system that
-        // needed it before (see beamVerifyDecoderCache).
+        // Vulkan may render: software decoding, an explicit renderer choice, or a system
+        // proven to need it on this exact GPU/driver/display fingerprint.
+        m_BeamWindowFingerprint = m_BeamDecoderCache ? m_BeamDecoderCache->fingerprint() :
+                                                      BeamDecoderCacheStore::systemFingerprint();
         bool vulkanWindow = !m_BeamDecoderExpectedHardware ||
                             m_Preferences->rendererSelection != StreamingPreferences::RS_AUTO ||
                             m_Preferences->videoDecoderSelection == StreamingPreferences::VDS_FORCE_SOFTWARE ||
-                            QSettings().value("beamstream/vulkanwindow", false).toBool();
+                            qgetenv("PREFER_VULKAN") == "1" ||
+                            BeamDecoderCacheStore::needsVulkanWindow(m_BeamWindowFingerprint);
 #else
         bool vulkanWindow = true;
 #endif
-        Utils::getEnvironmentVariableOverride("BEAM_VULKAN_WINDOW", &vulkanWindow);
+        const bool windowOverride = Utils::getEnvironmentVariableOverride("BEAM_VULKAN_WINDOW", &vulkanWindow);
         if (!vulkanWindow) {
             beamPlatformFlags &= ~SDL_WINDOW_VULKAN;
-            m_BeamVulkanWindowSkipped = true;
+            m_BeamWindowFallback.skippedVulkan(!windowOverride);
         }
     }
     m_Window = SDL_CreateWindow(windowName.c_str(),
@@ -3759,6 +3754,9 @@ void Session::exec()
 
         case SDL_WINDOWEVENT:
             // Early handling of some events
+            // A startup fallback can replace the window. Ignore the old HWND's
+            // focus/shown events instead of changing the replacement's input.
+            if (event.window.windowID != SDL_GetWindowID(m_Window)) break;
             switch (event.window.event) {
             case SDL_WINDOWEVENT_FOCUS_LOST:
                 if (m_Preferences->muteOnFocusLoss) {
@@ -3940,14 +3938,70 @@ void Session::exec()
                 // Choose a new decoder (hopefully the same one, but possibly
                 // not if a GPU was removed or something).
                 beamStopPreDecoderDrain();
-                if (!chooseDecoder(m_Preferences->videoDecoderSelection,
-                                   m_Preferences->rendererSelection,
-                                   m_Window, m_ActiveVideoFormat, m_ActiveVideoWidth,
-                                   m_ActiveVideoHeight, m_ActiveVideoFrameRate,
-                                   enableVsync,
-                                   enableVsync && m_Preferences->framePacing,
-                                   false,
-                                   s_ActiveSession->m_VideoDecoder)) {
+                const auto createDecoder = [&] {
+                    return chooseDecoder(m_Preferences->videoDecoderSelection,
+                                         m_Preferences->rendererSelection,
+                                         m_Window, m_ActiveVideoFormat, m_ActiveVideoWidth,
+                                         m_ActiveVideoHeight, m_ActiveVideoFrameRate,
+                                         enableVsync,
+                                         enableVsync && m_Preferences->framePacing,
+                                         false, m_VideoDecoder);
+                };
+                bool created = createDecoder();
+#if defined(Q_OS_WIN32) && defined(HAVE_LIBPLACEBO_VULKAN)
+                const auto isHardware = [&] { return m_VideoDecoder && m_VideoDecoder->isHardwareAccelerated(); };
+                created = m_BeamWindowFallback.recover(created, m_BeamPip == nullptr, [&] {
+                    // Only startup may replace the HWND: active PiP hooks must keep their window.
+                    // Retry only a total decoder failure; a working software fallback stays.
+                    // Stage the replacement first. No new connection or transport restart.
+                    if (m_VideoCallbacks.capabilities & CAPABILITY_PULL_RENDERER) beamStartPreDecoderDrain();
+                    int fallbackX, fallbackY, fallbackWidth, fallbackHeight;
+                    SDL_GetWindowPosition(m_Window, &fallbackX, &fallbackY);
+                    SDL_GetWindowSize(m_Window, &fallbackWidth, &fallbackHeight);
+                    const Uint32 oldFlags = SDL_GetWindowFlags(m_Window);
+                    if (oldFlags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) {
+                        // This is the first decoder: retain the startup normal rectangle,
+                        // so leaving fullscreen/maximized later still restores that size.
+                        fallbackX = x; fallbackY = y; fallbackWidth = width; fallbackHeight = height;
+                    }
+                    const Uint32 fallbackFlags = SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE |
+                        SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN |
+                        (oldFlags & (SDL_WINDOW_BORDERLESS | SDL_WINDOW_SKIP_TASKBAR | SDL_WINDOW_ALWAYS_ON_TOP));
+                    SDL_Window* replacement = SDL_CreateWindow(windowName.c_str(), fallbackX, fallbackY,
+                                                                fallbackWidth, fallbackHeight, fallbackFlags);
+                    if (!replacement) {
+                        beamStopPreDecoderDrain();
+                        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Beam: Vulkan window retry failed: %s", SDL_GetError());
+                        return false;
+                    }
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Beam: retrying startup decoder with a Vulkan-capable window");
+                    const bool captured = m_InputHandler->isCaptureActive();
+                    m_InputHandler->raiseAllInputs();
+                    m_InputHandler->setCaptureActive(false);
+                    delete m_VideoDecoder;
+                    m_VideoDecoder = nullptr;
+                    SDL_Window* previous = m_Window;
+                    // Leave exclusive mode before transferring it to the replacement window.
+                    if (oldFlags & SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(previous, 0);
+                    m_Window = replacement;
+                    m_InputHandler->setWindow(m_Window);
+                    if (iconSurface) SDL_SetWindowIcon(m_Window, iconSurface);
+                    updateOptimalWindowDisplayMode();
+                    if (oldFlags & SDL_WINDOW_FULLSCREEN) SDL_SetWindowFullscreen(m_Window, oldFlags & SDL_WINDOW_FULLSCREEN_DESKTOP);
+                    else if (oldFlags & SDL_WINDOW_MAXIMIZED) SDL_MaximizeWindow(m_Window);
+                    if (!(oldFlags & SDL_WINDOW_HIDDEN)) SDL_ShowWindow(m_Window);
+                    SDL_DestroyWindow(previous);
+                    currentDisplayIndex = SDL_GetWindowDisplayIndex(m_Window);
+                    needsPostDecoderCreationCapture = needsPostDecoderCreationCapture || captured;
+                    flushWindowEvents();
+                    beamStopPreDecoderDrain();
+                    return true;
+                }, createDecoder, isHardware);
+                if (m_BeamWindowFallback.takeProvenHardware()) {
+                    BeamDecoderCacheStore::rememberVulkanWindow(m_BeamWindowFingerprint);
+                }
+#endif
+                if (!created) {
                     beamVerifyDecoderCache(false);
                     SDL_UnlockMutex(m_DecoderLock);
                     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,

@@ -1,4 +1,5 @@
 #include "beamdecodercachestore.h"
+#include "beamwindowpolicy.h"
 #include "../beamversion.h"
 
 #include <QSettings>
@@ -13,6 +14,22 @@
 
 namespace {
 const char* const k_Group = "beamdecodercache";
+}
+
+bool BeamDecoderCacheStore::needsVulkanWindow(const std::string& fingerprint)
+{
+    return BeamWindowFallback::rememberedFor(fingerprint,
+        QSettings().value("beamstream/vulkanwindowfingerprint").toString().toStdString());
+}
+
+void BeamDecoderCacheStore::rememberVulkanWindow(const std::string& fingerprint)
+{
+    if (!fingerprint.empty()) {
+        QSettings settings;
+        settings.setValue("beamstream/vulkanwindowfingerprint", QString::fromStdString(fingerprint));
+        // Older versions remembered every failure globally, even a transient one.
+        settings.remove("beamstream/vulkanwindow");
+    }
 }
 
 std::string BeamDecoderCacheStore::systemFingerprint()

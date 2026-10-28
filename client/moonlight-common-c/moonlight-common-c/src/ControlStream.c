@@ -432,9 +432,6 @@ void connectionReceivedCompleteFrame(uint32_t frameIndex, bool frameIsLTR) {
     lastGoodFrame = frameIndex;
     intervalGoodFrameCount++;
 
-    // Beam read-only observer; recovery and upstream counters remain unchanged.
-    if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(frameIndex, true);
-
     if (frameIsLTR && IS_SUNSHINE() && isReferenceFrameInvalidationEnabled()) {
         // Queue LTR frame ACK control message
         PQUEUED_REFERENCE_FRAME_CONTROL qfit;

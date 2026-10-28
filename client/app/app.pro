@@ -253,6 +253,7 @@ HEADERS += \
     streaming/beamdrawinggeometry.h \
     streaming/pipwindow.h \
     streaming/beamdecodercache.h \
+    streaming/beamwindowpolicy.h \
     streaming/beamdecodercachestore.h \
     streaming/pipgeometry.h \
     streaming/pipswap.h \

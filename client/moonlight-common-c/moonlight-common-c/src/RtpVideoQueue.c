@@ -791,6 +791,9 @@ int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_
                 queue->multiFecCurrentBlockNumber++;
             }
             else {
+                // Beam read-only transport completion, before reference/decoder drops.
+                if (ListenerCallbacks.beamVideoFrame) ListenerCallbacks.beamVideoFrame(queue->currentFrameNumber, true);
+
                 // Submit all FEC blocks to the depacketizer
                 submitCompletedFrame(queue);
 
