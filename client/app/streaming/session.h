@@ -5,6 +5,8 @@
 #include <QThread>
 
 #include <atomic>
+#include <mutex>
+#include <thread>
 #include <climits>
 
 #include <Limelight.h>
@@ -337,6 +339,11 @@ private:
     void beamShowBar(bool pinned);
     void beamHideBar(bool restoreCapture = true);
     void beamRenderBar(bool force = false);
+    // Beam: while no decoder pulls frames (connection start, screen restream), frames are
+    // released at once instead of overflowing the decode unit queue into repeated IDR
+    // requests; the new decoder asks for one IDR itself.
+    void beamStartPreDecoderDrain();
+    void beamStopPreDecoderDrain();
     void beamBarActivate(int index);
     void beamHoverSubmenu(int index);
     void beamSwitchToApp(int appId, const QString& label, bool pipInternal = false);
@@ -402,6 +409,13 @@ private:
     int m_BeamBarScrollRow = 0;
     BeamOverlayInput m_BeamOverlayInput;
     BeamOverlayDrag m_BeamOverlayDrag;
+    bool m_BeamOverlayLegacyPosition = false;
+    bool m_BeamVulkanWindowSkipped = false;
+    bool m_BeamVulkanWindowChecked = false;
+    std::thread m_BeamDrainThread;
+    std::mutex m_BeamDrainLock;
+    std::atomic<bool> m_BeamDrainStop{false};
+    std::atomic<int> m_BeamDrained{0};
     int m_BeamDisplayAppId;        // display streamed now
     uint32_t m_BeamGeneration;
     Uint32 m_BeamMessageUntil = 0;

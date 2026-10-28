@@ -1,4 +1,5 @@
 #include "beambar.h"
+#include "beamoverlaydrag.h"
 
 #include "streaming/video/overlaymanager.h"
 
@@ -185,9 +186,8 @@ QString BeamBar::fontFamily()
 
 int BeamBar::launcherSize(float scale, int maxWidth, int maxHeight)
 {
-    const float fitted = SDL_max(0.5f, SDL_min(scale,
-        SDL_min(maxWidth / 300.0f, maxHeight / 220.0f)));
-    return SDL_min(SDL_min(maxWidth, maxHeight), (int)std::lround(48 * fitted));
+    // Adapts to the window: see BeamOverlayDrag::launcherSize (shared with hit testing tests).
+    return BeamOverlayDrag::launcherSize(scale, maxWidth, maxHeight);
 }
 
 bool BeamBar::launcherUnchanged(int size, int hoverIndex) const

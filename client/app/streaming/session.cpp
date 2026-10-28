@@ -119,6 +119,9 @@ void Session::clStageStarting(int stage)
 
 void Session::clStageFailed(int stage, int errorCode)
 {
+    // Beam: the library tears the stream down after this; stop polling its frame queue first.
+    s_ActiveSession->beamStopPreDecoderDrain();
+
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
@@ -404,7 +407,48 @@ int Session::drSetup(int videoFormat, int width, int height, int frameRate, void
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Video stream is %dx%dx%d (format 0x%x)",
                 width, height, frameRate, videoFormat);
 
+    if (s_ActiveSession->m_VideoCallbacks.capabilities & CAPABILITY_PULL_RENDERER) {
+        s_ActiveSession->beamStartPreDecoderDrain();
+    }
+
     return 0;
+}
+
+void Session::beamStartPreDecoderDrain()
+{
+    std::lock_guard<std::mutex> lock(m_BeamDrainLock);
+    if (m_BeamDrainThread.joinable()) {
+        return;
+    }
+    m_BeamDrainStop = false;
+    m_BeamDrained = 0;
+    m_BeamDrainThread = std::thread([this] {
+        // Only consumer of the queue until the decoder starts; polling keeps the stop simple.
+        while (!m_BeamDrainStop.load()) {
+            VIDEO_FRAME_HANDLE handle;
+            PDECODE_UNIT unit;
+            if (LiPollNextVideoFrame(&handle, &unit)) {
+                LiCompleteVideoFrame(handle, DR_OK);
+                ++m_BeamDrained;
+            }
+            else {
+                SDL_Delay(2);
+            }
+        }
+    });
+}
+
+void Session::beamStopPreDecoderDrain()
+{
+    std::lock_guard<std::mutex> lock(m_BeamDrainLock);
+    if (!m_BeamDrainThread.joinable()) {
+        return;
+    }
+    m_BeamDrainStop = true;
+    m_BeamDrainThread.join();
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Beam: %d frames arrived before the decoder was ready; released without IDR requests",
+                m_BeamDrained.exchange(0));
 }
 
 int Session::drSubmitDecodeUnit(PDECODE_UNIT du)
@@ -671,6 +715,14 @@ SDL_Window* Session::beamProbeWindow()
 
 void Session::beamVerifyDecoderCache(bool created)
 {
+    if (m_BeamVulkanWindowSkipped && !m_BeamVulkanWindowChecked) {
+        m_BeamVulkanWindowChecked = true;
+        if (!created || m_VideoDecoder == nullptr || !m_VideoDecoder->isHardwareAccelerated()) {
+            QSettings().setValue("beamstream/vulkanwindow", true);
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Beam: hardware decoding did not start without a Vulkan window; later sessions create one");
+        }
+    }
     if (!m_BeamDecoderCache || !m_BeamDecoderCacheUsed || m_BeamDecoderVerified) {
         return;
     }
@@ -837,6 +889,7 @@ public:
 
     void run() override
     {
+        m_Session->beamStopPreDecoderDrain();
         LiStopConnection();
         m_Session->m_VideoCallbacks = m_Session->m_BeamVideoCallbacks;
         m_Session->m_AudioCallbacks = m_Session->m_BeamAudioCallbacks;
@@ -1390,7 +1443,15 @@ void Session::beamRenderBar(bool force)
     if (windowWidth < 64 || windowHeight < 64) return;
     const float scale = beamUiScale();
     const int buttonSize = BeamBar::launcherSize(scale, windowWidth, windowHeight);
-    m_BeamOverlayDrag.constrain(windowWidth, windowHeight, buttonSize);
+    if (m_BeamOverlayLegacyPosition) {
+        // Saved by an older client in pixels: attach it to the nearest corner once.
+        m_BeamOverlayLegacyPosition = false;
+        m_BeamOverlayDrag.snap(windowWidth, windowHeight, buttonSize);
+        QSettings().setValue("beamoverlay/corner", (int)m_BeamOverlayDrag.corner);
+    }
+    // The launcher keeps its corner and margin; only a drag in progress moves freely.
+    if (m_BeamOverlayDrag.pressed && m_BeamOverlayDrag.moved) m_BeamOverlayDrag.constrain(windowWidth, windowHeight, buttonSize);
+    else m_BeamOverlayDrag.anchor(windowWidth, windowHeight, buttonSize);
     if (!force && !m_BeamBarShown && m_BeamBar != nullptr &&
         m_BeamBar->launcherUnchanged(buttonSize, m_BeamBarHover) &&
         m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar)) {
@@ -1818,9 +1879,15 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
             beamShowBar(true);
         }
         else if (m_BeamOverlayDrag.moved) {
+            // A drag ends at the nearest window corner.
+            int width, height;
+            SDL_GetWindowSize(m_Window, &width, &height);
+            m_BeamOverlayDrag.snap(width, height, m_BeamBarRect.w);
+            m_BeamBarRect.x = m_BeamOverlayDrag.position.x;
+            m_BeamBarRect.y = m_BeamOverlayDrag.position.y;
+            m_OverlayManager.setBeamPosition(m_BeamOverlayDrag.position);
             QSettings settings;
-            settings.setValue("beamoverlay/x", m_BeamOverlayDrag.position.x);
-            settings.setValue("beamoverlay/y", m_BeamOverlayDrag.position.y);
+            settings.setValue("beamoverlay/corner", (int)m_BeamOverlayDrag.corner);
         }
         return true;
     }
@@ -1991,6 +2058,7 @@ void Session::beamToggleViewOnly()
 
 Session::~Session()
 {
+    beamStopPreDecoderDrain();
     m_BeamNetwork->stop();
     // NB: This may not get destroyed for a long time! Don't put any non-trivial cleanup here.
     // Use Session::exec() or DeferredSessionCleanupTask instead.
@@ -2746,6 +2814,7 @@ private:
         SDL_assert(m_Session->m_VideoDecoder == nullptr);
 
         // Finish cleanup of the connection state
+        m_Session->beamStopPreDecoderDrain();
         LiStopConnection();
 
         // Perform a best-effort app quit
@@ -3342,12 +3411,35 @@ void Session::exec()
         defaultWindowFlags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN | SDL_WINDOW_SKIP_TASKBAR;
     }
 
+    // Beam: where the time goes between the finished handshake and the first decoded frame.
+    QElapsedTimer beamWindowTimer; beamWindowTimer.start();
+    qint64 beamWindowCreated = 0, beamWindowConfigured = 0, beamPresenceReady = 0;
+    Uint32 beamPlatformFlags = StreamUtils::getPlatformWindowFlags();
+    if (beamPlatformFlags & SDL_WINDOW_VULKAN) {
+#ifdef Q_OS_WIN32
+        // Beam: Windows hardware decoding renders through D3D11VA, but a Vulkan-capable window
+        // first loads the Vulkan driver of every GPU (0.7-1.8 s on a hybrid laptop). Keep it where
+        // Vulkan may render: software decoding, an explicit renderer choice, or a system that
+        // needed it before (see beamVerifyDecoderCache).
+        bool vulkanWindow = !m_BeamDecoderExpectedHardware ||
+                            m_Preferences->rendererSelection != StreamingPreferences::RS_AUTO ||
+                            m_Preferences->videoDecoderSelection == StreamingPreferences::VDS_FORCE_SOFTWARE ||
+                            QSettings().value("beamstream/vulkanwindow", false).toBool();
+#else
+        bool vulkanWindow = true;
+#endif
+        Utils::getEnvironmentVariableOverride("BEAM_VULKAN_WINDOW", &vulkanWindow);
+        if (!vulkanWindow) {
+            beamPlatformFlags &= ~SDL_WINDOW_VULKAN;
+            m_BeamVulkanWindowSkipped = true;
+        }
+    }
     m_Window = SDL_CreateWindow(windowName.c_str(),
                                 x,
                                 y,
                                 width,
                                 height,
-                                defaultWindowFlags | StreamUtils::getPlatformWindowFlags());
+                                defaultWindowFlags | beamPlatformFlags);
     if (!m_Window) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "SDL_CreateWindow() failed with platform flags: %s",
@@ -3373,6 +3465,7 @@ void Session::exec()
     }
 
     m_InputHandler->setWindow(m_Window);
+    beamWindowCreated = beamWindowTimer.elapsed();
 
     QSvgRenderer svgIconRenderer(QString(":/res/moonlight.svg"));
     QImage svgImage(ICON_SIZE, ICON_SIZE, QImage::Format_RGBA8888);
@@ -3441,6 +3534,7 @@ void Session::exec()
     SDL_SetHint(SDL_HINT_TIMER_RESOLUTION, "1");
 
     int currentDisplayIndex = SDL_GetWindowDisplayIndex(m_Window);
+    beamWindowConfigured = beamWindowTimer.elapsed();
 
     // Now that we're about to stream, any SDL_QUIT event is expected
     // unless it comes from the connection termination callback where
@@ -3449,16 +3543,29 @@ void Session::exec()
 
     // Start rich presence to indicate we're in game
     RichPresenceManager presence(*m_Preferences, m_App.name);
+    beamPresenceReady = beamWindowTimer.elapsed();
 
     // Toggle the stats overlay if requested by the user
     m_OverlayManager.setOverlayState(Overlay::OverlayDebug, m_BeamPipToken.isEmpty() && m_Preferences->showPerformanceOverlay);
 
     {
         QSettings settings;
-        m_BeamOverlayDrag.position = {settings.value("beamoverlay/x", 12).toInt(),
-                                     settings.value("beamoverlay/y", 12).toInt()};
+        const QVariant corner = settings.value("beamoverlay/corner");
+        if (corner.isValid()) {
+            m_BeamOverlayDrag.corner = static_cast<BeamOverlayDrag::Corner>(corner.toInt() & 3);
+        } else if (settings.contains("beamoverlay/x")) {
+            m_BeamOverlayDrag.position = {settings.value("beamoverlay/x", 12).toInt(),
+                                         settings.value("beamoverlay/y", 12).toInt()};
+            m_BeamOverlayLegacyPosition = true;
+        }
     }
     beamRenderBar();
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Beam: session window ready in %lld ms (window %lld, icon/display mode %lld, presence %lld, launcher %lld)",
+                (long long)beamWindowTimer.elapsed(), (long long)beamWindowCreated,
+                (long long)(beamWindowConfigured - beamWindowCreated), (long long)(beamPresenceReady - beamWindowConfigured),
+                (long long)(beamWindowTimer.elapsed() - beamPresenceReady));
 
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
@@ -3830,6 +3937,7 @@ void Session::exec()
 
                 // Choose a new decoder (hopefully the same one, but possibly
                 // not if a GPU was removed or something).
+                beamStopPreDecoderDrain();
                 if (!chooseDecoder(m_Preferences->videoDecoderSelection,
                                    m_Preferences->rendererSelection,
                                    m_Window, m_ActiveVideoFormat, m_ActiveVideoWidth,

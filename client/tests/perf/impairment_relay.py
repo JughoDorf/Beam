@@ -18,11 +18,14 @@ import selectors
 import socket
 import socketserver
 import ssl
+import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
 
 HOST = '127.0.0.1'
+# Profiles of the native forwarder udp_impair.cpp (1 Gbit/s-class packet rates).
+NATIVE_PROFILES = ('clean', 'lan1g', 'lan100', 'wifi5', 'wifi-busy', 'bufferbloat', 'route-switch')
 
 
 def configure_receive_buffer(sock, requested=1024 * 1024):
@@ -71,8 +74,12 @@ def mapped(data):
 
 class Relay:
     def __init__(self, certificate, key, client_context, profile='bursts', capacity_bps=3000000,
-                 bottleneck_start=12., bottleneck_end=40., feedback_outage=None):
-        assert profile in ('clean', 'bursts', 'bottleneck')
+                 bottleneck_start=12., bottleneck_end=40., feedback_outage=None, native=None, seed=1,
+                 native_stats=None):
+        # native: path to udp_impair.exe; then UDP is forwarded by it with a NATIVE_PROFILES profile
+        # (video impaired, audio/control unchanged) and this process keeps HTTPS/RTSP only.
+        self.native, self.seed, self.native_stats, self.processes = native, int(seed), native_stats, []
+        assert profile in (NATIVE_PROFILES if native else ('clean', 'bursts', 'bottleneck'))
         self.profile, self.client_context = profile, client_context
         assert 100000 <= capacity_bps <= 100000000
         self.capacity_bps = capacity_bps
@@ -220,7 +227,20 @@ class Relay:
         server.daemon_threads = True
         self.servers.append(server)
         self.spawn(server.serve_forever, .05)
+        if self.native:
+            # The native forwarder starts its profile clock at the first video packet;
+            # this approximate start only paces the caller's run length.
+            self.started = time.monotonic()
         for offset in (9, 10, 11):
+            if self.native:
+                command = [str(self.native), '--front', str(47000 + offset), '--back', str(48000 + offset),
+                           '--profile', self.profile if offset == 9 else 'clean', '--seed', str(self.seed)]
+                if offset == 9:
+                    command.append('--impair')
+                    if self.native_stats:
+                        command += ['--stats', str(self.native_stats)]
+                self.processes.append(subprocess.Popen(command, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)))
+                continue
             front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self.stats['receive_buffer_front_'+str(offset)] = configure_receive_buffer(front)
             front.bind((HOST, 47000 + offset))
@@ -305,6 +325,10 @@ class Relay:
 
     def close(self):
         self.done.set()
+        for process in self.processes:
+            process.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(5)
         for server in self.servers:
             server.shutdown()
             server.server_close()
