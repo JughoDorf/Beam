@@ -184,10 +184,10 @@ QString BeamBar::fontFamily()
     return m_FontFamily;
 }
 
-int BeamBar::launcherSize(float scale, int maxWidth, int maxHeight)
+int BeamBar::launcherSize(float scale, int maxWidth, int maxHeight, int sizePercent)
 {
     // Adapts to the window: see BeamOverlayDrag::launcherSize (shared with hit testing tests).
-    return BeamOverlayDrag::launcherSize(scale, maxWidth, maxHeight);
+    return BeamOverlayDrag::launcherSize(scale, maxWidth, maxHeight, sizePercent);
 }
 
 bool BeamBar::launcherUnchanged(int size, int hoverIndex) const

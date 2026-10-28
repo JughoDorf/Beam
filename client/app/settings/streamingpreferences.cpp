@@ -1,5 +1,6 @@
 #include "streamingpreferences.h"
 #include "utils.h"
+#include "streaming/beamoverlaydrag.h"
 
 #include <QGuiApplication>
 #include <QScreen>
@@ -57,6 +58,9 @@
 #define SER_KEEPAWAKE "keepawake"
 #define SER_BEAMVIEWONLY "beamviewonly"
 #define SER_BEAMOVERLAYBUTTON "beamoverlaybutton"
+#define SER_BEAMOVERLAYSIZE "beamoverlaysize"
+#define SER_BEAMOVERLAYMARGIN "beamoverlaymargin"
+#define SER_BEAMOVERLAYCORNER "beamoverlay/corner"
 #define SER_BEAMSTRETCH "beamstretch"
 #define SER_BEAMPIP "beampip"
 #define SER_BEAMSTARTAUDIO "beamstartaudio"
@@ -300,6 +304,8 @@ void StreamingPreferences::reload()
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
     beamViewOnly = settings.value(SER_BEAMVIEWONLY, false).toBool();
     beamOverlayButton = settings.value(SER_BEAMOVERLAYBUTTON, true).toBool();
+    beamOverlaySize = qBound(50, settings.value(SER_BEAMOVERLAYSIZE, 100).toInt(), 200);
+    beamOverlayMargin = qBound(0, settings.value(SER_BEAMOVERLAYMARGIN, 100).toInt(), 300);
     beamStretch = settings.value(SER_BEAMSTRETCH, false).toBool();
     beamPip = settings.value(SER_BEAMPIP, false).toBool();
     beamStartAudio = settings.value(SER_BEAMSTARTAUDIO, true).toBool();
@@ -538,6 +544,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_KEEPAWAKE, keepAwake);
     settings.setValue(SER_BEAMVIEWONLY, beamViewOnly);
     settings.setValue(SER_BEAMOVERLAYBUTTON, beamOverlayButton);
+    settings.setValue(SER_BEAMOVERLAYSIZE, beamOverlaySize);
+    settings.setValue(SER_BEAMOVERLAYMARGIN, beamOverlayMargin);
     settings.setValue(SER_BEAMSTRETCH, beamStretch);
     settings.setValue(SER_BEAMPIP, beamPip);
     settings.setValue(SER_BEAMSTARTAUDIO, beamStartAudio);
@@ -548,6 +556,31 @@ void StreamingPreferences::save()
     settings.remove("beamnetworkmode"); // Obsolete optimization profile; never used by transport.
     settings.setValue(modeKey(SER_BEAMCLIPBOARD), beamClipboard);
     settings.setValue("beamAdaptiveNetwork", beamAdaptiveNetwork);
+}
+
+int StreamingPreferences::beamOverlayCorner() const
+{
+    return QSettings().value(SER_BEAMOVERLAYCORNER, 0).toInt() & 3;
+}
+
+void StreamingPreferences::setBeamOverlayCorner(int corner)
+{
+    corner &= 3;
+    QSettings settings;
+    if (settings.contains(SER_BEAMOVERLAYCORNER) && settings.value(SER_BEAMOVERLAYCORNER).toInt() == corner) return;
+    settings.setValue(SER_BEAMOVERLAYCORNER, corner);
+    emit beamOverlayCornerChanged();
+}
+
+QRect StreamingPreferences::beamOverlayPreview(int width, int height) const
+{
+    // The same placement as in a session (BeamOverlayDrag), outside a drag.
+    BeamOverlayDrag drag;
+    drag.corner = static_cast<BeamOverlayDrag::Corner>(beamOverlayCorner());
+    drag.marginPercent = beamOverlayMargin;
+    const int size = BeamOverlayDrag::launcherSize(1.0f, width, height, beamOverlaySize);
+    drag.anchor(width, height, size);
+    return QRect(drag.position.x, drag.position.y, size, size);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

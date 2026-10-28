@@ -45,6 +45,25 @@ int main()
     assert(drag.corner == BeamOverlayDrag::BottomRight);
     drag.anchor(1280, 720, BeamOverlayDrag::launcherSize(1.0f, 1280, 720));
     assert(drag.position.x == 1280 - 40 - 40 && drag.position.y == 720 - 40 - 40);
-    assert(BeamOverlayDrag::margin(59) == 59 && BeamOverlayDrag::margin(12) == 16);
+    assert(BeamOverlayDrag::margin(59) == 59 && BeamOverlayDrag::margin(12) == 12 && BeamOverlayDrag::margin(4) == 8);
+
+    // Settings: size 50..200% of the adaptive size, margin 0..300% of the button size.
+    assert(BeamOverlayDrag::launcherSize(1.0f, 1920, 1080, 150) == 89);  // 59.4 * 1.5
+    assert(BeamOverlayDrag::launcherSize(1.0f, 1920, 1080, 10) == 30);   // clamped to 50%
+    assert(BeamOverlayDrag::launcherSize(1.0f, 300, 200, 200) == 66);    // 72 points, but a third of the short side
+    assert(BeamOverlayDrag::margin(59, 200) == 118 && BeamOverlayDrag::margin(59, 0) == 8 &&
+           BeamOverlayDrag::margin(59, 1000) == 177);
+    BeamOverlayDrag wide;
+    wide.marginPercent = 200;
+    wide.corner = BeamOverlayDrag::TopRight;
+    wide.anchor(1920, 1080, 59);
+    assert(wide.position.x == 1920 - 59 - 118 && wide.position.y == 118);
+    // In a small window a large margin stops at the middle, so the corner stays the same after a click.
+    wide.marginPercent = 300;
+    wide.corner = BeamOverlayDrag::BottomRight;
+    wide.anchor(320, 240, 40);
+    assert(wide.position.x == 320 - 40 - 120 && wide.position.y == 240 - 40 - 80);
+    wide.snap(320, 240, 40);
+    assert(wide.corner == BeamOverlayDrag::BottomRight);
     std::puts("PASS: Beam launcher corners, margins and window-adaptive size");
 }

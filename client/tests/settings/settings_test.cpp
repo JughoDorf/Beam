@@ -102,6 +102,15 @@ static int itemCount(QQuickItem* item) {
     for (auto child : item->childItems()) count += itemCount(child);
     return count;
 }
+// Repeater delegates are visual children only, so QObject::findChild does not see them.
+static QQuickItem* visualChild(QQuickItem* item, const QString& name)
+{
+    if (item->objectName() == name) return item;
+    for (auto child : item->childItems())
+        if (auto found = visualChild(child, name)) return found;
+    return nullptr;
+}
+
 static void checkHorizontalBounds(QQuickItem* item, QQuickItem* viewport) {
     const QByteArray kind = item->metaObject()->className();
     if (item->isVisible() && (kind.contains("CheckBox") || kind.contains("ComboBox") || kind.contains("Slider"))) {
@@ -445,6 +454,24 @@ int main(int argc, char** argv) {
     prefs->save(); prefs->beamPip = false; prefs->reload();
     require(prefs->beamPip && prefs->fps == 120 && prefs->bitrateKbps == 42000,
             "BeamPiP persists without changing primary video settings");
+    // Beam button: the preview uses the session placement; corner has its own key, size and margin persist.
+    auto preview = window->findChild<QObject*>("beamButtonPreview");
+    require(preview && prefs->beamOverlaySize == 100 && prefs->beamOverlayMargin == 100 && prefs->beamOverlayCorner() == 0,
+            "Beam button settings start with defaults");
+    require(preview->property("button").toRect() == QRect(59, 59, 59, 59), "preview: 1080p button 59 px, 59 px from the edges");
+    prefs->setProperty("beamOverlaySize", 150); prefs->setProperty("beamOverlayMargin", 200);
+    require(QMetaObject::invokeMethod(visualChild(window->contentItem(), "beamButtonCorner3"), "clicked"), "corner choice can be clicked");
+    QTest::qWait(50);
+    require(QSettings().value("beamoverlay/corner").toInt() == 3, "corner is stored where the session reads it");
+    require(preview->property("button").toRect() == QRect(1920 - 89 - 178, 1080 - 89 - 178, 89, 89), "preview follows size, margin and corner");
+    prefs->save(); prefs->beamOverlaySize = 100; prefs->beamOverlayMargin = 100; prefs->reload();
+    require(prefs->beamOverlaySize == 150 && prefs->beamOverlayMargin == 200 && prefs->beamOverlayCorner() == 3, "Beam button settings persist");
+    QSettings().setValue("beamoverlay/corner", 1);  // moved by a drag in a session
+    prefs->save();
+    require(prefs->beamOverlayCorner() == 1, "saving settings keeps the corner chosen in a session");
+    require(QMetaObject::invokeMethod(window->findChild<QObject*>("beamButtonReset"), "clicked"), "reset can be clicked");
+    require(prefs->beamOverlaySize == 100 && prefs->beamOverlayMargin == 100 && prefs->beamOverlayCorner() == 1, "reset restores size and margin only");
+    prefs->setBeamOverlayCorner(0);
     delete window;
     prefs->setBeamMode(StreamingPreferences::BM_WORK);
     prefs->width = 1366; prefs->height = 768; prefs->fps = 75; prefs->bitrateKbps = 23000;

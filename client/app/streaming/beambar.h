@@ -97,7 +97,7 @@ public:
     /** Whether a side panel with @p rows rows fits beside the menu in this window. */
     static bool sidePanelFits(float scale, int windowWidth, int windowHeight, SDL_Point button,
                               int buttonSize, int rows);
-    static int launcherSize(float scale, int maxWidth, int maxHeight);
+    static int launcherSize(float scale, int maxWidth, int maxHeight, int sizePercent = 100);
 
     /** A closed launcher depends only on its pixel size and hover opacity.
      * Its existing renderer texture can be kept when both are unchanged. */

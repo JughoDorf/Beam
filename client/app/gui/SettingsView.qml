@@ -1688,7 +1688,7 @@ Item {
     Component {
         id: sessionPage
         Column {
-            property Item firstControl: overlayButtonCheck
+            property Item firstControl: beamPipCheck
             spacing: 12
             BeamSettingsGroup {
                 width: parent.width
@@ -1696,13 +1696,7 @@ Item {
                 Column {
                     anchors.fill: parent; spacing: 6
                     SettingsCheckBox {
-                        id: overlayButtonCheck
-                        objectName: "overlayButtonCheck"
-                        text: qsTr("Показывать кнопку оверлея Beam"); checked: StreamingPreferences.beamOverlayButton
-                        onToggled: StreamingPreferences.beamOverlayButton = checked
-                    }
-                    SettingsLabel { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Кнопка перемещается мышью. Меню доступно через Ctrl+Alt+Shift+B даже при скрытой кнопке. Настройка применяется при следующем подключении.") }
-                    SettingsCheckBox {
+                        id: beamPipCheck
                         objectName: "beamPipCheck"
                         text: "BeamPiP"; checked: StreamingPreferences.beamPip
                         onToggled: StreamingPreferences.beamPip = checked
@@ -1713,6 +1707,87 @@ Item {
                         onToggled: StreamingPreferences.beamStretch = checked
                     }
                     SettingsLabel { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Заполнять окно видеопотоком без сохранения пропорций. Разрешение удалённого экрана не меняется. Настройка общая для обоих режимов.") }
+                }
+            }
+
+            BeamSettingsGroup {
+                objectName: "beamButtonGroup"
+                width: parent.width
+                title: qsTr("Кнопка Beam")
+                Column {
+                    anchors.fill: parent; spacing: 6
+                    SettingsCheckBox {
+                        id: overlayButtonCheck
+                        objectName: "overlayButtonCheck"
+                        text: qsTr("Показывать кнопку оверлея Beam"); checked: StreamingPreferences.beamOverlayButton
+                        onToggled: StreamingPreferences.beamOverlayButton = checked
+                    }
+                    SettingsLabel { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Кнопка держится за угол окна, размер подстраивается под окно. Перетащите её мышью к другому углу. Меню доступно через Ctrl+Alt+Shift+B даже при скрытой кнопке. Настройки применяются при следующем подключении.") }
+
+                    // Preview: the button in a 1920 x 1080 window, placed exactly as in a session.
+                    Rectangle {
+                        id: overlayPreview
+                        objectName: "beamButtonPreview"
+                        readonly property rect button: {
+                            StreamingPreferences.beamOverlaySize; StreamingPreferences.beamOverlayMargin; StreamingPreferences.beamOverlayCorner
+                            return StreamingPreferences.beamOverlayPreview(1920, 1080)
+                        }
+                        width: Math.min(parent.width, 320); height: Math.round(width * 9 / 16)
+                        radius: settingsStyle.smallRadius
+                        color: "transparent"; border.width: 1; border.color: settingsStyle.border
+                        opacity: StreamingPreferences.beamOverlayButton ? 1 : 0.45
+                        Rectangle {
+                            x: overlayPreview.button.x * overlayPreview.width / 1920
+                            y: overlayPreview.button.y * overlayPreview.height / 1080
+                            width: Math.max(3, overlayPreview.button.width * overlayPreview.width / 1920); height: width
+                            radius: Math.max(1, width / 5)
+                            color: settingsStyle.accent
+                        }
+                        Accessible.name: qsTr("Положение кнопки Beam в окне 1920×1080")
+                    }
+
+                    SettingsLabel { width: parent.width; font.pixelSize: 13; text: qsTr("Размер: %1%").arg(overlaySizeSlider.value) }
+                    SettingsSlider {
+                        id: overlaySizeSlider
+                        objectName: "beamButtonSizeSlider"
+                        width: parent.width
+                        from: 50; to: 200; stepSize: 10; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamOverlaySize
+                        onMoved: StreamingPreferences.beamOverlaySize = value
+                        Accessible.name: qsTr("Размер кнопки Beam")
+                    }
+                    SettingsLabel { width: parent.width; font.pixelSize: 13; text: qsTr("Отступ от краёв: %1% размера кнопки").arg(overlayMarginSlider.value) }
+                    SettingsSlider {
+                        id: overlayMarginSlider
+                        objectName: "beamButtonMarginSlider"
+                        width: parent.width
+                        from: 0; to: 300; stepSize: 25; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamOverlayMargin
+                        onMoved: StreamingPreferences.beamOverlayMargin = value
+                        Accessible.name: qsTr("Отступ кнопки Beam от краёв окна")
+                    }
+                    SettingsLabel { width: parent.width; font.pixelSize: 13; text: qsTr("Угол окна") }
+                    Flow {
+                        width: parent.width; spacing: 6
+                        Repeater {
+                            model: [qsTr("Левый верхний"), qsTr("Правый верхний"), qsTr("Левый нижний"), qsTr("Правый нижний")]
+                            BeamSettingsButton {
+                                objectName: "beamButtonCorner" + index
+                                text: modelData
+                                checked: StreamingPreferences.beamOverlayCorner === index
+                                onClicked: StreamingPreferences.beamOverlayCorner = index
+                            }
+                        }
+                    }
+                    BeamSettingsButton {
+                        objectName: "beamButtonReset"
+                        text: qsTr("Размер и отступ по умолчанию")
+                        enabled: StreamingPreferences.beamOverlaySize !== 100 || StreamingPreferences.beamOverlayMargin !== 100
+                        onClicked: {
+                            StreamingPreferences.beamOverlaySize = 100; StreamingPreferences.beamOverlayMargin = 100
+                            overlaySizeSlider.value = 100; overlayMarginSlider.value = 100
+                        }
+                    }
                 }
             }
 

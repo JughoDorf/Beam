@@ -1442,7 +1442,9 @@ void Session::beamRenderBar(bool force)
     SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
     if (windowWidth < 64 || windowHeight < 64) return;
     const float scale = beamUiScale();
-    const int buttonSize = BeamBar::launcherSize(scale, windowWidth, windowHeight);
+    // Size and margin come from the "Кнопка Beam" settings; the corner is the session's own.
+    const int buttonSize = BeamBar::launcherSize(scale, windowWidth, windowHeight, m_Preferences->beamOverlaySize);
+    m_BeamOverlayDrag.marginPercent = m_Preferences->beamOverlayMargin;
     if (m_BeamOverlayLegacyPosition) {
         // Saved by an older client in pixels: attach it to the nearest corner once.
         m_BeamOverlayLegacyPosition = false;

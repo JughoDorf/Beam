@@ -13,21 +13,23 @@ public:
 
     SDL_Point position = {12, 12};
     Corner corner = TopLeft;
+    int marginPercent = 100;  ///< Gap to the window edges in percent of the launcher size (settings).
     bool pressed = false;
     bool moved = false;
 
     /** Launcher size: about 5.5% of the window's short side in logical points,
-     * 36..72 points, never more than a third of the short side. */
-    static int launcherSize(float scale, int width, int height)
+     * 36..72 points, scaled by sizePercent (50..200), never more than a third of the short side. */
+    static int launcherSize(float scale, int width, int height, int sizePercent = 100)
     {
         const float dpi = scale > 0.25f ? scale : 1.0f;
         const int shortSide = SDL_max(1, SDL_min(width, height));
         float points = shortSide / dpi * 0.055f;
         points = points < 36.0f ? 36.0f : (points > 72.0f ? 72.0f : points);
+        points *= SDL_clamp(sizePercent, 50, 200) / 100.0f;
         return SDL_max(1, SDL_min((int)std::lround(points * dpi), shortSide / 3));
     }
-    /** Gap between the launcher and the window edges: its own size, at least 16 pixels. */
-    static int margin(int buttonSize) { return SDL_max(16, buttonSize); }
+    /** Gap between the launcher and the window edges: percent (0..300) of its size, at least 8 pixels. */
+    static int margin(int buttonSize, int percent = 100) { return SDL_max(8, buttonSize * SDL_clamp(percent, 0, 300) / 100); }
 
     void begin(int x, int y)
     {
@@ -48,9 +50,12 @@ public:
     /** Place the launcher at its corner (outside a drag). */
     void anchor(int width, int height, int buttonSize)
     {
-        const int gap = margin(buttonSize);
-        position.x = (corner & 1) ? width - buttonSize - gap : gap;
-        position.y = (corner & 2) ? height - buttonSize - gap : gap;
+        // A large margin never pushes the launcher past the middle: it stays in its corner's quarter.
+        const int gap = margin(buttonSize, marginPercent);
+        const int gapX = SDL_min(gap, SDL_max(0, width / 2 - buttonSize));
+        const int gapY = SDL_min(gap, SDL_max(0, height / 2 - buttonSize));
+        position.x = (corner & 1) ? width - buttonSize - gapX : gapX;
+        position.y = (corner & 2) ? height - buttonSize - gapY : gapY;
         constrain(width, height, buttonSize);
     }
     /** Attach to the corner nearest to the launcher's centre, then place it there. */

@@ -173,6 +173,9 @@ public:
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
     Q_PROPERTY(bool beamViewOnly MEMBER beamViewOnly NOTIFY beamViewOnlyChanged)
     Q_PROPERTY(bool beamOverlayButton MEMBER beamOverlayButton NOTIFY beamOverlayButtonChanged)
+    Q_PROPERTY(int beamOverlaySize MEMBER beamOverlaySize NOTIFY beamOverlaySizeChanged)
+    Q_PROPERTY(int beamOverlayMargin MEMBER beamOverlayMargin NOTIFY beamOverlayMarginChanged)
+    Q_PROPERTY(int beamOverlayCorner READ beamOverlayCorner WRITE setBeamOverlayCorner NOTIFY beamOverlayCornerChanged)
     Q_PROPERTY(bool beamStretch MEMBER beamStretch NOTIFY beamStretchChanged)
     Q_PROPERTY(bool beamPip MEMBER beamPip NOTIFY beamPipChanged)
     Q_PROPERTY(bool beamStartAudio MEMBER beamStartAudio NOTIFY beamStartAudioChanged)
@@ -227,6 +230,16 @@ public:
     bool swapFaceButtons;
     bool keepAwake;
     bool beamOverlayButton;
+    int beamOverlaySize;    ///< Beam button size, percent of the window-adaptive size (50..200).
+    int beamOverlayMargin;  ///< Gap to the window edges, percent of the button size (0..300).
+
+    /** Window corner of the Beam button (0 top left, 1 top right, 2 bottom left, 3 bottom right).
+     * Stored directly in "beamoverlay/corner", which a session also updates after a drag,
+     * so save() never writes a stale value over it. */
+    int beamOverlayCorner() const;
+    void setBeamOverlayCorner(int corner);
+    /** Beam button rectangle in a width x height window at 1x scale, for the settings preview. */
+    Q_INVOKABLE QRect beamOverlayPreview(int width, int height) const;
     bool beamStretch;
     bool beamPip;
     bool beamStartAudio;
@@ -286,6 +299,9 @@ signals:
     void keepAwakeChanged();
     void beamViewOnlyChanged();
     void beamOverlayButtonChanged();
+    void beamOverlaySizeChanged();
+    void beamOverlayMarginChanged();
+    void beamOverlayCornerChanged();
     void beamStretchChanged();
     void beamPipChanged();
     void beamStartAudioChanged();
