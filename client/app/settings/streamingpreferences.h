@@ -176,6 +176,20 @@ public:
     Q_PROPERTY(int beamOverlaySize MEMBER beamOverlaySize NOTIFY beamOverlaySizeChanged)
     Q_PROPERTY(int beamOverlayMargin MEMBER beamOverlayMargin NOTIFY beamOverlayMarginChanged)
     Q_PROPERTY(int beamOverlayCorner READ beamOverlayCorner WRITE setBeamOverlayCorner NOTIFY beamOverlayCornerChanged)
+    Q_PROPERTY(int beamOverlayMode MEMBER beamOverlayMode NOTIFY beamOverlayModeChanged)
+    Q_PROPERTY(int beamCompactPosition MEMBER beamCompactPosition NOTIFY beamCompactPositionChanged)
+    Q_PROPERTY(bool beamCompactAutoHide MEMBER beamCompactAutoHide NOTIFY beamCompactAutoHideChanged)
+    Q_PROPERTY(bool beamCompactPinned MEMBER beamCompactPinned NOTIFY beamCompactPinnedChanged)
+    Q_PROPERTY(int beamCompactOpacity MEMBER beamCompactOpacity NOTIFY beamCompactOpacityChanged)
+    Q_PROPERTY(int beamCompactCorner READ beamCompactCorner WRITE setBeamCompactCorner NOTIFY beamCompactPositionRevisionChanged)
+    Q_PROPERTY(double beamCompactX READ beamCompactX WRITE setBeamCompactX NOTIFY beamCompactPositionChanged)
+    Q_PROPERTY(double beamCompactY READ beamCompactY WRITE setBeamCompactY NOTIFY beamCompactPositionChanged)
+    Q_PROPERTY(int beamCompactPositionRevision READ beamCompactPositionRevision NOTIFY beamCompactPositionChanged)
+    Q_PROPERTY(int beamDrawingColor MEMBER beamDrawingColor NOTIFY beamDrawingColorChanged)
+    Q_PROPERTY(int beamDrawingWidth MEMBER beamDrawingWidth NOTIFY beamDrawingWidthChanged)
+    Q_PROPERTY(int beamDrawingTool MEMBER beamDrawingTool NOTIFY beamDrawingToolChanged)
+    Q_PROPERTY(int beamDrawingOpacity MEMBER beamDrawingOpacity NOTIFY beamDrawingOpacityChanged)
+    Q_PROPERTY(int beamDrawingLifetime MEMBER beamDrawingLifetime NOTIFY beamDrawingLifetimeChanged)
     Q_PROPERTY(bool beamStretch MEMBER beamStretch NOTIFY beamStretchChanged)
     Q_PROPERTY(bool beamPip MEMBER beamPip NOTIFY beamPipChanged)
     Q_PROPERTY(bool beamStartAudio MEMBER beamStartAudio NOTIFY beamStartAudioChanged)
@@ -232,6 +246,16 @@ public:
     bool beamOverlayButton;
     int beamOverlaySize;    ///< Beam button size, percent of the window-adaptive size (50..200).
     int beamOverlayMargin;  ///< Gap to the window edges, percent of the button size (0..300).
+    int beamOverlayMode = 0; // 0: classic button, 1: compact panel.
+    int beamCompactPosition = 0; // 0: top-center, 1: bottom-center.
+    bool beamCompactAutoHide = false;
+    bool beamCompactPinned = false;
+    int beamCompactOpacity = 90; // Percent.
+    int beamDrawingColor = 0xffca28; ///< RGB, without an alpha byte.
+    int beamDrawingWidth = 4; ///< Pen/eraser width, 1..12 pixels.
+    int beamDrawingTool = 0; ///< 0 pen, 1 eraser.
+    int beamDrawingOpacity = 100; ///< Line opacity, 20..100 percent.
+    int beamDrawingLifetime = 1; ///< New strokes expire after 1..60 seconds (default 1).
 
     /** Window corner of the Beam button (0 top left, 1 top right, 2 bottom left, 3 bottom right).
      * Stored directly in "beamoverlay/corner", which a session also updates after a drag,
@@ -240,6 +264,15 @@ public:
     void setBeamOverlayCorner(int corner);
     /** Beam button rectangle in a width x height window at 1x scale, for the settings preview. */
     Q_INVOKABLE QRect beamOverlayPreview(int width, int height) const;
+    /** Compact placement has separate direct keys so save() cannot undo a session drag. */
+    int beamCompactCorner() const;
+    void setBeamCompactCorner(int corner);
+    double beamCompactX() const;
+    double beamCompactY() const;
+    void setBeamCompactX(double position);
+    void setBeamCompactY(double position);
+    int beamCompactPositionRevision() const;
+    Q_INVOKABLE void resetBeamCompactPosition();
     bool beamStretch;
     bool beamPip;
     bool beamStartAudio;
@@ -302,6 +335,17 @@ signals:
     void beamOverlaySizeChanged();
     void beamOverlayMarginChanged();
     void beamOverlayCornerChanged();
+    void beamOverlayModeChanged();
+    void beamCompactPositionChanged();
+    void beamCompactPositionRevisionChanged();
+    void beamCompactAutoHideChanged();
+    void beamCompactPinnedChanged();
+    void beamCompactOpacityChanged();
+    void beamDrawingColorChanged();
+    void beamDrawingWidthChanged();
+    void beamDrawingToolChanged();
+    void beamDrawingOpacityChanged();
+    void beamDrawingLifetimeChanged();
     void beamStretchChanged();
     void beamPipChanged();
     void beamStartAudioChanged();

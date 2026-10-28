@@ -233,6 +233,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->beamPreviewSupported = info.value("BeamPreviewSupported") == "1";
     this->beamDrawing = info.value("BeamDrawingSupported") == "1" && info.value("BeamDrawing") == "1";
     this->beamDrawingSeconds = qBound(1, info.value("BeamDrawingSeconds").toInt(), 60);
+    this->beamDrawingProtocol = qBound(1, info.value("BeamDrawingProtocol").toInt(), 2);
     const auto sessions = info.value("BeamActiveSessions");
     this->beamActiveSessions = sessions.isEmpty() ? -1 : sessions.toInt();
 }
@@ -591,6 +592,7 @@ bool NvComputer::update(const NvComputer& that, bool* pingChanged)
     ASSIGN_IF_CHANGED(beamGamepad);
     ASSIGN_IF_CHANGED(beamDrawing);
     ASSIGN_IF_CHANGED(beamDrawingSeconds);
+    ASSIGN_IF_CHANGED(beamDrawingProtocol);
     ASSIGN_IF_CHANGED(beamIndependentDisplays);
     // The ping differs on almost every poll: the polling thread refreshes only its label
     if (this->beamPingMs != that.beamPingMs) {

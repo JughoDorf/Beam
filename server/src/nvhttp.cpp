@@ -1382,6 +1382,7 @@ namespace nvhttp {
 #ifdef _WIN32
       const auto drawing_user = beam::users::find(named_cert_p->beam_user);
       tree.put("root.BeamDrawingSupported", 1);
+      tree.put("root.BeamDrawingProtocol", 2);
       tree.put("root.BeamDrawing", drawing_user && drawing_user->enabled && drawing_user->drawing ? 1 : 0);
       tree.put("root.BeamDrawingSeconds", drawing_user ? drawing_user->drawing_seconds : 5);
 #endif
@@ -2440,6 +2441,7 @@ namespace nvhttp {
     if (request->method == "GET") {
       pt::ptree tree; tree.put("root.<xmlattr>.status_code", 200);
       tree.put("root.drawing_epoch", state->epoch); tree.put("root.drawing_seconds", user->drawing_seconds);
+      tree.put("root.drawing_protocol", 2);
       std::ostringstream data; pt::write_xml(data, tree); response->write(data.str()); return;
     }
     try {
@@ -2459,8 +2461,18 @@ namespace nvhttp {
         }
         command.display = display->id; command.x = display->x; command.y = display->y;
         command.width = display->width; command.height = display->height; command.seconds = user->drawing_seconds;
+        if (json.contains("protocol")) {
+          const auto &protocol = json.at("protocol");
+          if (!protocol.is_number_integer() || protocol.get<int>() != 2) { beam_reply(response, 400); return; }
+          const auto &seconds = json.at("seconds"), &opacity = json.at("opacity"), &tool = json.at("tool");
+          if (!seconds.is_number_integer() || !opacity.is_number_integer() || !tool.is_string()) { beam_reply(response, 400); return; }
+          command.seconds = seconds.get<int>(); command.opacity = opacity.get<int>();
+          const auto name = tool.get<std::string>();
+          if (name != "pen" && name != "eraser") { beam_reply(response, 400); return; }
+          command.eraser = name == "eraser";
+        }
         command.stroke = json.at("stroke").get<std::string>();
-        const auto color = json.at("color").get<int64_t>();
+        const auto color = command.eraser ? 0 : json.at("color").get<int64_t>();
         if (color < 0 || color > 0xffffff) { beam_reply(response, 400); return; }
         command.color = uint32_t(color);
         command.thickness = json.value("size", 4);

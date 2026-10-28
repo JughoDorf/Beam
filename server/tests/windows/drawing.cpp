@@ -19,6 +19,14 @@ int main() {
   bad = c; bad.thickness = 0; assert(!valid(bad));
   bad = c; bad.thickness = 13; assert(!valid(bad));
   bad = c; bad.stroke.resize(65); assert(!valid(bad));
+  bad = c; bad.opacity = 19; assert(!valid(bad));
+  bad = c; bad.opacity = 101; assert(!valid(bad));
   c.clear = true; assert(!valid(c)); c.points.clear(); assert(valid(c));
-  std::cout << "PASS: bounded drawing commands, coordinates, lifetimes, colors and owner clearing\n";
+  // Protocol 2: tool, opacity and lifetime per stroke.
+  c = {}; c.owner = "paired-device|session|epoch"; c.stroke = "two"; c.display = "monitor";
+  c.width = 1920; c.height = 1080; c.points = {{5000, 5000}};
+  c.opacity = 60; c.seconds = 10; c.eraser = false; assert(valid(c));
+  c.eraser = true; c.opacity = 100; assert(valid(c));
+  std::cout << "PASS: bounded drawing command validates, protocol 1 and 2\n";
+  return 0;
 }

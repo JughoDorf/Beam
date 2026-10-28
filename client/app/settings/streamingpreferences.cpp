@@ -61,6 +61,20 @@
 #define SER_BEAMOVERLAYSIZE "beamoverlaysize"
 #define SER_BEAMOVERLAYMARGIN "beamoverlaymargin"
 #define SER_BEAMOVERLAYCORNER "beamoverlay/corner"
+#define SER_BEAMOVERLAYMODE "beamoverlay/mode"
+#define SER_BEAMCOMPACTPOSITION "beamoverlay/compactPosition"
+#define SER_BEAMCOMPACTAUTOHIDE "beamoverlay/compactAutoHide"
+#define SER_BEAMCOMPACTPINNED "beamoverlay/compactPinned"
+#define SER_BEAMCOMPACTOPACITY "beamoverlay/compactOpacity"
+#define SER_BEAMCOMPACTCORNER "beamoverlay/compactCorner"
+#define SER_BEAMCOMPACTX "beamoverlay/compactX"
+#define SER_BEAMCOMPACTY "beamoverlay/compactY"
+#define SER_BEAMCOMPACTREVISION "beamoverlay/compactRevision"
+#define SER_BEAMDRAWINGCOLOR "beamdrawing/color"
+#define SER_BEAMDRAWINGWIDTH "beamdrawing/width"
+#define SER_BEAMDRAWINGTOOL "beamdrawing/tool"
+#define SER_BEAMDRAWINGOPACITY "beamdrawing/opacity"
+#define SER_BEAMDRAWINGLIFETIME "beamdrawing/lifetime"
 #define SER_BEAMSTRETCH "beamstretch"
 #define SER_BEAMPIP "beampip"
 #define SER_BEAMSTARTAUDIO "beamstartaudio"
@@ -306,6 +320,16 @@ void StreamingPreferences::reload()
     beamOverlayButton = settings.value(SER_BEAMOVERLAYBUTTON, true).toBool();
     beamOverlaySize = qBound(50, settings.value(SER_BEAMOVERLAYSIZE, 100).toInt(), 200);
     beamOverlayMargin = qBound(0, settings.value(SER_BEAMOVERLAYMARGIN, 100).toInt(), 300);
+    beamOverlayMode = qBound(0, settings.value(SER_BEAMOVERLAYMODE, 0).toInt(), 1);
+    beamCompactPosition = qBound(0, settings.value(SER_BEAMCOMPACTPOSITION, 0).toInt(), 1);
+    beamCompactAutoHide = settings.value(SER_BEAMCOMPACTAUTOHIDE, false).toBool();
+    beamCompactPinned = settings.value(SER_BEAMCOMPACTPINNED, false).toBool();
+    beamCompactOpacity = qBound(40, settings.value(SER_BEAMCOMPACTOPACITY, 90).toInt(), 100);
+    beamDrawingColor = qBound(0, settings.value(SER_BEAMDRAWINGCOLOR, 0xffca28).toInt(), 0xffffff);
+    beamDrawingWidth = qBound(1, settings.value(SER_BEAMDRAWINGWIDTH, 4).toInt(), 12);
+    beamDrawingTool = qBound(0, settings.value(SER_BEAMDRAWINGTOOL, 0).toInt(), 1);
+    beamDrawingOpacity = qBound(20, settings.value(SER_BEAMDRAWINGOPACITY, 100).toInt(), 100);
+    beamDrawingLifetime = qBound(1, settings.value(SER_BEAMDRAWINGLIFETIME, 1).toInt(), 60);
     beamStretch = settings.value(SER_BEAMSTRETCH, false).toBool();
     beamPip = settings.value(SER_BEAMPIP, false).toBool();
     beamStartAudio = settings.value(SER_BEAMSTARTAUDIO, true).toBool();
@@ -546,6 +570,16 @@ void StreamingPreferences::save()
     settings.setValue(SER_BEAMOVERLAYBUTTON, beamOverlayButton);
     settings.setValue(SER_BEAMOVERLAYSIZE, beamOverlaySize);
     settings.setValue(SER_BEAMOVERLAYMARGIN, beamOverlayMargin);
+    settings.setValue(SER_BEAMOVERLAYMODE, qBound(0, beamOverlayMode, 1));
+    settings.setValue(SER_BEAMCOMPACTPOSITION, qBound(0, beamCompactPosition, 1));
+    settings.setValue(SER_BEAMCOMPACTAUTOHIDE, beamCompactAutoHide);
+    settings.setValue(SER_BEAMCOMPACTPINNED, beamCompactPinned);
+    settings.setValue(SER_BEAMCOMPACTOPACITY, qBound(40, beamCompactOpacity, 100));
+    settings.setValue(SER_BEAMDRAWINGCOLOR, qBound(0, beamDrawingColor, 0xffffff));
+    settings.setValue(SER_BEAMDRAWINGWIDTH, qBound(1, beamDrawingWidth, 12));
+    settings.setValue(SER_BEAMDRAWINGTOOL, qBound(0, beamDrawingTool, 1));
+    settings.setValue(SER_BEAMDRAWINGOPACITY, qBound(20, beamDrawingOpacity, 100));
+    settings.setValue(SER_BEAMDRAWINGLIFETIME, qBound(1, beamDrawingLifetime, 60));
     settings.setValue(SER_BEAMSTRETCH, beamStretch);
     settings.setValue(SER_BEAMPIP, beamPip);
     settings.setValue(SER_BEAMSTARTAUDIO, beamStartAudio);
@@ -581,6 +615,65 @@ QRect StreamingPreferences::beamOverlayPreview(int width, int height) const
     const int size = BeamOverlayDrag::launcherSize(1.0f, width, height, beamOverlaySize);
     drag.anchor(width, height, size);
     return QRect(drag.position.x, drag.position.y, size, size);
+}
+
+static double compactPosition(const char *key)
+{
+    bool valid = false;
+    const double value = QSettings().value(key, -1).toDouble(&valid);
+    return valid && qIsFinite(value) && value >= 0 && value <= 1 ? value : -1;
+}
+
+int StreamingPreferences::beamCompactCorner() const
+{
+    return qBound(0, QSettings().value(SER_BEAMCOMPACTCORNER, 0).toInt(), 3);
+}
+
+double StreamingPreferences::beamCompactX() const { return compactPosition(SER_BEAMCOMPACTX); }
+double StreamingPreferences::beamCompactY() const { return compactPosition(SER_BEAMCOMPACTY); }
+
+int StreamingPreferences::beamCompactPositionRevision() const
+{
+    return qBound(0, QSettings().value(SER_BEAMCOMPACTREVISION, 0).toInt(), 1000000000);
+}
+
+static void changeCompactPositionRevision(QSettings &settings)
+{
+    const int previous = qBound(0, settings.value(SER_BEAMCOMPACTREVISION, 0).toInt(), 1000000000);
+    settings.setValue(SER_BEAMCOMPACTREVISION, previous == 1000000000 ? 0 : previous + 1);
+}
+
+void StreamingPreferences::setBeamCompactCorner(int corner)
+{
+    QSettings settings;
+    settings.setValue(SER_BEAMCOMPACTCORNER, qBound(0, corner, 3));
+    settings.remove(SER_BEAMCOMPACTX); settings.remove(SER_BEAMCOMPACTY);
+    changeCompactPositionRevision(settings);
+    emit beamCompactPositionRevisionChanged();
+}
+
+static void storeCompactPosition(QSettings &settings, const char *key, double position)
+{
+    if (!qIsFinite(position) || position < 0) settings.remove(key);
+    else settings.setValue(key, qBound(0.0, position, 1.0));
+    changeCompactPositionRevision(settings);
+}
+
+void StreamingPreferences::setBeamCompactX(double position)
+{
+    QSettings settings; storeCompactPosition(settings, SER_BEAMCOMPACTX, position);
+    emit beamCompactPositionRevisionChanged();
+}
+
+void StreamingPreferences::setBeamCompactY(double position)
+{
+    QSettings settings; storeCompactPosition(settings, SER_BEAMCOMPACTY, position);
+    emit beamCompactPositionRevisionChanged();
+}
+
+void StreamingPreferences::resetBeamCompactPosition()
+{
+    setBeamCompactCorner(0);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

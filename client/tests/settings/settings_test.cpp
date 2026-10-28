@@ -333,6 +333,9 @@ int main(int argc, char** argv) {
     require(!engine.rootObjects().isEmpty(), "production settings page loads");
     auto window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     auto page = window->findChild<QObject*>("settingsPage");
+    // Sections come from the production page (video, sound, control, session, overlay, network, application).
+    const int sectionCount = page ? page->property("sections").toList().size() : 0;
+    require(sectionCount == 7, "settings have seven sections");
     auto scroll = window->findChild<QQuickItem*>("sectionScroll");
     auto loader = window->findChild<QQuickItem*>("sectionLoader");
     require(page && scroll && loader, "adaptive settings shell exists");
@@ -342,7 +345,7 @@ int main(int argc, char** argv) {
         window->resize(size);
         QTest::qWait(200);
         require(page->property("narrowLayout").toBool() == (size.width() < 800), "navigation adapts to width");
-        for (int section = 0; section < 6; ++section) {
+        for (int section = 0; section < sectionCount; ++section) {
             require(QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, section)), "category can be selected");
             QTest::qWait(100);
             auto content = qvariant_cast<QQuickItem*>(loader->property("item"));
@@ -360,7 +363,9 @@ int main(int argc, char** argv) {
                 else require(qAbs(fpsPos.y()-resPos.y())<1 && fpsPos.x()>=resPos.x()+resolution->width(),"quality selectors align in two columns");
                 require(window->findChild<QQuickItem*>("displaySettingsGroup"),"display behavior is in a separate card");
             }
-            auto children = content->childItems();
+            // Hidden groups (e.g. the classic button card in panel mode) are not laid out by the Column.
+            QList<QQuickItem*> children;
+            for (auto child : content->childItems()) if (child->isVisible()) children.append(child);
             for (int i = 1; i < children.size(); ++i)
                 require(children[i]->y() + 1 >= children[i-1]->y() + children[i-1]->height(), "setting groups do not overlap");
             require((section == 0) == (window->findChild<QObject*>("resolutionComboBox") != nullptr), "inactive sections are unloaded");
@@ -371,7 +376,7 @@ int main(int argc, char** argv) {
         }
     }
     window->resize(900,600);
-    QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 5)); QTest::qWait(100);
+    QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 6)); QTest::qWait(100);
     auto appearanceChoice=window->findChild<QQuickItem*>("beamAppearanceChoice");
     require(appearanceChoice,"appearance can be selected from application settings");
     const bool selectedAppearance=prefs->beamSwissTheme;
@@ -433,7 +438,7 @@ int main(int argc, char** argv) {
     require(!prefs->autoAdjustBitrate && !automatic->property("checked").toBool(),"manual bitrate clears automatic state");
     prefs->save(); prefs->reload();
     require(prefs->fps == 120 && prefs->bitrateKbps == 42000 && prefs->enableHdr && prefs->framePacing, "video settings persist");
-    QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 4)); QTest::qWait(150);
+    QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 5)); QTest::qWait(150);
     auto adaptation = window->findChild<QQuickItem*>("adaptiveNetwork");
     require(adaptation && adaptation->property("checked").toBool(), "network control reflects the stored default");
     click(window, adaptation);
@@ -454,7 +459,8 @@ int main(int argc, char** argv) {
     prefs->save(); prefs->beamPip = false; prefs->reload();
     require(prefs->beamPip && prefs->fps == 120 && prefs->bitrateKbps == 42000,
             "BeamPiP persists without changing primary video settings");
-    // Beam button: the preview uses the session placement; corner has its own key, size and margin persist.
+    // Beam button (section "Оверлей"): the preview uses the session placement; corner has its own key, size and margin persist.
+    QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 4)); QTest::qWait(150);
     auto preview = window->findChild<QObject*>("beamButtonPreview");
     require(preview && prefs->beamOverlaySize == 100 && prefs->beamOverlayMargin == 100 && prefs->beamOverlayCorner() == 0,
             "Beam button settings start with defaults");
@@ -471,6 +477,9 @@ int main(int argc, char** argv) {
     require(prefs->beamOverlayCorner() == 1, "saving settings keeps the corner chosen in a session");
     require(QMetaObject::invokeMethod(window->findChild<QObject*>("beamButtonReset"), "clicked"), "reset can be clicked");
     require(prefs->beamOverlaySize == 100 && prefs->beamOverlayMargin == 100 && prefs->beamOverlayCorner() == 1, "reset restores size and margin only");
+    prefs->beamCompactPosition = 1; prefs->save(); prefs->beamCompactPosition = 0; prefs->reload();
+    require(prefs->beamCompactPosition == 1, "compact panel position (bottom) persists");
+    prefs->beamCompactPosition = 0;
     prefs->setBeamOverlayCorner(0);
     delete window;
     prefs->setBeamMode(StreamingPreferences::BM_WORK);
@@ -480,7 +489,7 @@ int main(int argc, char** argv) {
     require(!engine.rootObjects().isEmpty(), "settings reload in Work profile");
     window = qobject_cast<QQuickWindow*>(engine.rootObjects().last());
     page = window->findChild<QObject*>("settingsPage");
-    for (int section = 0; section < 6; ++section) {
+    for (int section = 0; section < sectionCount; ++section) {
         QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, section)); QTest::qWait(50);
         unchanged(prefs, workProfile);
     }

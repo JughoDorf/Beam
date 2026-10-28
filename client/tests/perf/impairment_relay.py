@@ -25,7 +25,8 @@ import xml.etree.ElementTree as ET
 
 HOST = '127.0.0.1'
 # Profiles of the native forwarder udp_impair.cpp (1 Gbit/s-class packet rates).
-NATIVE_PROFILES = ('clean', 'lan1g', 'lan100', 'wifi5', 'wifi-busy', 'bufferbloat', 'route-switch')
+NATIVE_PROFILES = ('clean', 'lan1g', 'lan100', 'wifi5', 'wifi-busy', 'bufferbloat', 'route-switch',
+                   'capacity-step', 'capacity-step-stall')
 
 
 def configure_receive_buffer(sock, requested=1024 * 1024):

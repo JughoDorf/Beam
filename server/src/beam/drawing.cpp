@@ -83,15 +83,15 @@ namespace beam::drawing {
             for (const auto &stroke : strokes) {
               if (stroke.data.display != name) continue;
               const int left = int(std::chrono::duration_cast<std::chrono::milliseconds>(stroke.expires - now).count());
-              const BYTE alpha = BYTE(std::min(255, left * 255 / 500));
+              const BYTE opacity = alpha(stroke.data.opacity, left);
               const auto rgb = stroke.data.color;
               const float thickness = float(stroke.data.thickness);
-              Gdiplus::Pen pen(Gdiplus::Color(alpha, BYTE(rgb >> 16), BYTE(rgb >> 8), BYTE(rgb)), thickness);
+              Gdiplus::Pen pen(Gdiplus::Color(opacity, BYTE(rgb >> 16), BYTE(rgb >> 8), BYTE(rgb)), thickness);
               pen.SetStartCap(Gdiplus::LineCapRound); pen.SetEndCap(Gdiplus::LineCapRound); pen.SetLineJoin(Gdiplus::LineJoinRound);
               std::vector<Gdiplus::PointF> points;
               for (const auto &p : stroke.data.points) points.emplace_back(float(p.x) * (g.width - 1) / 10000, float(p.y) * (g.height - 1) / 10000);
               if (points.size() == 1) {
-                Gdiplus::SolidBrush brush(Gdiplus::Color(alpha, BYTE(rgb >> 16), BYTE(rgb >> 8), BYTE(rgb)));
+                Gdiplus::SolidBrush brush(Gdiplus::Color(opacity, BYTE(rgb >> 16), BYTE(rgb >> 8), BYTE(rgb)));
                 painter.FillEllipse(&brush, points[0].X - thickness/2, points[0].Y - thickness/2, thickness, thickness);
               } else painter.DrawLines(&pen, points.data(), INT(points.size()));
             }
@@ -119,9 +119,15 @@ namespace beam::drawing {
             DestroyWindow(old->second.hwnd); surfaces.erase(old);
             std::erase_if(strokes, [&](const auto &s) { return s.data.display == c.display; });
           }
+          if (c.eraser) {
+            std::erase_if(strokes, [&](const auto &s) { return erase_hits(c, s.data); });
+            continue;
+          }
           const auto now = clock_t::now();
           auto it = std::find_if(strokes.begin(), strokes.end(), [&](const auto &s) { return s.data.owner == c.owner && s.data.stroke == c.stroke; });
-          if (it != strokes.end() && it->data.display == c.display && it->data.points.size() + c.points.size() <= 512) {
+          if (it != strokes.end() && it->data.display == c.display && it->data.color == c.color &&
+              it->data.thickness == c.thickness && it->data.opacity == c.opacity &&
+              it->data.points.size() + c.points.size() <= 512) {
             it->data.points.insert(it->data.points.end(), c.points.begin(), c.points.end());
             it->expires = now + std::chrono::seconds(c.seconds);
           } else {

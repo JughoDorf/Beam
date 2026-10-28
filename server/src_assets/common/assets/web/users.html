@@ -91,16 +91,7 @@
         <div class="form-check form-switch mt-2">
           <input class="form-check-input" type="checkbox" id="rightDrawing" :checked="drawingEnabled()" @change="form.drawing = $event.target.checked">
           <label class="form-check-label" for="rightDrawing">Рисование <span class="badge beam-soft">Экспериментально</span></label>
-          <div class="form-text">Только рабочий режим Beam для Windows. Рисунок виден на сервере и всем зрителям этого экрана. Не даёт управление мышью, клавиатурой или геймпадом.</div>
-        </div>
-        <div class="mt-2" v-if="drawingEnabled()">
-          <label class="form-label" for="drawingSeconds">Исчезновение рисунка</label>
-          <select id="drawingSeconds" class="form-select" v-model.number="form.drawing_seconds">
-            <option :value="1">Через 1 секунду</option>
-            <option v-if="![1, 2, 5, 10, 30, 60].includes(form.drawing_seconds)" :value="form.drawing_seconds">Через {{ form.drawing_seconds }} с</option>
-            <option :value="2">Через 2 секунды</option><option :value="5">Через 5 секунд</option>
-            <option :value="10">Через 10 секунд</option><option :value="30">Через 30 секунд</option><option :value="60">Через минуту</option>
-          </select>
+          <div class="form-text">Только рабочий режим Beam для Windows. Рисунок виден на сервере и всем зрителям этого экрана. Не даёт управление мышью, клавиатурой или геймпадом. Цвет, толщину, прозрачность и время исчезновения пользователь выбирает в меню рисования клиента. Ластик и очистка действуют только на его собственные штрихи.</div>
         </div>
         <div class="form-text mt-2" v-if="!form.control && !form.gamepad">Только просмотр{{ drawingEnabled() ? ' с рисованием' : '' }}: управление компьютером не передаётся.</div>
       </div>
@@ -202,7 +193,7 @@
       create() {
         this.saved = null;
         this.error = null;
-        this.form = { old_name: "", name: "", password: "", control: true, gamepad: true, drawing: null, drawing_seconds: 5, allScreens: true, displays: [], enabled: true, silent: false };
+        this.form = { old_name: "", name: "", password: "", control: true, gamepad: true, drawing: null, allScreens: true, displays: [], enabled: true, silent: false };
       },
       edit(user) {
         this.saved = null;
@@ -214,7 +205,6 @@
           control: user.control,
           gamepad: user.gamepad ?? user.control,
           drawing: user.drawing ?? user.name === "admin",
-          drawing_seconds: user.drawing_seconds ?? 5,
           allScreens: !user.displays || user.displays.length === 0,
           displays: [...(user.displays || [])],
           enabled: user.enabled,
@@ -236,7 +226,6 @@
           control: this.form.control,
           gamepad: this.form.gamepad,
           drawing: this.drawingEnabled(),
-          drawing_seconds: this.form.drawing_seconds,
           displays: this.form.allScreens ? [] : this.form.displays,
           enabled: this.form.enabled,
           silent: this.form.silent,

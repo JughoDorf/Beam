@@ -7,6 +7,7 @@
 
 #include "SDL_compat.h"
 class QFontMetrics;
+class QColor;
 
 // Beam: session controls composited over the video, without another window.
 // It only draws into SDL surfaces and hit-tests them; Session decides when they
@@ -24,6 +25,7 @@ public:
         IconNone, IconHide, IconShow, IconFullscreen, IconWindowed, IconSound, IconSoundOff,
         IconScreens, IconScreen, IconVirtualScreen, IconPip, IconSwap, IconDetach, IconClose,
         IconWindow, IconControl, IconViewOnly, IconStats, IconDisconnect, IconBack, IconPen,
+        IconSettings, IconPin, IconEraser,
     };
 
     struct Button
@@ -75,6 +77,13 @@ public:
         ActionDrawingBlue = -28,
         ActionDrawingGreen = -29,
         ActionDrawingWidth = -30,
+        ActionDrawingTool = -31,
+        ActionDrawingOpacity = -32,
+        ActionDrawingLifetime = -33,
+        ActionOverlayMode = -34,
+        ActionCompactPin = -35,
+        ActionCompactAutoHide = -36,
+        ActionOverlayMenu = -37,
     };
 
     BeamBar();
@@ -94,6 +103,17 @@ public:
                             const QString& caption, const QString& hint, int& scrollRow,
                             SDL_Point& origin, SDL_Rect& tile);
 
+    /** Optional horizontal panel. First primaryCount entries are icon buttons;
+     * following entries are the popup rows for popupOwner (a primary index or -1).
+     * Rectangles returned in buttons/body/grip/pin are surface-relative; origin
+     * is window-relative. Hidden popup rows have an empty rectangle. No native
+     * window is created and the caller alone decides commands and interaction. */
+    SDL_Surface* renderCompact(QVector<Button>& buttons, int primaryCount, int hoverIndex, int popupOwner,
+                              float scale, int windowWidth, int windowHeight, SDL_Point toolbarOrigin,
+                              int& scrollRow, SDL_Point& origin, SDL_Rect& body, SDL_Rect& grip, SDL_Rect& pin,
+                              float opacity = 1.0f, bool pinned = false);
+    static SDL_Point compactSize(float scale, int windowWidth, int windowHeight, int primaryCount);
+
     /** Whether a side panel with @p rows rows fits beside the menu in this window. */
     static bool sidePanelFits(float scale, int windowWidth, int windowHeight, SDL_Point button,
                               int buttonSize, int rows);
@@ -112,6 +132,8 @@ private:
     // Hover redraws reuse what does not change: the logo tile and the panels with their shadows.
     const QImage& tileImage(int size);
     const QImage& panelImage(int width, int height, int radius, int shadow, float scale);
+    const QImage& compactPanelImage(int width, int height, int radius, int shadow, float scale);
+    const QImage& compactIconImage(int icon, int size, const QColor& color, float scale);
     QString elidedLabel(const QFontMetrics& metrics, const QString& fontKey, const QString& text, int width);
 
     QString m_FontFamily;
@@ -120,6 +142,9 @@ private:
     QImage m_Tile;
     struct Panel { int width, height, radius, shadow; float scale; QImage image; };
     QVector<Panel> m_Panels;
+    QVector<Panel> m_CompactPanels;
+    struct CompactIcon { int icon, size; unsigned color; float scale; QImage image; };
+    QVector<CompactIcon> m_CompactIcons;
     struct Label { QString fontKey, text, value; int width; };
     QVector<Label> m_Labels;
     int m_LastLauncherSize = 0;

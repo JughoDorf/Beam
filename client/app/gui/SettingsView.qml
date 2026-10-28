@@ -18,12 +18,15 @@ Item {
         { title: qsTr("Видео"), icon: "desktop_windows-48px.svg", description: qsTr("Разрешение, частота кадров и качество изображения"), page: videoPage },
         { title: qsTr("Звук"), icon: "beam-sound.svg", description: qsTr("Каналы и воспроизведение звука"), page: audioPage },
         { title: qsTr("Управление"), icon: "beam-control.svg", description: qsTr("Мышь, клавиатура, касания и геймпады"), page: inputPage },
-        { title: qsTr("Сеанс"), icon: "beam-pip.svg", description: qsTr("Кнопка Beam, растяжение и поведение сеанса"), page: sessionPage },
+        { title: qsTr("Сеанс"), icon: "beam-pip.svg", description: qsTr("BeamPiP, растяжение и поведение сеанса"), page: sessionPage },
+        { title: qsTr("Оверлей"), icon: "settings.svg", description: qsTr("Режим показа панели Beam и инструменты рисования"), page: overlayPage },
         { title: qsTr("Сеть и интернет"), icon: "ic_add_to_queue_white_48px.svg", description: qsTr("Beam Connect и обнаружение компьютеров"), page: networkPage },
         { title: qsTr("Приложение"), icon: "settings.svg", description: qsTr("Язык, окно клиента и уведомления"), page: applicationPage }
     ]
     signal languageChanged()
     BeamStyle { id: settingsStyle }
+
+    function drawingHex(value) { return "#" + ("000000" + Number(value).toString(16)).slice(-6) }
 
     function selectSection(index) {
         if (index < 0 || index >= sections.length || sectionIndex === index) return
@@ -1711,18 +1714,123 @@ Item {
             }
 
             BeamSettingsGroup {
-                objectName: "beamButtonGroup"
+                id: hostSettingsGroupBox
+                objectName: "hostSettingsGroupBox"
                 width: parent.width
-                title: qsTr("Кнопка Beam")
+                title: qsTr("При завершении сеанса")
+                font.pixelSize: 13
+
                 Column {
-                    anchors.fill: parent; spacing: 6
+                    anchors.fill: parent
+                    spacing: 8
+
+                    SettingsCheckBox {
+                        id: optimizeGameSettingsCheck
+                        objectName: "optimizeGameSettingsCheck"
+                        width: parent.width
+                        text: qsTr("Optimize game settings for streaming")
+                        font.pixelSize: 13
+                        checked: StreamingPreferences.gameOptimizations
+                        onToggled: {
+                            StreamingPreferences.gameOptimizations = checked
+                        }
+                    }
+
+                    SettingsCheckBox {
+                        id: quitAppAfter
+                        objectName: "quitAppAfter"
+                        width: parent.width
+                        text: qsTr("Quit app on host PC after ending stream")
+                        font.pixelSize: 13
+                        checked: StreamingPreferences.quitAppAfter
+                        onToggled: {
+                            StreamingPreferences.quitAppAfter = checked
+                        }
+
+                        ToolTip.delay: 1000
+                        ToolTip.timeout: 5000
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("This will close the app or game you are streaming when you end your stream. You will lose any unsaved progress!")
+                    }
+                }
+            }
+
+            BeamSettingsGroup {
+                width: parent.width
+                title: qsTr("Статистика сеанса")
+                font.pixelSize: 13
+                Column {
+                    anchors.fill: parent
+                    spacing: 8
+                    SettingsCheckBox {
+                        id: showPerformanceOverlay
+                        objectName: "showPerformanceOverlay"
+                        width: parent.width
+                        text: qsTr("Show performance stats while streaming")
+                        font.pixelSize: 13
+                        checked: StreamingPreferences.showPerformanceOverlay
+                        onToggled: {
+                            StreamingPreferences.showPerformanceOverlay = checked
+                        }
+
+                        ToolTip.delay: 1000
+                        ToolTip.timeout: 5000
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Display real-time stream performance information while streaming.") + "\n\n" +
+                                      qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+S or Select+L1+R1+X.") + "\n\n" +
+                                      qsTr("The performance overlay is not supported on Steam Link or Raspberry Pi.")
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: overlayPage
+        Column {
+            property Item firstControl: overlayModeChoice
+            spacing: 12
+            BeamSettingsGroup {
+                width: parent.width
+                title: qsTr("Режим показа")
+                Column {
+                    anchors.fill: parent; spacing: 8
                     SettingsCheckBox {
                         id: overlayButtonCheck
                         objectName: "overlayButtonCheck"
-                        text: qsTr("Показывать кнопку оверлея Beam"); checked: StreamingPreferences.beamOverlayButton
+                        text: qsTr("Показывать оверлей Beam")
+                        checked: StreamingPreferences.beamOverlayButton
                         onToggled: StreamingPreferences.beamOverlayButton = checked
                     }
-                    SettingsLabel { width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 12; text: qsTr("Кнопка держится за угол окна, размер подстраивается под окно. Перетащите её мышью к другому углу. Меню доступно через Ctrl+Alt+Shift+B даже при скрытой кнопке. Настройки применяются при следующем подключении.") }
+                    BeamSettingsComboBox {
+                        id: overlayModeChoice
+                        objectName: "beamOverlayModeChoice"
+                        width: Math.min(parent.width, 360)
+                        model: [qsTr("Классическая кнопка"), qsTr("Компактная панель")]
+                        currentIndex: StreamingPreferences.beamOverlayMode
+                        onActivated: StreamingPreferences.beamOverlayMode = currentIndex
+                        Accessible.name: qsTr("Режим показа оверлея")
+                    }
+                    BeamSettingsComboBox {
+                        objectName: "beamCompactPositionChoice"
+                        width: Math.min(parent.width, 360)
+                        model: [qsTr("Сверху по центру"), qsTr("Снизу по центру")]
+                        currentIndex: StreamingPreferences.beamCompactPosition
+                        onActivated: StreamingPreferences.beamCompactPosition = currentIndex
+                        enabled: StreamingPreferences.beamOverlayMode === 1
+                        visible: StreamingPreferences.beamOverlayMode === 1
+                        Accessible.name: qsTr("Расположение компактной панели")
+                    }
+                }
+            }
+            BeamSettingsGroup {
+                objectName: "beamButtonGroup"
+                width: parent.width
+                title: qsTr("Классическая кнопка")
+                visible: StreamingPreferences.beamOverlayMode === 0
+                Column {
+                    anchors.fill: parent; spacing: 6
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Размер кнопки подстраивается под окно. Перетащите её мышью к другому углу; классическое меню сохраняет прежние настройки.") }
 
                     // Preview: the button in a 1920 x 1080 window, placed exactly as in a session.
                     Rectangle {
@@ -1792,71 +1900,143 @@ Item {
             }
 
             BeamSettingsGroup {
-                id: hostSettingsGroupBox
-                objectName: "hostSettingsGroupBox"
+                objectName: "beamCompactGroup"
                 width: parent.width
-                title: qsTr("При завершении сеанса")
-                font.pixelSize: 13
-
+                title: qsTr("Компактная панель")
+                visible: StreamingPreferences.beamOverlayMode === 1
                 Column {
-                    anchors.fill: parent
-                    spacing: 8
-
-                    SettingsCheckBox {
-                        id: optimizeGameSettingsCheck
-                        objectName: "optimizeGameSettingsCheck"
-                        width: parent.width
-                        text: qsTr("Optimize game settings for streaming")
-                        font.pixelSize: 13
-                        checked: StreamingPreferences.gameOptimizations
-                        onToggled: {
-                            StreamingPreferences.gameOptimizations = checked
+                    anchors.fill: parent; spacing: 8
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Непрозрачность панели: %1%").arg(compactOpacity.value) }
+                    SettingsSlider {
+                        id: compactOpacity
+                        objectName: "beamCompactOpacitySlider"
+                        width: parent.width; from: 40; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamCompactOpacity
+                        onMoved: StreamingPreferences.beamCompactOpacity = value
+                        Accessible.name: qsTr("Непрозрачность компактной панели")
+                    }
+                    Rectangle {
+                        id: compactPreview
+                        objectName: "beamCompactPreview"
+                        readonly property real nx: StreamingPreferences.beamCompactX >= 0 ? StreamingPreferences.beamCompactX : StreamingPreferences.beamCompactCorner % 2
+                        readonly property real ny: StreamingPreferences.beamCompactY >= 0 ? StreamingPreferences.beamCompactY : Math.floor(StreamingPreferences.beamCompactCorner / 2)
+                        width: Math.min(parent.width, 360); height: Math.round(width * 9 / 16)
+                        radius: settingsStyle.smallRadius; color: settingsStyle.background
+                        border.width: 1; border.color: settingsStyle.border
+                        Rectangle {
+                            width: Math.min(220, parent.width - 24); height: 32
+                            x: 12 + compactPreview.nx * Math.max(0, parent.width - width - 24)
+                            y: 12 + compactPreview.ny * Math.max(0, parent.height - height - 24)
+                            opacity: StreamingPreferences.beamCompactOpacity / 100
+                            radius: settingsStyle.smallRadius; color: settingsStyle.primary
+                            BeamLabel { anchors.centerIn: parent; text: "BEAM  ·  " + qsTr("Сеанс"); color: settingsStyle.primaryText; font.pixelSize: 11; font.weight: Font.DemiBold }
+                        }
+                        Accessible.name: qsTr("Предпросмотр положения компактной панели")
+                    }
+                    SettingsLabel { width: parent.width; text: qsTr("Начальное положение") }
+                    Flow {
+                        width: parent.width; spacing: 6
+                        Repeater {
+                            model: [qsTr("Левый верхний"), qsTr("Правый верхний"), qsTr("Левый нижний"), qsTr("Правый нижний")]
+                            BeamSettingsButton {
+                                objectName: "beamCompactCorner" + index
+                                text: modelData
+                                checked: StreamingPreferences.beamCompactCorner === index && StreamingPreferences.beamCompactX < 0 && StreamingPreferences.beamCompactY < 0
+                                onClicked: StreamingPreferences.beamCompactCorner = index
+                            }
                         }
                     }
-
-                    SettingsCheckBox {
-                        id: quitAppAfter
-                        objectName: "quitAppAfter"
-                        width: parent.width
-                        text: qsTr("Quit app on host PC after ending stream")
-                        font.pixelSize: 13
-                        checked: StreamingPreferences.quitAppAfter
-                        onToggled: {
-                            StreamingPreferences.quitAppAfter = checked
-                        }
-
-                        ToolTip.delay: 1000
-                        ToolTip.timeout: 5000
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("This will close the app or game you are streaming when you end your stream. You will lose any unsaved progress!")
+                    BeamSettingsButton {
+                        objectName: "beamCompactPositionReset"
+                        text: qsTr("Сбросить положение панели")
+                        onClicked: StreamingPreferences.resetBeamCompactPosition()
                     }
                 }
             }
-
             BeamSettingsGroup {
+                objectName: "beamDrawingGroup"
                 width: parent.width
-                title: qsTr("Статистика сеанса")
-                font.pixelSize: 13
+                title: qsTr("Рисование · экспериментально")
                 Column {
-                    anchors.fill: parent
-                    spacing: 8
-                    SettingsCheckBox {
-                        id: showPerformanceOverlay
-                        objectName: "showPerformanceOverlay"
-                        width: parent.width
-                        text: qsTr("Show performance stats while streaming")
-                        font.pixelSize: 13
-                        checked: StreamingPreferences.showPerformanceOverlay
-                        onToggled: {
-                            StreamingPreferences.showPerformanceOverlay = checked
+                    anchors.fill: parent; spacing: 8
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Доступно только в профиле «Рабочий», если на сервере выдано право рисования. Настройки инструмента общие для клиента; клавиатура и мышь от этого права не включаются. Новые линии используют выбранные ниже параметры.") }
+                    BeamSettingsComboBox {
+                        objectName: "beamDrawingToolChoice"
+                        width: Math.min(parent.width, 300)
+                        model: [qsTr("Перо"), qsTr("Ластик")]
+                        currentIndex: StreamingPreferences.beamDrawingTool
+                        onActivated: StreamingPreferences.beamDrawingTool = currentIndex
+                        Accessible.name: qsTr("Инструмент рисования")
+                    }
+                    SettingsLabel { width: parent.width; text: qsTr("Цвет пера") }
+                    Flow {
+                        width: parent.width; spacing: 8
+                        Repeater {
+                            model: [0xffca28, 0x42a5f5, 0xff5252, 0x66bb6a, 0xab47bc, 0xffffff, 0x171c23]
+                            Button {
+                                id: swatch
+                                objectName: "beamDrawingColor" + index
+                                width: 36; height: 34; hoverEnabled: true; activeFocusOnTab: true
+                                checked: StreamingPreferences.beamDrawingColor === modelData
+                                onClicked: StreamingPreferences.beamDrawingColor = modelData
+                                background: Rectangle { radius: settingsStyle.smallRadius; color: swatch.hovered ? settingsStyle.surfaceHover : settingsStyle.surface; border.width: swatch.checked || swatch.visualFocus ? 2 : 1; border.color: swatch.checked || swatch.visualFocus ? settingsStyle.accent : settingsStyle.border }
+                                contentItem: Rectangle { implicitWidth: 18; implicitHeight: 18; color: settingsPage.drawingHex(modelData); radius: settingsStyle.smallRadius; border.width: 1; border.color: settingsStyle.border }
+                                padding: 7
+                                Accessible.name: qsTr("Цвет %1").arg(settingsPage.drawingHex(modelData))
+                                ToolTip.visible: hovered; ToolTip.text: settingsPage.drawingHex(modelData); ToolTip.delay: 500
+                            }
                         }
-
-                        ToolTip.delay: 1000
-                        ToolTip.timeout: 5000
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Display real-time stream performance information while streaming.") + "\n\n" +
-                                      qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+S or Select+L1+R1+X.") + "\n\n" +
-                                      qsTr("The performance overlay is not supported on Steam Link or Raspberry Pi.")
+                    }
+                    TextField {
+                        id: drawingColorInput
+                        objectName: "beamDrawingColorInput"
+                        width: Math.min(parent.width, 180); height: 36
+                        text: settingsPage.drawingHex(StreamingPreferences.beamDrawingColor)
+                        validator: RegularExpressionValidator { regularExpression: /^#[0-9a-fA-F]{6}$/ }
+                        maximumLength: 7; selectByMouse: true; font.pixelSize: 13
+                        color: settingsStyle.text
+                        background: Rectangle { radius: settingsStyle.smallRadius; color: settingsStyle.surface; border.width: 1; border.color: drawingColorInput.activeFocus ? settingsStyle.accent : settingsStyle.border }
+                        onEditingFinished: {
+                            if (acceptableInput) StreamingPreferences.beamDrawingColor = parseInt(text.slice(1), 16)
+                            text = settingsPage.drawingHex(StreamingPreferences.beamDrawingColor)
+                        }
+                        Accessible.name: qsTr("Цвет пера в формате HEX")
+                    }
+                    Connections {
+                        target: StreamingPreferences
+                        function onBeamDrawingColorChanged() { if (!drawingColorInput.activeFocus) drawingColorInput.text = settingsPage.drawingHex(StreamingPreferences.beamDrawingColor) }
+                    }
+                    SettingsLabel { width: parent.width; text: qsTr("Толщина инструмента: %1 пикс.").arg(drawingWidth.value) }
+                    SettingsSlider {
+                        id: drawingWidth
+                        objectName: "beamDrawingWidthSlider"
+                        width: parent.width; from: 1; to: 12; stepSize: 1; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamDrawingWidth
+                        onMoved: StreamingPreferences.beamDrawingWidth = value
+                        Accessible.name: qsTr("Толщина инструмента рисования")
+                    }
+                    SettingsLabel { width: parent.width; text: qsTr("Непрозрачность линий: %1%").arg(drawingOpacity.value) }
+                    SettingsSlider {
+                        id: drawingOpacity
+                        objectName: "beamDrawingOpacitySlider"
+                        width: parent.width; from: 20; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamDrawingOpacity
+                        onMoved: StreamingPreferences.beamDrawingOpacity = value
+                        Accessible.name: qsTr("Непрозрачность линий рисования")
+                    }
+                    Rectangle {
+                        width: parent.width; height: 38; color: settingsStyle.background; radius: settingsStyle.smallRadius
+                        Rectangle { anchors.centerIn: parent; width: Math.max(20, parent.width - 40); height: StreamingPreferences.beamDrawingWidth; radius: height / 2; color: settingsPage.drawingHex(StreamingPreferences.beamDrawingColor); opacity: StreamingPreferences.beamDrawingOpacity / 100 }
+                        Accessible.name: qsTr("Предпросмотр линии")
+                    }
+                    SettingsLabel { width: parent.width; text: qsTr("Исчезновение рисунка: %1 с").arg(drawingLifetime.value) }
+                    SettingsSlider {
+                        id: drawingLifetime
+                        objectName: "beamDrawingLifetimeSlider"
+                        width: parent.width; from: 1; to: 60; stepSize: 1; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamDrawingLifetime
+                        onMoved: StreamingPreferences.beamDrawingLifetime = value
+                        Accessible.name: qsTr("Время исчезновения рисунка")
                     }
                 }
             }

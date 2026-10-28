@@ -31,6 +31,7 @@ parser.add_argument('--fps', type=int, default=120)
 parser.add_argument('--bitrate', type=int, default=80000)
 parser.add_argument('--codec', default='h264')
 parser.add_argument('--seed', type=int, default=1000)
+parser.add_argument('--stop-file', type=Path, help='finish gracefully when this owned test file exists')
 args = parser.parse_args()
 profiles = args.profiles.split(',')
 assert all(p in NATIVE_PROFILES for p in profiles), profiles
@@ -96,6 +97,19 @@ def forwarder_health(stats):
                 ingress_fully_recognized=stats['rtp_ingress_packets'] > 0 and not stats['unrecognized_ingress_packets'])
 
 
+def source_summary(rows):
+    """Report observed source coverage without claiming that paint events prove unoccluded capture."""
+    return dict(windows=len(rows),
+                first_elapsed_ms=rows[0]['elapsed_ms'] if rows else None,
+                last_elapsed_ms=rows[-1]['elapsed_ms'] if rows else None,
+                min_paint_fps=min((r['paint_fps'] for r in rows), default=None),
+                minimized_windows=sum(bool(r.get('qt_minimized') or r.get('native_minimized')) for r in rows),
+                hidden_windows=sum(not r.get('qt_visible', False) or r.get('native_visible') is False for r in rows),
+                slow_paint_windows=sum(r['paint_fps'] < .8 * r['requested_fps'] for r in rows),
+                viewer_overlap_windows=sum(r.get('viewer_overlap_fraction', 0) > 0 for r in rows),
+                max_viewer_overlap_fraction=max((r.get('viewer_overlap_fraction', 0) for r in rows), default=None))
+
+
 f = rs.Fixture(args.root, args.variant, fps=args.fps, resolution='1080', bitrate=args.bitrate, codec=args.codec)
 binary_hashes = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in
                  (('client', f.client_exe), ('server', f.server_exe), ('forwarder', args.forwarder), ('motion', args.motion))}
@@ -115,16 +129,27 @@ for i, profile in enumerate(order):
                       native=args.forwarder, seed=args.seed + i, native_stats=native_stats).start()
         env = os.environ.copy()
         env['PATH'] = str(rs.QT / 'bin') + ';' + env['PATH']
-        motion = subprocess.Popen([str(args.motion), *shlex.split(args.motion_args)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        source_status = out / f'{tag}-source.json'
+        viewer_pid_file = out / f'{tag}-viewer.pid'
+        viewer_pid_file.write_text('0', encoding='ascii')
+        motion = subprocess.Popen([str(args.motion), *shlex.split(args.motion_args), '--status', str(source_status),
+                                   '--viewer-pid-file', str(viewer_pid_file)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         f.processes.append(motion)
         reports = f.client_exe.parent / 'diagnostics'
         before = set(reports.glob('*-finished.json')) if reports.exists() else set()
         client = f.client('stream', '127.0.0.1:47000', rs.screen_title(f), *f.stream_args, tag=tag)
+        viewer_pid_file.write_text(str(client.pid), encoding='ascii')
         assert rs.wait_for_session(f, client), 'no session'
         probe = rs.rp.Probe(dict(client=client.pid, server=server.pid)).start()
-        deadline = time.monotonic() + args.seconds
+        measurement_started = time.monotonic()
+        deadline = measurement_started + args.seconds
+        stop_requested = False
         while time.monotonic() < deadline and client.poll() is None and server.poll() is None:
+            if args.stop_file and args.stop_file.exists():
+                stop_requested = True
+                break
             time.sleep(min(1., max(0., deadline - time.monotonic())))
+        measured_seconds = time.monotonic() - measurement_started
         resources = probe.stop()
         probe_stopped = True
         rows = {name: [dict(row, t=row['t'] - values[0]['t']) for row in values]
@@ -144,10 +169,22 @@ for i, profile in enumerate(order):
         windows = re.findall(r'Beam: stream to [^:]+: ([0-9.]+) fps, ([0-9.]+) Mbit/s, \d+ packets, (\d+) key frames', server_text)
         new_reports = sorted(set(reports.glob('*-finished.json')) - before, key=lambda p: p.stat().st_mtime_ns)
         forwarder_stats = json.loads(native_stats.read_text()) if native_stats.exists() else None
+        source_history = source_status.with_name(source_status.name + '.jsonl')
+        source_rows, source_parse_errors = [], 0
+        if source_history.exists():
+            for line in source_history.read_text(encoding='utf-8').splitlines():
+                try:
+                    source_rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    source_parse_errors += 1
         result = dict(tag=tag, profile=profile, alive=alive, settings=f.stream_settings,
                       processes_alive=processes_alive, session_active_end=session_active, seed=args.seed + i,
                       binary_sha256=binary_hashes, motion_args=args.motion_args, requested_duration_s=args.seconds,
+                      measured_duration_s=measured_seconds, stop_requested=stop_requested,
+                      requested_duration_completed=measured_seconds >= args.seconds and alive and not stop_requested,
                       resources_timeline=resource_path.name, relay_error_count=len(relay.errors),
+                      source=source_summary(source_rows), source_status_parse_errors=source_parse_errors,
+                      source_timeline=source_history.name if source_history.exists() else None,
                       feedback_timeline=relay.feedback_timeline,
                       client=global_stats(text), report=report_summary(new_reports[-1], args.fps) if new_reports else None,
                       forwarder=forwarder_stats, forwarder_health=forwarder_health(forwarder_stats),
@@ -167,5 +204,7 @@ for i, profile in enumerate(order):
         f.stop_all()
         if relay:
             relay.close()
+    if stop_requested:
+        break
     time.sleep(3)
 print('done', receipt)

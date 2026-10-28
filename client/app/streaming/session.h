@@ -340,6 +340,13 @@ private:
     void beamShowBar(bool pinned);
     void beamHideBar(bool restoreCapture = true);
     void beamRenderBar(bool force = false);
+    /** The compact panel is an alternative presentation of the same session
+     * commands. It never creates a window and never changes input rights. */
+    bool beamCompactMode() const;
+    void beamRenderCompact(bool force = false);
+    bool beamCompactHandleEvent(const SDL_Event& event);
+    void beamPollCompact();
+    QVector<BeamBar::Button> beamSubmenuRows();
     // Beam: while no decoder pulls frames (connection start, screen restream), frames are
     // released at once instead of overflowing the decode unit queue into repeated IDR
     // requests; the new decoder asks for one IDR itself.
@@ -371,7 +378,7 @@ private:
     bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
-    enum class BeamMenu { Root, Displays, Windows, Pip, Diagnostics, Drawing };
+    enum class BeamMenu { Root, Displays, Windows, Pip, Diagnostics, Drawing, Overlay };
     bool beamDrawingAllowed() const;
     void beamSetDrawing(bool enabled, bool restoreCapture = true);
     void beamPollDrawing();
@@ -411,6 +418,23 @@ private:
     BeamOverlayInput m_BeamOverlayInput;
     BeamOverlayDrag m_BeamOverlayDrag;
     bool m_BeamOverlayLegacyPosition = false;
+    // Compact panel: independent from the classic launcher state above.
+    bool m_BeamCompactHidden = false;
+    bool m_BeamCompactPositionReady = false;
+    bool m_BeamCompactPressed = false;
+    bool m_BeamCompactMoved = false;
+    bool m_BeamCompactHovered = false;
+    SDL_Point m_BeamCompactPosition = {12, 12};
+    SDL_Point m_BeamCompactDragStart = {};
+    SDL_Point m_BeamCompactDragOrigin = {};
+    SDL_Rect m_BeamCompactBody = {};
+    SDL_Rect m_BeamCompactGrip = {};
+    SDL_Rect m_BeamCompactPin = {};
+    SDL_Rect m_BeamCompactLastBody = {};
+    int m_BeamCompactPrimaryCount = 0;
+    int m_BeamCompactPopupOwner = -1;
+    Uint32 m_BeamCompactLastActive = 0;
+    QByteArray m_BeamCompactSignature; ///< What the compact panel surface shows; see beamRenderCompact().
     BeamWindowFallback m_BeamWindowFallback;
     std::string m_BeamWindowFingerprint;
     std::thread m_BeamDrainThread;

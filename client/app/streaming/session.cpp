@@ -70,6 +70,7 @@ static void pushBeamClipboardReply(uint32_t generation, BeamClipboardSync<QStrin
 #include <QDir>
 #include <QUuid>
 #include <QSettings>
+#include <QDataStream>
 #include <QThreadPool>
 #include <QElapsedTimer>
 #include <QSvgRenderer>
@@ -82,6 +83,10 @@ static void pushBeamClipboardReply(uint32_t generation, BeamClipboardSync<QStrin
 #include <QJsonArray>
 #include "beamdrawing.h"
 #include "beamdrawinggeometry.h"
+#include "beamcompactlayout.h"
+#include "beamcompactlayout.h"
+#include "beamcompactlayout.h"
+#include "beamcompactlayout.h"
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QQuickOpenGLUtils>
@@ -761,7 +766,7 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamGeneration(++beamSessionGeneration),
       m_BeamRestreamThread(nullptr)
 {
-    m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
+    m_BeamLauncherHidden = true; // Always start hidden; Ctrl+Alt+Shift+B to show.
     m_BeamStretch = m_Preferences->beamStretch;
     m_BeamAudioMuted.store(!m_Preferences->beamStartAudio);
     beamSetTarget(app);
@@ -781,6 +786,10 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
         m_BeamAudioMuted.store(true);
         m_BeamDisconnectOnly = true;
     }
+    m_BeamDrawingColor = m_Preferences->beamDrawingColor;
+    m_BeamDrawingWidth = m_Preferences->beamDrawingWidth;
+    m_BeamCompactHidden = m_BeamLauncherHidden;
+    m_BeamCompactLastActive = SDL_GetTicks();
 }
 
 // Beam: every screen is streamed at the settings of the mode in use; the host creates
@@ -1118,11 +1127,20 @@ void Session::beamSetDrawing(bool enabled, bool restoreCapture)
         m_BeamDrawingCursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
         if (m_BeamDrawingCursor) SDL_SetCursor(m_BeamDrawingCursor);
         SDL_ShowCursor(SDL_ENABLE);
+        if (beamCompactMode()) {
+            // The panel must not take clicks that belong to the drawing canvas.
+            m_BeamCompactHidden = true; m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1;
+            beamRenderBar(true);
+        }
         beamShowMessage("Рисование · экспериментально. ЛКМ — рисовать, Esc — закончить", 6000);
     } else {
         SDL_SetCursor(SDL_GetDefaultCursor());
         if (m_BeamDrawingCursor) { SDL_FreeCursor(m_BeamDrawingCursor); m_BeamDrawingCursor = nullptr; }
         if (restoreCapture && m_BeamDrawingRestoreCapture) m_InputHandler->setCaptureActive(true);
+        if (beamCompactMode()) {
+            m_BeamCompactHidden = m_BeamLauncherHidden; m_BeamCompactLastActive = SDL_GetTicks();
+            beamRenderBar(true);
+        }
     }
 }
 
@@ -1131,8 +1149,18 @@ void Session::beamFlushDrawing()
     if (!m_BeamDrawing || m_BeamDrawingPoints.isEmpty()) return;
     QJsonArray points;
     for (const auto &p : m_BeamDrawingPoints) points.append(QJsonArray {p.x(), p.y()});
-    const QJsonObject batch {{"stroke", m_BeamDrawingStroke}, {"appid", m_BeamDisplayAppId},
-                             {"color", m_BeamDrawingColor}, {"size", m_BeamDrawingWidth}, {"points", points}};
+    QJsonObject batch {{"stroke", m_BeamDrawingStroke}, {"appid", m_BeamDisplayAppId},
+                       {"color", m_BeamDrawingColor}, {"size", m_BeamDrawingWidth}, {"points", points}};
+    int protocol;
+    { QReadLocker lock(&m_Computer->lock); protocol = m_Computer->beamDrawingProtocol; }
+    if (protocol >= 2) {
+        // Protocol 2 moves the lifetime and the tool into each stroke. Older
+        // servers keep their account lifetime and ignore the extra fields.
+        batch.insert("protocol", 2);
+        batch.insert("seconds", qBound(1, m_Preferences->beamDrawingLifetime, 60));
+        batch.insert("opacity", qBound(20, m_Preferences->beamDrawingOpacity, 100));
+        batch.insert("tool", m_Preferences->beamDrawingTool == 1 ? "eraser" : "pen");
+    }
     m_BeamDrawing->enqueue(batch); m_BeamDrawingPoints.clear(); m_BeamDrawingLastFlush = SDL_GetTicks();
 }
 
@@ -1382,6 +1410,18 @@ float Session::beamUiScale()
 
 void Session::beamToggleBar()
 {
+    if (beamCompactMode()) {
+        if (m_BeamCompactHidden) {
+            m_BeamCompactHidden = false;
+            m_BeamCompactLastActive = SDL_GetTicks();
+        } else {
+            m_BeamCompactHidden = true;
+            m_BeamMenu = BeamMenu::Root;
+            m_BeamBarHover = -1;
+        }
+        beamRenderBar(true);
+        return;
+    }
     if (m_BeamBarShown) {
         beamHideBar();
     }
@@ -1393,6 +1433,13 @@ void Session::beamToggleBar()
 void Session::beamShowBar(bool pinned)
 {
     Q_UNUSED(pinned);
+    if (beamCompactMode()) {
+        m_BeamCompactHidden = false;
+        m_BeamCompactLastActive = SDL_GetTicks();
+        beamRenderBar(true);
+        beamRefreshCurrentDisplay();
+        return;
+    }
     if (m_BeamBarShown) return;
     // Release keys/buttons already held at the host before switching to local UI.
     m_InputHandler->raiseAllInputs();
@@ -1409,6 +1456,14 @@ void Session::beamShowBar(bool pinned)
 
 void Session::beamHideBar(bool restoreCapture)
 {
+    if (beamCompactMode()) {
+        // The compact panel stays on screen; only its popup is a menu.
+        m_BeamMenu = BeamMenu::Root;
+        m_BeamBarHover = -1;
+        m_BeamBarScrollRow = 0;
+        beamRenderBar(true);
+        return;
+    }
     m_BeamBarShown = false;
     if (m_BeamPip) m_BeamPip->setVisible(true);
     m_BeamMenu = BeamMenu::Root;
@@ -1421,8 +1476,105 @@ void Session::beamHideBar(bool restoreCapture)
     else m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, nullptr);
 }
 
+QVector<BeamBar::Button> Session::beamSubmenuRows()
+{
+    auto make = [](int action, const QString& label, int icon, int panel = 0) {
+        BeamBar::Button b;
+        b.action = action; b.label = label; b.icon = icon; b.panel = panel;
+        return b;
+    };
+    QVector<BeamBar::Button> sub;
+    if (m_BeamMenu == BeamMenu::Diagnostics) {
+        sub.append(make(BeamBar::ActionStats, "Статистика на экране", BeamBar::IconStats));
+        sub.last().active = m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
+        sub.last().shortcut = "Ctrl+Alt+Shift+S";
+        sub.append(make(BeamBar::ActionSaveDiagnostics, "Сохранить отчёт", BeamBar::IconStats));
+    }
+    if (m_BeamMenu == BeamMenu::Drawing) {
+        int protocol;
+        { QReadLocker lock(&m_Computer->lock); protocol = m_Computer->beamDrawingProtocol; }
+        const bool protocol2 = protocol >= 2;
+        sub.append(make(BeamBar::ActionDrawingToggle, m_BeamDrawingActive ? "Закончить рисование" : "Рисовать", BeamBar::IconPen));
+        sub.last().active = m_BeamDrawingActive;
+        sub.append(make(BeamBar::ActionDrawingTool,
+                        QString("Инструмент: %1").arg(m_Preferences->beamDrawingTool == 1 ? "Ластик" : "Перо"),
+                        m_Preferences->beamDrawingTool == 1 ? BeamBar::IconEraser : BeamBar::IconPen));
+        sub.last().active = m_Preferences->beamDrawingTool == 1;
+        sub.last().enabled = protocol2;
+        sub.append(make(BeamBar::ActionDrawingYellow, "Жёлтый", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xffca28;
+        sub.append(make(BeamBar::ActionDrawingRed, "Красный", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xff5252;
+        sub.append(make(BeamBar::ActionDrawingBlue, "Синий", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0x40c4ff;
+        sub.append(make(BeamBar::ActionDrawingGreen, "Зелёный", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0x69f0ae;
+        sub.append(make(BeamBar::ActionDrawingWidth, QString("Толщина: %1 пикс.").arg(m_BeamDrawingWidth), BeamBar::IconPen));
+        sub.append(make(BeamBar::ActionDrawingOpacity,
+                        QString("Непрозрачность: %1%").arg(m_Preferences->beamDrawingOpacity), BeamBar::IconPen));
+        sub.last().enabled = protocol2;
+        sub.append(make(BeamBar::ActionDrawingLifetime,
+                        QString("Исчезают через %1 с").arg(m_Preferences->beamDrawingLifetime), BeamBar::IconStats));
+        sub.last().enabled = protocol2;
+        sub.append(make(BeamBar::ActionDrawingClear, "Очистить мои рисунки", BeamBar::IconClose));
+        if (!protocol2) {
+            sub.append(make(BeamBar::ActionDrawingInfo,
+                            QString("Срок %1 с задаётся на сервере").arg(m_Computer->beamDrawingSeconds), BeamBar::IconStats));
+            sub.last().enabled = false;
+        }
+    }
+    if (m_BeamMenu == BeamMenu::Overlay) {
+        const bool compact = m_Preferences->beamOverlayMode == 1;
+        sub.append(make(BeamBar::ActionOverlayMode,
+                        compact ? "Классическая кнопка" : "Компактная панель", BeamBar::IconSettings));
+        sub.append(make(BeamBar::ActionHide, compact ? "Скрыть панель" : "Скрыть кнопку Beam", BeamBar::IconHide));
+        sub.last().separator = true;
+    }
+    if (m_BeamMenu == BeamMenu::Displays || m_BeamMenu == BeamMenu::Windows || m_BeamMenu == BeamMenu::Pip) {
+        const QVector<NvApp> displays = beamDisplays();
+        int physicalCount = 0;
+        for (const auto& display : displays) if (!display.beamVirtual) ++physicalCount;
+        const bool independent = !m_BeamChannel.isEmpty() && physicalCount > 1;
+        const bool pip = m_BeamMenu == BeamMenu::Pip;
+        if (m_BeamMenu == BeamMenu::Windows) sub.append(make(BeamBar::ActionMenuBack, "Экраны", BeamBar::IconBack));
+        if (pip && m_BeamPip) {
+            const bool ready = m_BeamPip->ready() && !m_BeamPipSwap.busy();
+            sub.append(make(BeamBar::ActionSwapPip, "Обменять экран и миниатюру", BeamBar::IconSwap));
+            sub.last().enabled = ready;
+            sub.append(make(BeamBar::ActionDetachPip, "Миниатюру — отдельным окном", BeamBar::IconDetach));
+            sub.last().enabled = ready;
+            sub.append(make(BeamBar::ActionClosePip, "Выключить BeamPiP", BeamBar::IconClose));
+            sub.last().separator = true;
+        } else {
+            for (int i = 0; i < displays.size(); ++i) {
+                const auto& display = displays[i];
+                const int number = display.beamNumber > 0 ? display.beamNumber : i + 1;
+                const QString label = display.beamVirtual ? QString("Виртуальный экран") : QString("Экран %1").arg(number);
+                if (m_BeamMenu == BeamMenu::Displays) {
+                    sub.append(make(display.id, label, display.beamVirtual ? BeamBar::IconVirtualScreen : BeamBar::IconScreen));
+                    sub.last().active = display.id == m_BeamDisplayAppId;
+                    // Ctrl+Alt+Shift+F1..F12 switch screens in this window (see beamHandleBarEvent).
+                    if (!display.beamVirtual && !m_BeamChannel.isEmpty() && number >= 1 && number <= 12)
+                        sub.last().shortcut = QString("Ctrl+Alt+Shift+F%1").arg(number);
+                }
+                else if (!display.beamVirtual && display.id != m_BeamDisplayAppId) {
+                    sub.append(make(pip ? BeamBar::ActionOpenPip : BeamBar::ActionOpenWindow,
+                                    label + (pip ? " · миниатюра" : " · отдельное окно"),
+                                    pip ? BeamBar::IconPip : BeamBar::IconWindow));
+                    sub.last().targetAppId = display.id;
+                }
+            }
+        }
+        if (m_BeamMenu == BeamMenu::Displays && independent) {
+            sub.append(make(BeamBar::ActionWindowMenu, "Открыть в отдельном окне", BeamBar::IconWindow));
+            sub.last().submenu = true; sub.last().separator = true;
+        }
+    }
+    return sub;
+}
+
 void Session::beamRenderBar(bool force)
 {
+    if (beamCompactMode()) {
+        beamRenderCompact(force);
+        return;
+    }
     if (!m_BeamBarShown && m_BeamLauncherHidden) {
         m_BeamBarRect = {};
         m_BeamBarButtons.clear();
@@ -1480,61 +1632,7 @@ void Session::beamRenderBar(bool force)
 
     // Rows of the open submenu: a side panel next to its row, or (in small windows)
     // the whole menu with a back row.
-    QVector<BeamBar::Button> sub;
-    if (m_BeamMenu == BeamMenu::Diagnostics) {
-        sub.append(make(BeamBar::ActionStats, "Статистика на экране", BeamBar::IconStats));
-        sub.last().active = m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
-        sub.last().shortcut = "Ctrl+Alt+Shift+S";
-        sub.append(make(BeamBar::ActionSaveDiagnostics, "Сохранить отчёт", BeamBar::IconStats));
-    }
-    if (m_BeamMenu == BeamMenu::Drawing) {
-        sub.append(make(BeamBar::ActionDrawingToggle, m_BeamDrawingActive ? "Закончить рисование" : "Рисовать", BeamBar::IconPen));
-        sub.last().active = m_BeamDrawingActive;
-        sub.append(make(BeamBar::ActionDrawingYellow, "Жёлтый", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xffca28;
-        sub.append(make(BeamBar::ActionDrawingRed, "Красный", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xff5252;
-        sub.append(make(BeamBar::ActionDrawingBlue, "Синий", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0x40c4ff;
-        sub.append(make(BeamBar::ActionDrawingGreen, "Зелёный", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0x69f0ae;
-        sub.append(make(BeamBar::ActionDrawingClear, "Очистить мои рисунки", BeamBar::IconClose));
-        sub.append(make(BeamBar::ActionDrawingWidth, QString("Толщина: %1 пикс.").arg(m_BeamDrawingWidth), BeamBar::IconPen));
-        sub.append(make(BeamBar::ActionDrawingInfo, QString("Исчезают через %1 с · настраивается на сервере").arg(m_Computer->beamDrawingSeconds), BeamBar::IconStats));
-        sub.last().enabled = false;
-    }
-    if (m_BeamMenu == BeamMenu::Displays || m_BeamMenu == BeamMenu::Windows || m_BeamMenu == BeamMenu::Pip) {
-        const bool pip = m_BeamMenu == BeamMenu::Pip;
-        if (m_BeamMenu == BeamMenu::Windows) sub.append(make(BeamBar::ActionMenuBack, "Экраны", BeamBar::IconBack));
-        if (pip && m_BeamPip) {
-            const bool ready = m_BeamPip->ready() && !m_BeamPipSwap.busy();
-            sub.append(make(BeamBar::ActionSwapPip, "Обменять экран и миниатюру", BeamBar::IconSwap));
-            sub.last().enabled = ready;
-            sub.append(make(BeamBar::ActionDetachPip, "Миниатюру — отдельным окном", BeamBar::IconDetach));
-            sub.last().enabled = ready;
-            sub.append(make(BeamBar::ActionClosePip, "Выключить BeamPiP", BeamBar::IconClose));
-            sub.last().separator = true;
-        } else {
-            for (int i = 0; i < displays.size(); ++i) {
-                const auto& display = displays[i];
-                const int number = display.beamNumber > 0 ? display.beamNumber : i + 1;
-                const QString label = display.beamVirtual ? QString("Виртуальный экран") : QString("Экран %1").arg(number);
-                if (m_BeamMenu == BeamMenu::Displays) {
-                    sub.append(make(display.id, label, display.beamVirtual ? BeamBar::IconVirtualScreen : BeamBar::IconScreen));
-                    sub.last().active = display.id == m_BeamDisplayAppId;
-                    // Ctrl+Alt+Shift+F1..F12 switch screens in this window (see beamHandleBarEvent).
-                    if (!display.beamVirtual && !m_BeamChannel.isEmpty() && number >= 1 && number <= 12)
-                        sub.last().shortcut = QString("Ctrl+Alt+Shift+F%1").arg(number);
-                }
-                else if (!display.beamVirtual && display.id != m_BeamDisplayAppId) {
-                    sub.append(make(pip ? BeamBar::ActionOpenPip : BeamBar::ActionOpenWindow,
-                                    label + (pip ? " · миниатюра" : " · отдельное окно"),
-                                    pip ? BeamBar::IconPip : BeamBar::IconWindow));
-                    sub.last().targetAppId = display.id;
-                }
-            }
-        }
-        if (m_BeamMenu == BeamMenu::Displays && independent) {
-            sub.append(make(BeamBar::ActionWindowMenu, "Открыть в отдельном окне", BeamBar::IconWindow));
-            sub.last().submenu = true; sub.last().separator = true;
-        }
-    }
+    QVector<BeamBar::Button> sub = beamSubmenuRows();
     const SDL_Point launcher = m_BeamOverlayDrag.position;
     // Hovering a row opens its side panel only where the largest one fits beside the menu.
     m_BeamBarHoverOpens = BeamBar::sidePanelFits(scale, windowWidth, windowHeight, launcher, buttonSize,
@@ -1574,6 +1672,9 @@ void Session::beamRenderBar(bool force)
         buttons.append(make(BeamBar::ActionDiagnosticsMenu, "Диагностика", BeamBar::IconStats));
         buttons.last().submenu = true;
         buttons.last().open = side && m_BeamMenu == BeamMenu::Diagnostics;
+        buttons.append(make(BeamBar::ActionOverlayMenu, "Оверлей", BeamBar::IconSettings));
+        buttons.last().submenu = true;
+        buttons.last().open = side && m_BeamMenu == BeamMenu::Overlay;
         if (beamDrawingAllowed()) {
             buttons.append(make(BeamBar::ActionDrawingMenu, "Рисование · экспериментально", BeamBar::IconPen));
             buttons.last().active = m_BeamDrawingActive;
@@ -1611,6 +1712,392 @@ void Session::beamRenderBar(bool force)
     m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, surface);
 }
 
+bool Session::beamCompactMode() const
+{
+    return m_Preferences->beamOverlayMode == 1;
+}
+
+void Session::beamRenderCompact(bool force)
+{
+    if (m_BeamCompactHidden) {
+        m_BeamCompactSignature.clear();
+        m_BeamBarRect = {};
+        m_BeamBarButtons.clear();
+        m_BeamCompactBody = {};
+        m_BeamCompactGrip = {};
+        m_BeamCompactPin = {};
+        m_BeamCompactPrimaryCount = 0;
+        m_BeamCompactPopupOwner = -1;
+        if (m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar))
+            m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, nullptr);
+        return;
+    }
+    int windowWidth, windowHeight;
+    SDL_GetWindowSize(m_Window, &windowWidth, &windowHeight);
+    if (windowWidth < 64 || windowHeight < 64) return;
+    const float scale = beamUiScale();
+    const bool fullscreen = SDL_GetWindowFlags(m_Window) & m_FullScreenFlag;
+    bool control;
+    { QReadLocker lock(&m_Computer->lock); control = m_Computer->beamControl; }
+    const QVector<NvApp> displays = beamDisplays();
+    int physicalCount = 0;
+    for (const auto& display : displays) if (!display.beamVirtual) ++physicalCount;
+    const bool independent = !m_BeamChannel.isEmpty() && physicalCount > 1;
+
+    auto make = [](int action, const QString& label, int icon) {
+        BeamBar::Button b;
+        b.action = action; b.label = label; b.icon = icon;
+        return b;
+    };
+    QVector<BeamBar::Button> primary;
+    primary.append(make(BeamBar::ActionDisplaysMenu, "Экраны", BeamBar::IconScreens));
+    primary.last().submenu = true;
+    primary.append(make(BeamBar::ActionPipMenu, "BeamPiP", BeamBar::IconPip));
+    primary.last().submenu = true; primary.last().active = bool(m_BeamPip);
+    primary.last().enabled = BeamPipWindow::supported() && independent;
+    primary.append(make(BeamBar::ActionFullscreen, fullscreen ? "Оконный режим" : "На весь экран",
+                        fullscreen ? BeamBar::IconWindowed : BeamBar::IconFullscreen));
+    if (m_BeamAuxiliaryWindow) {
+        primary.append(make(BeamBar::ActionAudio, "Звук — в основном окне", BeamBar::IconSoundOff));
+        primary.last().enabled = false;
+    } else {
+        const bool muted = m_BeamAudioMuted.load();
+        primary.append(make(BeamBar::ActionAudio, muted ? "Звук [выкл]" : "Звук [вкл]",
+                            muted ? BeamBar::IconSoundOff : BeamBar::IconSound));
+    }
+    primary.append(make(BeamBar::ActionToggleMode, control ? "Только просмотр" : "Только просмотр · право пользователя",
+                        m_BeamViewOnly ? BeamBar::IconViewOnly : BeamBar::IconControl));
+    primary.last().active = m_BeamViewOnly; primary.last().enabled = control;
+    primary.append(make(BeamBar::ActionDiagnosticsMenu, "Диагностика", BeamBar::IconStats));
+    primary.last().submenu = true;
+    if (beamDrawingAllowed()) {
+        primary.append(make(BeamBar::ActionDrawingMenu, "Рисование · экспериментально", BeamBar::IconPen));
+        primary.last().active = m_BeamDrawingActive;
+        primary.last().submenu = true;
+    }
+    primary.append(make(BeamBar::ActionOverlayMenu, "Оверлей", BeamBar::IconSettings));
+    primary.last().submenu = true;
+    primary.append(make(BeamBar::ActionDisconnect, "Отключиться", BeamBar::IconDisconnect));
+    primary.last().danger = true; primary.last().separator = true;
+
+    auto menuForAction = [](int action) {
+        switch (action) {
+        case BeamBar::ActionDisplaysMenu: return BeamMenu::Displays;
+        case BeamBar::ActionPipMenu: return BeamMenu::Pip;
+        case BeamBar::ActionDiagnosticsMenu: return BeamMenu::Diagnostics;
+        case BeamBar::ActionDrawingMenu: return BeamMenu::Drawing;
+        case BeamBar::ActionOverlayMenu: return BeamMenu::Overlay;
+        default: return BeamMenu::Root;
+        }
+    };
+    int owner = -1;
+    if (m_BeamMenu != BeamMenu::Root) {
+        const BeamMenu wanted = m_BeamMenu == BeamMenu::Windows ? BeamMenu::Displays : m_BeamMenu;
+        for (int i = 0; i < primary.size(); ++i) {
+            if (menuForAction(primary[i].action) == wanted) { owner = i; break; }
+        }
+    }
+    if (owner < 0) m_BeamMenu = BeamMenu::Root;
+    QVector<BeamBar::Button> buttons = primary;
+    if (owner >= 0) buttons += beamSubmenuRows();
+    m_BeamCompactPrimaryCount = primary.size();
+    m_BeamCompactPopupOwner = owner;
+
+    // Reuse the surface only while everything it shows is the same: rows and their state
+    // (labels, sound, view-only, drawing tool...), hover, popup, scroll, placement and window.
+    QByteArray signature;
+    {
+        QDataStream out(&signature, QIODevice::WriteOnly);
+        out << windowWidth << windowHeight << fullscreen << scale << m_BeamBarHover << owner << m_BeamBarScrollRow
+            << m_Preferences->beamCompactOpacity << m_Preferences->beamCompactPinned << m_Preferences->beamCompactPosition
+            << m_Preferences->beamCompactX() << m_Preferences->beamCompactY();
+        for (const auto& b : buttons)
+            out << b.action << b.targetAppId << b.label << b.shortcut << b.icon << b.active << b.enabled
+                << b.submenu << b.danger << b.separator << b.panel;
+    }
+    if (!force && !m_BeamCompactPressed && signature == m_BeamCompactSignature && m_BeamBar != nullptr &&
+        m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar)) return;
+
+    const SDL_Point size = BeamBar::compactSize(scale, windowWidth, windowHeight, primary.size());
+    if (size.x <= 0 || size.y <= 0) return;
+    const int edge = SDL_max(12, (int)std::lround(16 * scale));
+    auto anchor = [&]() {
+        // Center horizontally, place at top or bottom edge.
+        m_BeamCompactPosition.x = (windowWidth - size.x) / 2;
+        m_BeamCompactPosition.y = m_Preferences->beamCompactPosition == 1
+            ? windowHeight - size.y - edge  // Bottom-center
+            : edge;                          // Top-center
+    };
+    auto constrain = [&]() {
+        m_BeamCompactPosition.x = SDL_clamp(m_BeamCompactPosition.x, 0, SDL_max(0, windowWidth - size.x));
+        m_BeamCompactPosition.y = SDL_clamp(m_BeamCompactPosition.y, 0, SDL_max(0, windowHeight - size.y));
+    };
+    if (!m_BeamCompactPressed) {
+        const double nx = m_Preferences->beamCompactX();
+        const double ny = m_Preferences->beamCompactY();
+        if (!m_BeamCompactPositionReady) {
+            if (nx >= 0 && ny >= 0) {
+                m_BeamCompactPosition.x = (int)std::lround(nx * SDL_max(0, windowWidth - size.x));
+                m_BeamCompactPosition.y = (int)std::lround(ny * SDL_max(0, windowHeight - size.y));
+            } else anchor();
+            m_BeamCompactPositionReady = true;
+        } else if (nx >= 0 && ny >= 0) {
+            // A settings change or a window resize keeps the saved relative place.
+            m_BeamCompactPosition.x = (int)std::lround(nx * SDL_max(0, windowWidth - size.x));
+            m_BeamCompactPosition.y = (int)std::lround(ny * SDL_max(0, windowHeight - size.y));
+        } else anchor();
+        constrain();
+    }
+
+    SDL_Point origin = {};
+    SDL_Rect body = {}, grip = {}, pin = {};
+    int scroll = m_BeamBarScrollRow;
+    if (m_BeamBar == nullptr) m_BeamBar = new BeamBar();
+    SDL_Surface* surface = m_BeamBar->renderCompact(buttons, primary.size(), m_BeamBarHover, owner,
+        scale, windowWidth, windowHeight, m_BeamCompactPosition, scroll, origin, body, grip, pin,
+        m_Preferences->beamCompactOpacity / 100.0f, m_Preferences->beamCompactPinned);
+    if (surface == nullptr) return;
+    m_BeamCompactSignature = signature;
+    m_BeamBarScrollRow = scroll;
+    m_BeamBarRect = {origin.x, origin.y, surface->w, surface->h};
+    m_BeamCompactBody = {origin.x + body.x, origin.y + body.y, body.w, body.h};
+    m_BeamCompactGrip = {origin.x + grip.x, origin.y + grip.y, grip.w, grip.h};
+    m_BeamCompactPin = {origin.x + pin.x, origin.y + pin.y, pin.w, pin.h};
+    m_BeamCompactLastBody = m_BeamCompactBody;
+    m_BeamBarTile = {};
+    m_OverlayManager.setBeamPosition(origin);
+    m_BeamBarButtons = buttons;
+    m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, surface);
+}
+
+bool Session::beamCompactHandleEvent(const SDL_Event& event)
+{
+    if (!beamCompactMode()) return false;
+    const Uint32 now = SDL_GetTicks();
+    if (m_BeamCompactHidden) {
+        if (event.type == SDL_MOUSEMOTION && !m_BeamDrawingActive && m_BeamCompactLastBody.w > 0) {
+            const int reach = SDL_max(16, (int)std::lround(24 * beamUiScale()));
+            const SDL_Rect near = {m_BeamCompactLastBody.x - reach, m_BeamCompactLastBody.y - reach,
+                                   m_BeamCompactLastBody.w + 2 * reach, m_BeamCompactLastBody.h + 2 * reach};
+            if (near.x <= event.motion.x && event.motion.x < near.x + near.w &&
+                near.y <= event.motion.y && event.motion.y < near.y + near.h) {
+                m_BeamCompactHidden = false; m_BeamCompactLastActive = now;
+                beamRenderBar(true);
+                return true;
+            }
+        }
+        return false;
+    }
+    auto inRect = [](const SDL_Rect& r, int x, int y) {
+        return r.w > 0 && r.h > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    };
+    auto inSurface = [&](int x, int y) { return inRect(m_BeamBarRect, x, y); };
+    auto menuForAction = [](int action) {
+        switch (action) {
+        case BeamBar::ActionDisplaysMenu: return BeamMenu::Displays;
+        case BeamBar::ActionPipMenu: return BeamMenu::Pip;
+        case BeamBar::ActionDiagnosticsMenu: return BeamMenu::Diagnostics;
+        case BeamBar::ActionDrawingMenu: return BeamMenu::Drawing;
+        case BeamBar::ActionOverlayMenu: return BeamMenu::Overlay;
+        default: return BeamMenu::Root;
+        }
+    };
+    auto savePosition = [&]() {
+        int width, height;
+        SDL_GetWindowSize(m_Window, &width, &height);
+        const int spanX = SDL_max(1, width - m_BeamCompactBody.w);
+        const int spanY = SDL_max(1, height - m_BeamCompactBody.h);
+        m_Preferences->setBeamCompactX(double(m_BeamCompactPosition.x) / spanX);
+        m_Preferences->setBeamCompactY(double(m_BeamCompactPosition.y) / spanY);
+    };
+    if (m_BeamCompactPressed && event.type == SDL_MOUSEMOTION) {
+        const int dx = event.motion.x - m_BeamCompactDragStart.x;
+        const int dy = event.motion.y - m_BeamCompactDragStart.y;
+        if (SDL_abs(dx) >= SDL_max(4, (int)(6 * beamUiScale())) ||
+            SDL_abs(dy) >= SDL_max(4, (int)(6 * beamUiScale()))) m_BeamCompactMoved = true;
+        if (m_BeamCompactMoved) {
+            int width, height;
+            SDL_GetWindowSize(m_Window, &width, &height);
+            m_BeamCompactPosition = {m_BeamCompactDragOrigin.x + dx, m_BeamCompactDragOrigin.y + dy};
+            m_BeamCompactPosition.x = SDL_clamp(m_BeamCompactPosition.x, 0, SDL_max(0, width - m_BeamCompactBody.w));
+            m_BeamCompactPosition.y = SDL_clamp(m_BeamCompactPosition.y, 0, SDL_max(0, height - m_BeamCompactBody.h));
+            const int offsetX = m_BeamBarRect.x - m_BeamCompactBody.x;
+            const int offsetY = m_BeamBarRect.y - m_BeamCompactBody.y;
+            const int oldBodyX = m_BeamCompactBody.x, oldBodyY = m_BeamCompactBody.y;
+            m_BeamBarRect.x = m_BeamCompactPosition.x + offsetX;
+            m_BeamBarRect.y = m_BeamCompactPosition.y + offsetY;
+            m_BeamCompactGrip.x = m_BeamCompactPosition.x + (m_BeamCompactGrip.x - oldBodyX);
+            m_BeamCompactGrip.y = m_BeamCompactPosition.y + (m_BeamCompactGrip.y - oldBodyY);
+            m_BeamCompactPin.x = m_BeamCompactPosition.x + (m_BeamCompactPin.x - oldBodyX);
+            m_BeamCompactPin.y = m_BeamCompactPosition.y + (m_BeamCompactPin.y - oldBodyY);
+            m_BeamCompactBody.x = m_BeamCompactPosition.x;
+            m_BeamCompactBody.y = m_BeamCompactPosition.y;
+            m_OverlayManager.setBeamPosition({m_BeamBarRect.x, m_BeamBarRect.y});
+            m_BeamCompactLastActive = now;
+        }
+        return true;
+    }
+    if (m_BeamCompactPressed && event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {
+        const bool moved = m_BeamCompactMoved;
+        m_BeamCompactPressed = false; m_BeamCompactMoved = false;
+        m_BeamOverlayInput.consumeTail(event);
+        SDL_CaptureMouse(SDL_FALSE);
+        if (moved) { savePosition(); beamRenderBar(true); }
+        return true;
+    }
+    if (m_BeamOverlayInput.consumeTail(event)) return true;
+    switch (event.type) {
+    case SDL_MOUSEMOTION:
+    {
+        if (event.motion.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode()) return false;
+        if (inSurface(event.motion.x, event.motion.y)) {
+            m_BeamCompactHovered = true; m_BeamCompactLastActive = now;
+            const int hover = BeamBar::hitTest(m_BeamBarButtons, event.motion.x - m_BeamBarRect.x,
+                                               event.motion.y - m_BeamBarRect.y);
+            // Only a change of the hovered button redraws; skipping one would leave a stale highlight.
+            if (hover != m_BeamBarHover) {
+                m_BeamBarHover = hover;
+                beamRenderBar();
+            }
+            SDL_ShowCursor(SDL_ENABLE);
+            return true;
+        }
+        if (m_BeamCompactHovered) {
+            m_BeamCompactHovered = false; m_BeamCompactLastActive = now;
+            if (m_BeamBarHover != -1) { m_BeamBarHover = -1; beamRenderBar(); }
+        }
+        return false;
+    }
+    case SDL_MOUSEBUTTONDOWN:
+        if (event.button.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode()) return false;
+        if (event.button.button != SDL_BUTTON_LEFT) {
+            if (inSurface(event.button.x, event.button.y)) { m_BeamOverlayInput.remember(event); return true; }
+            return false;
+        }
+        if (inRect(m_BeamCompactPin, event.button.x, event.button.y)) {
+            m_Preferences->beamCompactPinned = !m_Preferences->beamCompactPinned;
+            QSettings().setValue("beamoverlay/compactPinned", m_Preferences->beamCompactPinned);
+            m_BeamCompactLastActive = now; beamRenderBar(true); return true;
+        }
+        if (inRect(m_BeamCompactGrip, event.button.x, event.button.y)) {
+            m_BeamOverlayInput.remember(event);
+            if (!m_Preferences->beamCompactPinned) {
+                m_BeamCompactPressed = true; m_BeamCompactMoved = false;
+                m_BeamCompactDragStart = {event.button.x, event.button.y};
+                m_BeamCompactDragOrigin = m_BeamCompactPosition;
+                SDL_CaptureMouse(SDL_TRUE);
+            }
+            return true;
+        }
+        if (inSurface(event.button.x, event.button.y)) {
+            m_BeamOverlayInput.remember(event);
+            m_BeamCompactLastActive = now;
+            const int hit = BeamBar::hitTest(m_BeamBarButtons, event.button.x - m_BeamBarRect.x,
+                                             event.button.y - m_BeamBarRect.y);
+            if (hit >= 0) {
+                if (hit < m_BeamCompactPrimaryCount && m_BeamBarButtons[hit].submenu) {
+                    const BeamMenu target = menuForAction(m_BeamBarButtons[hit].action);
+                    m_BeamMenu = (m_BeamMenu == target || (target == BeamMenu::Displays && m_BeamMenu == BeamMenu::Windows))
+                        ? BeamMenu::Root : target;
+                    m_BeamBarHover = hit; m_BeamBarScrollRow = 0;
+                    beamRenderBar(true);
+                } else {
+                    beamBarActivate(hit);
+                }
+            } else if (m_BeamMenu != BeamMenu::Root) {
+                m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
+                beamRenderBar(true);
+            }
+            return true;
+        }
+        if (m_BeamMenu != BeamMenu::Root) {
+            m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
+            beamRenderBar(true);
+            return true;
+        }
+        return false;
+    case SDL_MOUSEBUTTONUP:
+        if (inSurface(event.button.x, event.button.y) || m_BeamMenu != BeamMenu::Root) {
+            m_BeamOverlayInput.remember(event); return true;
+        }
+        return false;
+    case SDL_MOUSEWHEEL:
+        if (m_BeamMenu != BeamMenu::Root) {
+            int mouseX, mouseY;
+            SDL_GetMouseState(&mouseX, &mouseY);
+            if (inSurface(mouseX, mouseY)) {
+                const int direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+                m_BeamBarScrollRow = SDL_max(0, m_BeamBarScrollRow - event.wheel.y * direction);
+                m_BeamBarHover = -1; m_BeamCompactLastActive = now; beamRenderBar(); return true;
+            }
+        }
+        return false;
+    case SDL_KEYDOWN:
+    case SDL_KEYUP:
+    {
+        int mouseX, mouseY;
+        SDL_GetMouseState(&mouseX, &mouseY);
+        if (event.type == SDL_KEYUP) return inSurface(mouseX, mouseY) || m_BeamMenu != BeamMenu::Root;
+        if (!event.key.repeat) {
+            const SDL_Scancode key = event.key.keysym.scancode;
+            if (key == SDL_SCANCODE_ESCAPE) {
+                if (m_BeamMenu != BeamMenu::Root) {
+                    m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
+                    beamRenderBar(true);
+                } else {
+                    m_BeamCompactHidden = true; m_BeamBarHover = -1; beamRenderBar(true);
+                }
+                m_BeamOverlayInput.remember(event);
+                return true;
+            }
+            if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE) {
+                if (m_BeamBarHover >= 0 && m_BeamBarHover < m_BeamBarButtons.size()) beamBarActivate(m_BeamBarHover);
+                return true;
+            }
+            if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT || key == SDL_SCANCODE_TAB ||
+                key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN) {
+                const int count = m_BeamBarButtons.size();
+                if (count > 0) {
+                    const int direction = key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_UP ||
+                        (key == SDL_SCANCODE_TAB && (event.key.keysym.mod & KMOD_SHIFT)) ? -1 : 1;
+                    int next = m_BeamBarHover < 0 ? (direction > 0 ? -1 : 0) : m_BeamBarHover;
+                    const int first = (m_BeamMenu != BeamMenu::Root) ? m_BeamCompactPrimaryCount : 0;
+                    const int last = (m_BeamMenu != BeamMenu::Root) ? count : m_BeamCompactPrimaryCount;
+                    if (last <= first) next = 0;
+                    else {
+                        for (int i = 0; i < count; ++i) {
+                            next = first + ((next - first + direction + (last - first)) % (last - first));
+                            if (m_BeamBarButtons[next].enabled && m_BeamBarButtons[next].rect.h > 0) break;
+                        }
+                    }
+                    m_BeamBarHover = next; m_BeamCompactLastActive = now; beamRenderBar();
+                }
+                return true;
+            }
+        }
+        return inSurface(mouseX, mouseY);
+    }
+    case SDL_TEXTINPUT:
+        return m_BeamMenu != BeamMenu::Root;
+    case SDL_WINDOWEVENT:
+        if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            m_BeamCompactPressed = false; m_BeamCompactMoved = false; SDL_CaptureMouse(SDL_FALSE);
+            if (m_BeamMenu != BeamMenu::Root) {
+                m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
+                beamRenderBar(true);
+            }
+        } else if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) beamRenderBar(true);
+        else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED && !m_BeamCompactHidden) beamRenderBar();
+        return false;
+    }
+    return false;
+}
+
+void Session::beamPollCompact()
+{
+    // Auto-hide removed per user request; panel stays visible until manually hidden.
+}
+
 /** Opens the side panel of a submenu row the pointer rests on (desktop menu behaviour). */
 void Session::beamHoverSubmenu(int index)
 {
@@ -1621,6 +2108,7 @@ void Session::beamHoverSubmenu(int index)
             else if (row.action == BeamBar::ActionPipMenu) m_BeamMenu = BeamMenu::Pip;
             else if (row.action == BeamBar::ActionDiagnosticsMenu) m_BeamMenu = BeamMenu::Diagnostics;
             else if (row.action == BeamBar::ActionDrawingMenu) m_BeamMenu = BeamMenu::Drawing;
+            else if (row.action == BeamBar::ActionOverlayMenu) m_BeamMenu = BeamMenu::Overlay;
         }
     }
     beamRenderBar(); // also redraws the hover highlight
@@ -1640,6 +2128,20 @@ void Session::beamBarActivate(int index)
     case BeamBar::ActionPipMenu: m_BeamMenu = BeamMenu::Pip; break;
     case BeamBar::ActionDiagnosticsMenu: m_BeamMenu = BeamMenu::Diagnostics; break;
     case BeamBar::ActionDrawingMenu: m_BeamMenu = BeamMenu::Drawing; break;
+    case BeamBar::ActionOverlayMenu: m_BeamMenu = BeamMenu::Overlay; break;
+    case BeamBar::ActionOverlayMode:
+    {
+        m_Preferences->beamOverlayMode = m_Preferences->beamOverlayMode == 1 ? 0 : 1;
+        QSettings().setValue("beamoverlay/mode", m_Preferences->beamOverlayMode);
+        m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
+        m_BeamBarShown = false;
+        if (beamCompactMode()) {
+            m_BeamCompactHidden = m_BeamLauncherHidden;
+            m_BeamCompactPositionReady = false;
+            m_BeamCompactLastActive = SDL_GetTicks();
+        }
+        beamRenderBar(true); return;
+    }
     case BeamBar::ActionDrawingToggle:
         beamSetDrawing(!m_BeamDrawingActive); beamHideBar(false); beamRenderBar(true); return;
     case BeamBar::ActionDrawingClear:
@@ -1648,12 +2150,44 @@ void Session::beamBarActivate(int index)
             m_BeamDrawing->enqueue(QJsonObject {{"clear", true}}); m_BeamDrawingPoints.clear(); m_BeamDrawingPressed = false;
         }
         beamRenderBar(); return;
-    case BeamBar::ActionDrawingYellow: m_BeamDrawingColor = 0xffca28; beamRenderBar(); return;
-    case BeamBar::ActionDrawingRed: m_BeamDrawingColor = 0xff5252; beamRenderBar(); return;
-    case BeamBar::ActionDrawingBlue: m_BeamDrawingColor = 0x40c4ff; beamRenderBar(); return;
-    case BeamBar::ActionDrawingGreen: m_BeamDrawingColor = 0x69f0ae; beamRenderBar(); return;
+    case BeamBar::ActionDrawingTool:
+        m_Preferences->beamDrawingTool = m_Preferences->beamDrawingTool == 1 ? 0 : 1;
+        QSettings().setValue("beamdrawing/tool", m_Preferences->beamDrawingTool);
+        beamRenderBar(); return;
+    case BeamBar::ActionDrawingOpacity:
+    {
+        const int values[] = {20, 40, 60, 80, 100};
+        int next = 100;
+        for (int value : values) if (value > m_Preferences->beamDrawingOpacity) { next = value; break; }
+        m_Preferences->beamDrawingOpacity = next;
+        QSettings().setValue("beamdrawing/opacity", next);
+        beamRenderBar(); return;
+    }
+    case BeamBar::ActionDrawingLifetime:
+    {
+        const int values[] = {1, 2, 5, 10, 30, 60};
+        int next = 1;
+        for (int value : values) if (value > m_Preferences->beamDrawingLifetime) { next = value; break; }
+        m_Preferences->beamDrawingLifetime = next;
+        QSettings().setValue("beamdrawing/lifetime", next);
+        beamRenderBar(); return;
+    }
+    case BeamBar::ActionDrawingYellow:
+        m_BeamDrawingColor = 0xffca28; m_Preferences->beamDrawingColor = m_BeamDrawingColor;
+        QSettings().setValue("beamdrawing/color", m_BeamDrawingColor); beamRenderBar(); return;
+    case BeamBar::ActionDrawingRed:
+        m_BeamDrawingColor = 0xff5252; m_Preferences->beamDrawingColor = m_BeamDrawingColor;
+        QSettings().setValue("beamdrawing/color", m_BeamDrawingColor); beamRenderBar(); return;
+    case BeamBar::ActionDrawingBlue:
+        m_BeamDrawingColor = 0x40c4ff; m_Preferences->beamDrawingColor = m_BeamDrawingColor;
+        QSettings().setValue("beamdrawing/color", m_BeamDrawingColor); beamRenderBar(); return;
+    case BeamBar::ActionDrawingGreen:
+        m_BeamDrawingColor = 0x69f0ae; m_Preferences->beamDrawingColor = m_BeamDrawingColor;
+        QSettings().setValue("beamdrawing/color", m_BeamDrawingColor); beamRenderBar(); return;
     case BeamBar::ActionDrawingWidth:
         m_BeamDrawingWidth = m_BeamDrawingWidth == 2 ? 4 : m_BeamDrawingWidth == 4 ? 8 : 2;
+        m_Preferences->beamDrawingWidth = m_BeamDrawingWidth;
+        QSettings().setValue("beamdrawing/width", m_BeamDrawingWidth);
         beamRenderBar(); return;
     case BeamBar::ActionSaveDiagnostics:
         beamShowMessage(m_BeamDiagnostics.save("manual") ? QString("Отчёт сохраняется: %1").arg(BeamDiagnosticReport::directory()) : QString("Отчёт пока недоступен. Попробуйте через несколько секунд"), 7000);
@@ -1680,6 +2214,10 @@ void Session::beamBarActivate(int index)
     case BeamBar::ActionFullscreen:
         beamHideBar(); toggleFullscreen(); return;
     case BeamBar::ActionHide:
+        if (beamCompactMode()) {
+            m_BeamCompactHidden = true; m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1;
+            beamRenderBar(true); return;
+        }
         m_BeamLauncherHidden = !m_BeamLauncherHidden;
         beamHideBar(); return;
     case BeamBar::ActionDisconnect:
@@ -1970,7 +2508,8 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
                 const int parent = windows ? BeamBar::ActionWindowMenu
                     : m_BeamMenu == BeamMenu::Pip ? BeamBar::ActionPipMenu
                     : m_BeamMenu == BeamMenu::Diagnostics ? BeamBar::ActionDiagnosticsMenu
-                    : m_BeamMenu == BeamMenu::Drawing ? BeamBar::ActionDrawingMenu : BeamBar::ActionDisplaysMenu;
+                    : m_BeamMenu == BeamMenu::Drawing ? BeamBar::ActionDrawingMenu
+                    : m_BeamMenu == BeamMenu::Overlay ? BeamBar::ActionOverlayMenu : BeamBar::ActionDisplaysMenu;
                 m_BeamMenu = windows ? BeamMenu::Displays : BeamMenu::Root;
                 m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
                 m_BeamBarFocusAction = windows ? BeamBarFocusSide : parent;
@@ -3593,6 +4132,7 @@ void Session::exec()
         beamPollClipboard();
         beamPollPip();
         beamPollDrawing();
+        beamPollCompact();
         m_BeamDiagnostics.eventFinished(SDL_GetTicks());
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform

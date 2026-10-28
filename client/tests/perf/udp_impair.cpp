@@ -10,6 +10,7 @@
 //   cl /nologo /O2 /std:c++17 /EHsc /W4 client\tests\perf\udp_impair.cpp /Fe:udp_impair.exe /link ws2_32.lib winmm.lib
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_SECURE_NO_WARNINGS
+#include "impairment_schedule.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -37,6 +38,7 @@ struct Profile {
   double lossEnter = 0;       ///< Gilbert-Elliott: per-packet chance to enter a loss burst
   double lossStay = 0;        ///< chance that the next packet in a burst is also lost
   double stepAt = -1, stepFor = 0, stepDelay = 0;  ///< route change: extra delay window
+  bool scheduledCapacity = false, serviceOutage = false;  ///< New deterministic profiles only.
 };
 
 bool profileByName(const std::string &name, Profile &p) {
@@ -56,6 +58,10 @@ bool profileByName(const std::string &name, Profile &p) {
   if (name == "bufferbloat") { p.capacity = 40e6; p.queueLimit = 0.300; p.delay = 0.005; return true; }
   if (name == "route-switch") {  // +40 ms for 10 s starting at 20 s, otherwise LAN 1 Gbit/s
     p.capacity = 940e6; p.queueLimit = 0.004; p.stepAt = 20; p.stepFor = 10; p.stepDelay = 0.040; return true;
+  }
+  if (name == "capacity-step" || name == "capacity-step-stall") {
+    p.capacity = 100e6; p.queueLimit = 0.050; p.delay = 0.003;
+    p.scheduledCapacity = true; p.serviceOutage = name == "capacity-step-stall"; return true;
   }
   return false;
 }
@@ -106,6 +112,9 @@ struct Stats {
   int lastSendError = 0, lastReceiveError = 0, frontReceiveBuffer = 0, frontSendBuffer = 0;
   int backReceiveBuffer = 0, backSendBuffer = 0, lastSequence = -1;
   double maxQueueDelay = 0, maxExtraDelay = 0, maxSendLateness = 0;
+  bool scheduledCapacity = false, serviceOutage = false;
+  double activeCapacity = 0;
+  uint64_t drainBudgetHits = 0;
 };
 
 /// Observe ingress before intentional drops; gaps are estimates, never proof of loss-free delivery.
@@ -179,7 +188,8 @@ void writeStats(const std::string &path, const Stats &s, const std::string &prof
                "\"buffer_query_errors\":%llu,\"last_send_error\":%d,\"last_receive_error\":%d,"
                "\"front_receive_buffer\":%d,\"front_send_buffer\":%d,\"back_receive_buffer\":%d,\"back_send_buffer\":%d,"
                "\"queued_packets\":%llu,\"queued_bytes\":%llu,\"peak_queued_packets\":%llu,\"peak_queued_bytes\":%llu,"
-               "\"max_send_lateness_ms\":%.2f}\n",
+               "\"max_send_lateness_ms\":%.2f,\"scheduled_capacity\":%s,\"service_outage_enabled\":%s,"
+               "\"active_capacity_bps\":%.0f,\"ingress_drain_budget_hits\":%llu}\n",
                (unsigned long long) s.clientForwarded, (unsigned long long) s.clientBytes,
                (unsigned long long) s.rtpPackets, (unsigned long long) s.unknownPackets, (unsigned long long) s.duplicates,
                (unsigned long long) s.reordered, (unsigned long long) s.estimatedMissing,
@@ -190,7 +200,8 @@ void writeStats(const std::string &path, const Stats &s, const std::string &prof
                s.frontReceiveBuffer, s.frontSendBuffer, s.backReceiveBuffer, s.backSendBuffer,
                (unsigned long long) s.queuedPackets, (unsigned long long) s.queuedBytes,
                (unsigned long long) s.peakQueuedPackets, (unsigned long long) s.peakQueuedBytes,
-               s.maxSendLateness * 1000);
+               s.maxSendLateness * 1000, s.scheduledCapacity ? "true" : "false", s.serviceOutage ? "true" : "false",
+               s.activeCapacity, (unsigned long long) s.drainBudgetHits);
   std::fclose(f);
   MoveFileExA(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
@@ -215,7 +226,7 @@ int main(int argc, char **argv) {
   Profile profile;
   if (!frontPort || !backPort || !profileByName(profileName, profile)) {
     std::fprintf(stderr, "usage: --front PORT --back PORT [--profile clean|lan1g|lan100|wifi5|wifi-busy|"
-                         "bufferbloat|route-switch] [--seed N] [--stats FILE] [--impair]\n");
+                         "bufferbloat|route-switch|capacity-step|capacity-step-stall] [--seed N] [--stats FILE] [--impair]\n");
     return 2;
   }
   WSADATA wsa;
@@ -243,6 +254,8 @@ int main(int argc, char **argv) {
   bool inBurst = false;
   std::vector<char> buffer(65536);
   const bool video = impair;
+  beam::measurement::capacity_schedule_t schedule(profile.serviceOutage);
+  stats.scheduledCapacity = video && profile.scheduledCapacity; stats.serviceOutage = video && profile.serviceOutage;
   observeBuffers(front, stats.frontReceiveBuffer, stats.frontSendBuffer, stats);
   observeBuffers(back, stats.backReceiveBuffer, stats.backSendBuffer, stats);
 
@@ -257,7 +270,11 @@ int main(int argc, char **argv) {
     }
     if (WSAPoll(fds, 2, timeout) == SOCKET_ERROR) ++stats.pollErrors;
     // Drain the client side first: control/feedback is never impaired.
+    unsigned clientDrain = 0;
     for (;;) {
+      // New schedules must still dispatch due packets under sustained ingress.
+      // Preserve the original read-loop behavior for all legacy profiles.
+      if (profile.scheduledCapacity && clientDrain++ >= 256) { ++stats.drainBudgetHits; break; }
       sockaddr_in from = {};
       const int n = receivePacket(front, buffer.data(), int(buffer.size()), &from, stats);
       if (n < 0) break;
@@ -266,7 +283,9 @@ int main(int argc, char **argv) {
       ++stats.fromClient;
       forwardPacket(back, buffer.data(), n, server, stats, false);
     }
+    unsigned serverDrain = 0;
     for (;;) {
+      if (profile.scheduledCapacity && serverDrain++ >= 256) { ++stats.drainBudgetHits; break; }
       const int n = receivePacket(back, buffer.data(), int(buffer.size()), nullptr, stats);
       if (n < 0) break;
       ++stats.fromServer;
@@ -282,6 +301,18 @@ int main(int argc, char **argv) {
       }
       // Moonlight RTP header: sequence number observed before any impairment.
       observeRtp(buffer.data(), n, stats);
+      if (profile.scheduledCapacity) {
+        const auto packet = schedule.offer(t0 - started, static_cast<std::size_t>(n));
+        if (!packet.accepted) { ++stats.droppedQueue; continue; }
+        const double due = started + packet.finish + profile.delay;
+        if (packet.queued_seconds > stats.maxQueueDelay) stats.maxQueueDelay = packet.queued_seconds;
+        if (due - t0 > stats.maxExtraDelay) stats.maxExtraDelay = due - t0;
+        queue.push_back({due, std::vector<char>(buffer.begin(), buffer.begin() + n)});
+        ++stats.queuedPackets; stats.queuedBytes += n;
+        if (stats.queuedPackets > stats.peakQueuedPackets) stats.peakQueuedPackets = stats.queuedPackets;
+        if (stats.queuedBytes > stats.peakQueuedBytes) stats.peakQueuedBytes = stats.queuedBytes;
+        continue;
+      }
       // Loss bursts (Gilbert-Elliott).
       inBurst = inBurst ? unit(random) < profile.lossStay : unit(random) < profile.lossEnter;
       if (inBurst) {
@@ -331,6 +362,7 @@ int main(int argc, char **argv) {
     }
     if (t - lastStats >= 1.0) {
       lastStats = t;
+      if (stats.scheduledCapacity) stats.activeCapacity = schedule.capacity(started < 0 ? 0 : t - started);
       writeStats(statsPath, stats, profileName, started < 0 ? 0 : t - started);
     }
   }

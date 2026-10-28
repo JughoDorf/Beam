@@ -10,7 +10,7 @@ import unittest
 # hard_bench is a command-line fixture with Windows-only imports and side effects.
 # Compile only its actual pure helper definitions; do not reimplement their logic here.
 source = Path(__file__).with_name('hard_bench.py')
-names = {'global_stats', 'drift', 'report_summary', 'forwarder_health'}
+names = {'global_stats', 'drift', 'report_summary', 'forwarder_health', 'source_summary'}
 tree = ast.parse(source.read_text(encoding='utf-8'))
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
 assert len(functions) == len(names)
@@ -19,6 +19,18 @@ exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), 'exec'), 
 
 
 class Receipts(unittest.TestCase):
+    def test_minimized_and_slow_source_is_not_reported_as_network_failure(self):
+        rows = [dict(elapsed_ms=5000, paint_fps=120, requested_fps=120, qt_visible=True, qt_minimized=False,
+                     native_visible=True, native_minimized=False, viewer_overlap_fraction=0),
+                dict(elapsed_ms=10000, paint_fps=0, requested_fps=120, qt_visible=True, qt_minimized=True,
+                     native_visible=True, native_minimized=True, viewer_overlap_fraction=.25)]
+        result = namespace['source_summary'](rows)
+        self.assertEqual(result['minimized_windows'], 1)
+        self.assertEqual(result['slow_paint_windows'], 1)
+        self.assertEqual(result['viewer_overlap_windows'], 1)
+        self.assertEqual(result['max_viewer_overlap_fraction'], .25)
+        self.assertIsNone(namespace['source_summary']([])['min_paint_fps'])
+
     def test_final_stats_not_an_earlier_session(self):
         text = 'Incoming frame rate from network: 120.0\nGlobal video stats\nIncoming frame rate from network: 60.5\n'
         result = namespace['global_stats'](text)
