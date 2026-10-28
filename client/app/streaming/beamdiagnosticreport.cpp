@@ -12,6 +12,8 @@
 #include <QStandardPaths>
 #include <QThreadPool>
 #include <QUuid>
+#include <iterator>
+#include <tuple>
 #ifdef Q_OS_WIN32
 #include <windows.h>
 #include <psapi.h>
@@ -34,7 +36,8 @@ QJsonArray flags(uint32_t bits) {
         {BeamDiagnostics::SlowDecode, "slow_decode"}, {BeamDiagnostics::LongQueue, "long_frame_queue"},
         {BeamDiagnostics::SlowHost, "host_processing_spike"}, {BeamDiagnostics::SlowRender, "slow_render"},
         {BeamDiagnostics::SlowEvent, "client_event_processing"},
-        {BeamDiagnostics::FeedbackRetrying, "network_feedback_retrying"}
+        {BeamDiagnostics::FeedbackRetrying, "network_feedback_retrying"},
+        {BeamDiagnostics::VideoStatisticsStale, "video_statistics_stale"}
     };
     for (const auto& name : names) if (bits & name.first) result.append(QString::fromLatin1(name.second));
     return result;
@@ -42,7 +45,8 @@ QJsonArray flags(uint32_t bits) {
 QJsonValue optional(bool present, double value) { return present ? QJsonValue(value) : QJsonValue(QJsonValue::Null); }
 QJsonObject serializeSummary(const BeamDiagnostics::Summary& s) {
     const char* names[] = {"network_frames_lost", "pacing_frames_dropped", "slow_decode", "long_frame_queue",
-        "host_processing_spike", "slow_render", "client_event_processing", "network_feedback_retrying"};
+        "host_processing_spike", "slow_render", "client_event_processing", "network_feedback_retrying", "video_statistics_stale"};
+    static_assert(std::size(names) == std::tuple_size_v<decltype(s.flaggedWindows)>);
     QJsonObject flagged;
     for (size_t i = 0; i < s.flaggedWindows.size(); ++i) flagged.insert(QString::fromLatin1(names[i]), double(s.flaggedWindows[i]));
     return {{"elapsed_ms", double(s.elapsedMs)}, {"sample_count", double(s.samples)},
@@ -183,6 +187,7 @@ bool BeamDiagnosticReport::save(const QString& reason) {
     const QString name = "beam-session-" + m_Id + "-" + suffix + ".json";
     const QJsonObject metadata{{"schema", 3}, {"client_version", BEAM_VERSION_STR}, {"reason", reason},
         {"network_feedback_revision", 7},
+        {"diagnostic_revision", 2},
         {"recorded_at_utc", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
         {"requested_width", m_Width}, {"requested_height", m_Height}, {"requested_fps", m_Fps},
         {"requested_bitrate_kbps", m_Bitrate}, {"auxiliary_window", m_Auxiliary},

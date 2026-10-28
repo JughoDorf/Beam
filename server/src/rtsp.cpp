@@ -1170,7 +1170,7 @@ namespace rtsp_stream {
         int(std::min<int64_t>(beamConfiguredBitrateKbps, 1000000)), config.monitor.framerate,
         config::stream.fec_percentage,
         (config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * config.audio.channels,
-        crypto::rand_alphabet(32, "0123456789abcdef"));
+        crypto::rand_alphabet(32, "0123456789abcdef"), config::stream.network_encoder_guard, config::stream.network_quality_guard);
     }
 
     if (config.monitor.videoFormat == 1 && video::active_hevc_mode == 1) {

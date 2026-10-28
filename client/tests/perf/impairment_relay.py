@@ -24,6 +24,15 @@ import time
 import xml.etree.ElementTree as ET
 
 HOST = '127.0.0.1'
+
+
+def feedback_metrics(path):
+    """Only bounded numeric observations; never copy epochs, channels or credentials."""
+    bounds = {'rtt': 10000, 'frames': 100000, 'lost': 100000, 'decode_us': 1000000, 'poor': 1}
+    values = {key: int(value) for key, value in re.findall(
+        r'(?:[?&])(rtt|frames|lost|decode_us|poor)=([0-9]{1,9})(?=&|$)', path)
+        if int(value) <= bounds[key]}
+    return values if 'frames' in values and 'lost' in values else None
 # Profiles of the native forwarder udp_impair.cpp (1 Gbit/s-class packet rates).
 NATIVE_PROFILES = ('clean', 'lan1g', 'lan100', 'wifi5', 'wifi-busy', 'bufferbloat', 'route-switch',
                    'capacity-step', 'capacity-step-stall')
@@ -162,6 +171,10 @@ class Relay:
                                     t=round(time.monotonic()-relay.started, 3),
                                     budget_kbps=budget, encoder_target_kbps=target,
                                     fps_limit=int(root.findtext('network_fps_limit', '0')),
+                                    encoder_guard=root.findtext('network_encoder_guard'),
+                                    quality_guard=root.findtext('network_quality_guard'),
+                                    feedback_sample=feedback_metrics(path),
+                                    encoder_output_kbps=int(root.findtext('network_encoder_output_kbps', '0')) or None,
                                     active=root.findtext('network_active') == '1'))
                     self.send_response(response.status)
                     self.send_header('Content-Type', response.getheader('Content-Type', 'application/xml'))

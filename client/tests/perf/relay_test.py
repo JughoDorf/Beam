@@ -14,6 +14,13 @@ def packet(sequence):
 
 
 class Measurement(unittest.TestCase):
+    def test_feedback_trace_excludes_identity_and_query_credentials(self):
+        metrics = relay.feedback_metrics('/beam/network?epoch=secret&channel=private&rtt=3&frames=59&lost=1&decode_us=500&poor=1')
+        self.assertEqual(metrics, {'rtt':3, 'frames':59, 'lost':1, 'decode_us':500, 'poor':1})
+        self.assertNotIn('secret', str(metrics))
+        self.assertIsNone(relay.feedback_metrics('/beam/network?hello=1&epoch=secret'))
+        self.assertIsNone(relay.feedback_metrics('/beam/network?frames=999999999&lost=1'))
+
     def test_sequence_wrap_gap_duplicate_and_late_packet(self):
         observed = relay.RtpSequence()
         for sequence in (65534, 65535, 0, 3, 1, 3, 4):

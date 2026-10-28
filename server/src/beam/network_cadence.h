@@ -1,4 +1,4 @@
-/** Emergency raw-frame admission after bitrate control has exhausted its floor.
+/** Emergency raw-frame admission after the bitrate floor or measured encoder overshoot.
  * No encoded packets, references, FEC or media queues are dropped/modified. */
 #pragma once
 #include <algorithm>
@@ -9,7 +9,7 @@ namespace beam::network {
   public:
     explicit cadence_controller_t(int fps) : ceiling_(std::clamp(fps, 1, 1000)), floor_(std::min(15, ceiling_)) {}
 
-    void update(int received, int lost, bool at_floor, uint64_t now) {
+    void update(int received, int lost, bool at_floor, uint64_t now, bool rate_unresponsive = false) {
       if (started_ && now <= last_) return;
       const auto elapsed = started_ ? now - last_ : 0;
       received = std::clamp(received, 0, 100000);
@@ -29,7 +29,7 @@ namespace beam::network {
       }
       const int total = received + lost;
       const bool evidence = total >= (limit_ ? 8 : 20);
-      const bool heavy = evidence && int64_t(lost) * 100 >= int64_t(total) * 50;
+      const bool heavy = evidence && int64_t(lost) * 100 >= int64_t(total) * (rate_unresponsive ? 8 : 50);
       const bool failed_probe = probing_ && evidence && int64_t(lost) * 100 >= int64_t(total) * 8;
       if (failed_probe) {
         limit_ = safe_; probing_ = false; healthy_ = probe_good_ = 0; heavy_ = 0;
@@ -38,7 +38,7 @@ namespace beam::network {
         changed_ = now;
         return;
       }
-      if (at_floor && heavy) {
+      if ((at_floor || rate_unresponsive) && heavy) {
         healthy_ = 0;
         if (++heavy_ >= 2 && (!limit_ || now - changed_ >= 1000)) {
           const int next = std::max(floor_, (limit_ ? limit_ : ceiling_) / 2);

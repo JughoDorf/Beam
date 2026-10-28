@@ -1270,6 +1270,8 @@ namespace config {
 
     path_f(vars, "file_apps", stream.file_apps);
     int_between_f(vars, "fec_percentage", stream.fec_percentage, {1, 255});
+    bool_f(vars, "network_encoder_guard", stream.network_encoder_guard);
+    bool_f(vars, "network_quality_guard", stream.network_quality_guard);
 
     map_int_int_f(vars, "keybindings"s, input.keybindings);
 

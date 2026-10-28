@@ -28,7 +28,8 @@ struct Resources {
 };
 enum Flag : uint32_t {
     NetworkFramesLost = 1, PacingFramesDropped = 2, SlowDecode = 4,
-    LongQueue = 8, SlowHost = 16, SlowRender = 32, SlowEvent = 64, FeedbackRetrying = 128
+    LongQueue = 8, SlowHost = 16, SlowRender = 32, SlowEvent = 64, FeedbackRetrying = 128,
+    VideoStatisticsStale = 256
 };
 struct Sample {
     uint64_t elapsedMs = 0;
@@ -42,7 +43,7 @@ struct Sample {
  * every frame; missing observations remain explicit rather than fabricated. */
 struct Summary {
     uint64_t elapsedMs = 0, samples = 0, videoWindows = 0, unknownWindows = 0;
-    std::array<uint64_t, 8> flaggedWindows {};
+    std::array<uint64_t, 9> flaggedWindows {};
     bool hasMemory = false, hasCpu = false, hasFps = false, hasAge = false;
     uint64_t firstPrivateBytes = 0, lastPrivateBytes = 0, peakPrivateBytes = 0, peakWorkingSetBytes = 0;
     double peakCpu = 0, minRenderedFps = 0, maxQueueMeanMs = 0;
@@ -110,6 +111,12 @@ public:
 
     static uint32_t classify(const Sample& s) {
         uint32_t flags = s.maxEventMs >= 100 ? SlowEvent : 0;
+        // A frozen decode path may publish no new window at all. Keep video
+        // unknown (never fabricate 0 FPS/loss), but retain an automatic incident
+        // after a previously observed stream stops publishing for five seconds.
+        // This is a missing-observation hint, not a diagnosis of network loss.
+        if (!s.hasVideo && s.hasVideoAge && s.elapsedMs >= 10000 && s.videoAgeMs >= 5000)
+            flags |= VideoStatisticsStale;
         if (!s.hasVideo) return flags;
         const auto& v = s.video;
         if (v.networkAdaptationRequested && v.networkAdaptationSupported == 1 &&

@@ -2392,6 +2392,14 @@ namespace nvhttp {
     tree.put("root.network_budget_kbps", state->budget_kbps.load(std::memory_order_relaxed));
     tree.put("root.network_video_kbps", state->applied_kbps.load(std::memory_order_relaxed));
     tree.put("root.network_fps_limit", state->frame_limit_fps.load(std::memory_order_relaxed));
+    tree.put("root.network_encoder_guard", state->encoder_guard_enabled ? 1 : 0);
+    tree.put("root.network_quality_guard", state->quality_guard_enabled ? 1 : 0);
+    const auto output = state->encoded_rate.read();
+    const auto output_now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool fresh_output = output.at && uint64_t(output_now) >= output.at && uint64_t(output_now) - output.at <= 2500 &&
+                              output.target == state->applied_kbps.load(std::memory_order_relaxed);
+    // Encoded payload before RTP/FEC; zero means unavailable, not a zero-rate stream.
+    tree.put("root.network_encoder_output_kbps", fresh_output ? output.kbps : 0);
     std::ostringstream data; pt::write_xml(data, tree);
     response->write(data.str());
     // Keep this authenticated connection alive; telemetry must not force a TLS handshake each second.

@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
     auto data = QJsonDocument::fromJson(saved.readAll()).object(); saved.close();
     assert(data["schema"].toInt() == 3 && data["requested_fps"].toInt() == 120);
     assert(data["network_feedback_revision"].toInt() == 7);
+    assert(data["diagnostic_revision"].toInt() == 2);
     assert(data["startup_limit_ms"].toInt() == 30000 && data["startup_samples"].toArray().size() == 2);
     auto samples = data["samples"].toArray(); assert(samples.size() == 2);
     assert(samples[0].toObject()["video"].toObject()["received_fps"].toDouble() == 119.8);
@@ -131,6 +132,25 @@ int main(int argc, char** argv) {
     deadline.restart();
     while (writes.load() < 19 && deadline.elapsed() < 5000) QThread::msleep(10);
     assert(writes.load() == 19); // The worker no longer refers to the stack-owned log callback state.
-    std::cout << "PASS: async JSON, private folder, no identities, null unknown data, event/wait separation, concurrent mailbox, atomic writes, retention\n";
+    QTemporaryDir stoppedOutput; assert(stoppedOutput.isValid());
+    BeamDiagnosticReport stopped(stoppedOutput.path()); stopped.start(1920, 1080, 120, 20000, false);
+    const uint32_t stoppedStart = SDL_GetTicks();
+    window.networkAdaptationRequested = false;
+    stopped.publish(window, stoppedStart + 1000); stopped.poll(stoppedStart + 1000);
+    stopped.poll(stoppedStart + 11000);
+    const auto stoppedFiles = waitFiles(stoppedOutput.path(), 1);
+    QFile stoppedFile(stoppedOutput.filePath(stoppedFiles[0])); assert(stoppedFile.open(QIODevice::ReadOnly));
+    const auto stoppedData = QJsonDocument::fromJson(stoppedFile.readAll()).object(); stoppedFile.close();
+    const auto stoppedSample = stoppedData["samples"].toArray().last().toObject();
+    assert(stoppedSample["video"].isNull() && stoppedSample["video_age_ms"].toInt() == 10000);
+    assert(stoppedSample["flags"].toArray().contains("video_statistics_stale"));
+    const auto stoppedSummary = stoppedData["session_summary"].toObject();
+    assert(stoppedSummary["unknown_video_windows"].toInt() == 1);
+    assert(stoppedSummary["flagged_windows"].toObject()["video_statistics_stale"].toInt() == 1);
+    assert(stoppedSummary["flagged_windows"].toObject()["network_frames_lost"].toInt() == 0);
+    deadline.restart();
+    while (writes.load() < 20 && deadline.elapsed() < 5000) QThread::msleep(10);
+    assert(writes.load() == 20);
+    std::cout << "PASS: async JSON, private folder, no identities, unknown/stopped video, event/wait separation, concurrent mailbox, atomic writes, retention\n";
     return 0;
 }

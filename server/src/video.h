@@ -246,6 +246,15 @@ namespace video {
       }
     }
 
+    void observe_network_packet(std::size_t bytes) {
+      // Legacy Moonlight, adaptation-off and nominal-rate streams take no clock
+      // reading and publish no output snapshots.
+      if (!beam_network || !beam_network->observing_output()) return;
+      const auto now = std::chrono::steady_clock::now().time_since_epoch();
+      beam_network->encoded_rate.observe(bytes, beam_network->applied_kbps.load(std::memory_order_relaxed),
+        std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+    }
+
     std::shared_ptr<beam::network::state_t> beam_network;
   };
 

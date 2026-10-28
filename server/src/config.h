@@ -179,6 +179,9 @@ namespace config {
     // Video encryption settings for LAN and WAN streams
     int lan_encryption_mode;
     int wan_encryption_mode;
+
+    bool network_encoder_guard = true;  ///< Corroborated output overshoot fallback; advanced A/B switch.
+    bool network_quality_guard = true;  ///< Preserve quality on loss without corroborated congestion.
   };
 
   struct nvhttp_t {

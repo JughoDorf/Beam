@@ -1662,6 +1662,7 @@ namespace video {
 
       packet->replacements = &session.replacements;
       packet->channel_data = channel_data;
+      session.observe_network_packet(av_packet->size);
       packets->raise(std::move(packet));
     }
 
@@ -1683,6 +1684,7 @@ namespace video {
     packet->channel_data = channel_data;
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
     packet->frame_timestamp = frame_timestamp;
+    session.observe_network_packet(packet->data_size());
     packets->raise(std::move(packet));
 
     return 0;

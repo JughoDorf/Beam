@@ -16,6 +16,23 @@ int main() {
     sample.hasVideo = false; sample.video.networkDropPercent = 100;
     assert(History::classify(sample) == 0);
     sample.maxEventMs = 250; assert(History::classify(sample) == SlowEvent);
+    {
+        Sample missing; missing.hasVideoAge = true; missing.videoAgeMs = 5000;
+        missing.elapsedMs = 9000;
+        assert(History::classify(missing) == 0); // Startup is not a stopped established stream.
+        missing.elapsedMs = 10000; missing.videoAgeMs = 4999;
+        assert(History::classify(missing) == 0);
+        missing.videoAgeMs = 5000;
+        assert(History::classify(missing) == VideoStatisticsStale);
+        History frozen; frozen.push(missing);
+        assert(frozen.automaticReportDue());
+        assert(frozen.summary().unknownWindows == 1 && frozen.summary().videoWindows == 0);
+        assert(frozen.summary().flaggedWindows[8] == 1 && frozen.summary().flaggedWindows[0] == 0);
+        missing.hasVideo = true;
+        assert(History::classify(missing) == 0); // A fresh low/static window clears the hint.
+        missing.hasVideo = false; missing.hasVideoAge = false;
+        assert(History::classify(missing) == 0); // No previous observation is not a measured freeze.
+    }
     sample.hasVideo = true; sample.maxEventMs = 0;
     assert(History::classify(sample) == NetworkFramesLost);
     sample.video.networkDropPercent = 0; sample.video.pacingDropPercent = 3;

@@ -12,9 +12,10 @@
 #include <string>
 #include <utility>
 #include "network_cadence.h"
+#include "encoded_rate.h"
 
 namespace beam::network {
-  inline constexpr int PolicyRevision = 11;
+  inline constexpr int PolicyRevision = 13;
   struct sample_t {
     int rtt_ms = 0;
     int received_frames = 0;
@@ -27,9 +28,9 @@ namespace beam::network {
    * intervals cannot initiate a reduction. The requested quality is the ceiling. */
   class controller_t {
   public:
-    explicit controller_t(int ceiling_kbps, int fps) :
+    explicit controller_t(int ceiling_kbps, int fps, bool quality_guard = false) :
         ceiling_(std::clamp(ceiling_kbps, 1000, 1000000)),
-        floor_(std::min(ceiling_, 2000)), current_(ceiling_), fps_(std::max(1, fps)) {}
+        floor_(std::min(ceiling_, 2000)), current_(ceiling_), fps_(std::max(1, fps)), quality_guard_(quality_guard) {}
 
     int update(sample_t s, uint64_t now_ms, bool allow_recovery = true) {
       if (started_ && now_ms <= last_sample_) return current_;
@@ -51,7 +52,7 @@ namespace beam::network {
       last_sample_ = now_ms;
       if (elapsed > 6000) {
         cancel_probe(now_ms);
-        bad_ = 0; good_ = 0; warm_until_ = now_ms + 3000;
+        bad_ = severe_ = 0; good_ = 0; warm_until_ = now_ms + 3000;
       }
 
       // A bounded rolling minimum can learn a genuinely longer route. A lifetime
@@ -63,7 +64,7 @@ namespace beam::network {
       // losses invisible on intentionally low-FPS sessions.
       const int evidence = std::min(20, fps_);
       const bool active = total >= std::min(8, evidence);
-      if (!active) { cancel_probe(now_ms); bad_ = 0; good_ = 0; return current_; }
+      if (!active) { cancel_probe(now_ms); bad_ = severe_ = 0; good_ = 0; return current_; }
       const bool loss = total >= evidence && int64_t(s.lost_frames) * 100 >= int64_t(total) * 2;
       const bool severe_loss = total >= evidence && int64_t(s.lost_frames) * 100 >= int64_t(total) * 8;
       const bool blackout = total >= 20 && int64_t(s.lost_frames) * 100 >= int64_t(total) * 90;
@@ -77,7 +78,8 @@ namespace beam::network {
       // Moonlight's warning covers a longer window and may remain latched after
       // the loss has ended. It cannot override fresh loss-free frame counts or
       // turn an RTT-only reduction into a cut below the RTT quality safeguard.
-      const bool warned_loss = s.poor && s.lost_frames > 0 && !slow_decode;
+      const bool warned_loss = !quality_guard_ && s.poor && s.lost_frames > 0 && !slow_decode;
+      severe_ = severe_loss ? std::min(2u, severe_ + 1) : 0;
       // A slow decoder, high geographical RTT or a single jitter spike is not congestion.
       const bool bad = loss || warned_loss || inflated;
       if (bad) {
@@ -88,7 +90,13 @@ namespace beam::network {
         const bool failed_probe = probing_ && (severe_loss || bad_ >= 2);
         if ((severe_loss || bad_ >= 2) && (failed_probe || !changed_ || now_ms - last_change_ >= (blackout ? 1000u : 4000u))) {
           // RTT alone is deliberately limited: a different route can have a higher base RTT.
-          const int minimum = (loss || warned_loss) ? floor_ : std::max(floor_, ceiling_ * 65 / 100);
+          // Loss alone is not a capacity estimate. A latched warning and small
+          // recurring Wi-Fi losses used to ratchet a healthy 28 Mbps stream to
+          // 2 Mbps. Below 65% require rising RTT with actual losses, two severe
+          // loss intervals, or the already corroborated near-total blackout.
+          const bool deep_backoff = (loss || warned_loss) &&
+            (!quality_guard_ || inflated || severe_ >= 2 || blackout);
+          const int minimum = deep_backoff ? floor_ : std::max(floor_, ceiling_ * 65 / 100);
           // Near-total frame loss cannot wait through several four-second
           // steps. Only this corroborated blackout uses the faster backoff;
           // ordinary loss, RTT jitter and healthy image quality are unchanged.
@@ -111,7 +119,7 @@ namespace beam::network {
         if (probing_) {
           // Three seconds of fresh, loss-free feedback confirm this step.
           // A lone jitter/loss sample cannot confirm or immediately cut it.
-          probe_good_ = s.lost_frames > 0 ? 0 : probe_good_ + std::min<uint64_t>(elapsed, 2500);
+          probe_good_ = !quality_guard_ && s.lost_frames > 0 ? 0 : probe_good_ + std::min<uint64_t>(elapsed, 2500);
           if (probe_good_ < 3000) {
             if (now_ms - last_change_ >= 10000) cancel_probe(now_ms);
             return current_;
@@ -160,11 +168,12 @@ namespace beam::network {
     std::array<int, 12> rtt_window_ {};
     uint64_t rtt_bucket_ = 0;
     bool rtt_started_ = false;
-    unsigned bad_ = 0, failures_ = 0, confirmed_probes_ = 0;
+    unsigned bad_ = 0, severe_ = 0, failures_ = 0, confirmed_probes_ = 0;
     uint64_t start_ = 0, last_sample_ = 0, last_change_ = 0, warm_until_ = 0, good_ = 0;
     bool started_ = false, changed_ = false;
     uint64_t probe_good_ = 0, hold_until_ = 0;
     bool probing_ = false;
+    bool quality_guard_ = false;
   };
 
   /** Match the existing RTSP budget calculation, including fixed audio and FEC.
@@ -181,15 +190,28 @@ namespace beam::network {
    * An encoder failure disables adaptation for this session, not the connection. */
   class state_t {
   public:
-    state_t(int ceiling, int fps, int fec, int audio, std::string epoch) :
-        epoch(std::move(epoch)), policy_(ceiling, fps), cadence_(fps), fec_(fec), audio_(audio) { budget_kbps.store(policy_.ceiling()); }
+    state_t(int ceiling, int fps, int fec, int audio, std::string epoch, bool encoder_guard = true, bool quality_guard = false) :
+        epoch(std::move(epoch)), encoder_guard_enabled(encoder_guard), quality_guard_enabled(quality_guard), policy_(ceiling, fps, quality_guard), cadence_(fps), fec_(fec), audio_(audio),
+        nominal_video_kbps_(encoder_kbps(policy_.ceiling(), fec, audio)) { budget_kbps.store(policy_.ceiling()); }
+
+    bool observing_output() const {
+      const int applied = applied_kbps.load(std::memory_order_relaxed);
+      return encoder_guard_enabled && backend.load(std::memory_order_acquire) == 1 &&
+             target_kbps.load(std::memory_order_relaxed) > 0 && applied > 0 &&
+             int64_t(applied) * 10 <= int64_t(nominal_video_kbps_) * 9;
+    }
 
     bool feedback(const sample_t &s, uint64_t now_ms) {
       std::lock_guard lock(mutex_);
       if (backend.load(std::memory_order_acquire) != 1) return false;
       const bool was_at_floor = policy_.current() <= policy_.floor();
       const int budget = policy_.update(s, now_ms, cadence_.limit() == 0);
-      cadence_.update(s.received_frames, s.lost_frames, was_at_floor && budget <= policy_.floor(), now_ms);
+      // Some hardware/content combinations keep overshooting after a live
+      // bitrate cut. Waiting for the 2 Mbps floor then amplifies IDR congestion.
+      // Reuse raw-frame admission only after measured overshoot AND two fresh
+      // lossy intervals. Ordinary loss and a compliant encoder keep the R11 path.
+      cadence_.update(s.received_frames, s.lost_frames, was_at_floor && budget <= policy_.floor(), now_ms,
+                      encoder_guard_enabled && encoded_rate.unresponsive(applied_kbps.load(std::memory_order_relaxed), nominal_video_kbps_, now_ms));
       frame_limit_fps.store(cadence_.limit(), std::memory_order_relaxed);
       budget_kbps.store(budget, std::memory_order_relaxed);
       target_kbps.store(encoder_kbps(budget, fec_, audio_), std::memory_order_relaxed);
@@ -197,14 +219,17 @@ namespace beam::network {
     }
 
     const std::string epoch;
+    const bool encoder_guard_enabled;
+    const bool quality_guard_enabled;
     std::atomic<int> backend {0};  ///< 0: preparing, 1: supports live rate changes, -1: fixed.
     std::atomic<int> target_kbps {0}, applied_kbps {0}, budget_kbps {0};
     std::atomic<int> frame_limit_fps {0};
+    encoded_rate_t encoded_rate;
 
   private:
     std::mutex mutex_;
     controller_t policy_;
     cadence_controller_t cadence_;
-    int fec_, audio_;
+    int fec_, audio_, nominal_video_kbps_;
   };
 }
