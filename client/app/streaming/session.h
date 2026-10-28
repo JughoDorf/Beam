@@ -420,10 +420,10 @@ private:
     BeamOverlayDrag m_BeamOverlayDrag;
     bool m_BeamOverlayLegacyPosition = false;
     // Compact panel: independent from the classic launcher state above.
-    bool m_BeamCompactHidden = false;
+    bool m_BeamCompactHidden = true;
+    bool m_BeamCompactHiddenBeforeDrawing = true; ///< Restored when drawing ends.
     bool m_BeamCompactHovered = false;
     SDL_Rect m_BeamCompactBody = {};
-    SDL_Rect m_BeamCompactLastBody = {};
     int m_BeamCompactPrimaryCount = 0;
     int m_BeamCompactPopupOwner = -1;
     Uint32 m_BeamCompactLastActive = 0;

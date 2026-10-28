@@ -1932,7 +1932,7 @@ Item {
                         }
                         Accessible.name: qsTr("Предпросмотр положения компактной панели")
                     }
-                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Панель всегда по центру окна — сверху или снизу, как выбрано выше в разделе «Оверлей». Перетаскивать её нельзя.") }
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("В сеансе панель скрыта; Ctrl+Alt+Shift+B показывает и убирает её. Она всегда по центру окна — сверху или снизу, как выбрано выше, и не перетаскивается.") }
                 }
             }
             BeamSettingsGroup {

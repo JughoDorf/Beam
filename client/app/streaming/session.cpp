@@ -763,7 +763,7 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_BeamGeneration(++beamSessionGeneration),
       m_BeamRestreamThread(nullptr)
 {
-    m_BeamLauncherHidden = true; // Always start hidden; Ctrl+Alt+Shift+B to show.
+    m_BeamLauncherHidden = !m_Preferences->beamOverlayButton;
     m_BeamStretch = m_Preferences->beamStretch;
     m_BeamAudioMuted.store(!m_Preferences->beamStartAudio);
     beamSetTarget(app);
@@ -785,7 +785,8 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
     }
     m_BeamDrawingColor = m_Preferences->beamDrawingColor;
     m_BeamDrawingWidth = m_Preferences->beamDrawingWidth;
-    m_BeamCompactHidden = m_BeamLauncherHidden;
+    // The compact panel is called up and put away with Ctrl+Alt+Shift+B; it starts hidden.
+    m_BeamCompactHidden = true;
     m_BeamCompactLastActive = SDL_GetTicks();
 }
 
@@ -1126,6 +1127,7 @@ void Session::beamSetDrawing(bool enabled, bool restoreCapture)
         SDL_ShowCursor(SDL_ENABLE);
         if (beamCompactMode()) {
             // The panel must not take clicks that belong to the drawing canvas.
+            m_BeamCompactHiddenBeforeDrawing = m_BeamCompactHidden;
             m_BeamCompactHidden = true; m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1;
             beamRenderBar(true);
         }
@@ -1135,7 +1137,7 @@ void Session::beamSetDrawing(bool enabled, bool restoreCapture)
         if (m_BeamDrawingCursor) { SDL_FreeCursor(m_BeamDrawingCursor); m_BeamDrawingCursor = nullptr; }
         if (restoreCapture && m_BeamDrawingRestoreCapture) m_InputHandler->setCaptureActive(true);
         if (beamCompactMode()) {
-            m_BeamCompactHidden = m_BeamLauncherHidden; m_BeamCompactLastActive = SDL_GetTicks();
+            m_BeamCompactHidden = m_BeamCompactHiddenBeforeDrawing; m_BeamCompactLastActive = SDL_GetTicks();
             beamRenderBar(true);
         }
     }
@@ -1824,7 +1826,6 @@ void Session::beamRenderCompact(bool force)
     m_BeamBarScrollRow = scroll;
     m_BeamBarRect = {origin.x, origin.y, surface->w, surface->h};
     m_BeamCompactBody = {origin.x + body.x, origin.y + body.y, body.w, body.h};
-    m_BeamCompactLastBody = m_BeamCompactBody;
     m_BeamBarTile = {};
     m_OverlayManager.setBeamPosition(origin);
     m_BeamBarButtons = buttons;
@@ -1835,20 +1836,8 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
 {
     if (!beamCompactMode()) return false;
     const Uint32 now = SDL_GetTicks();
-    if (m_BeamCompactHidden) {
-        if (event.type == SDL_MOUSEMOTION && !m_BeamDrawingActive && m_BeamCompactLastBody.w > 0) {
-            const int reach = SDL_max(16, (int)std::lround(24 * beamUiScale()));
-            const SDL_Rect near = {m_BeamCompactLastBody.x - reach, m_BeamCompactLastBody.y - reach,
-                                   m_BeamCompactLastBody.w + 2 * reach, m_BeamCompactLastBody.h + 2 * reach};
-            if (near.x <= event.motion.x && event.motion.x < near.x + near.w &&
-                near.y <= event.motion.y && event.motion.y < near.y + near.h) {
-                m_BeamCompactHidden = false; m_BeamCompactLastActive = now;
-                beamRenderBar(true);
-                return true;
-            }
-        }
-        return false;
-    }
+    // A hidden panel takes no input; only Ctrl+Alt+Shift+B (or the menu) brings it back.
+    if (m_BeamCompactHidden) return false;
     auto inRect = [](const SDL_Rect& r, int x, int y) {
         return r.w > 0 && r.h > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     };
@@ -1949,6 +1938,9 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         int mouseX, mouseY;
         SDL_GetMouseState(&mouseX, &mouseY);
         if (m_BeamMenu == BeamMenu::Root && !inSurface(mouseX, mouseY)) return false;
+        // Ctrl+Alt+Shift combinations, such as the one that puts the panel away, reach the input handler.
+        if ((event.key.keysym.mod & KMOD_CTRL) && (event.key.keysym.mod & KMOD_ALT) &&
+            (event.key.keysym.mod & KMOD_SHIFT)) return false;
         const SDL_Scancode key = event.key.keysym.scancode;
         if (key == SDL_SCANCODE_ESCAPE) {
             m_BeamOverlayInput.remember(event);
@@ -2056,7 +2048,8 @@ void Session::beamBarActivate(int index)
         m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
         m_BeamBarShown = false;
         if (beamCompactMode()) {
-            m_BeamCompactHidden = m_BeamLauncherHidden;
+            // Chosen from the open menu: show the panel now; the shortcut puts it away.
+            m_BeamCompactHidden = false;
             m_BeamCompactLastActive = SDL_GetTicks();
         }
         beamRenderBar(true); return;
