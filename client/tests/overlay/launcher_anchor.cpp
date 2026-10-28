@@ -7,12 +7,12 @@
 
 int main()
 {
-    // Size follows the window's short side: 720p ~32, 1080p ~49, large windows 64 points.
-    assert(BeamOverlayDrag::launcherSize(1.0f, 1280, 720) == 32);
-    assert(BeamOverlayDrag::launcherSize(1.0f, 1920, 1080) == 49);
-    assert(BeamOverlayDrag::launcherSize(1.0f, 3840, 2160) == 64);
-    assert(BeamOverlayDrag::launcherSize(1.5f, 3840, 2160) == 96);   // 1440 points * 4.5% = 64.8 -> 64 points
-    assert(BeamOverlayDrag::launcherSize(2.0f, 1920, 1080) == 64);   // 540 points -> minimum 32 points
+    // Size follows the window's short side: 720p ~40, 1080p ~59, large windows 72 points.
+    assert(BeamOverlayDrag::launcherSize(1.0f, 1280, 720) == 40);
+    assert(BeamOverlayDrag::launcherSize(1.0f, 1920, 1080) == 59);
+    assert(BeamOverlayDrag::launcherSize(1.0f, 3840, 2160) == 72);
+    assert(BeamOverlayDrag::launcherSize(1.5f, 3840, 2160) == 108);  // 1440 points * 5.5% = 79.2 -> 72 points
+    assert(BeamOverlayDrag::launcherSize(2.0f, 1920, 1080) == 72);   // 540 points -> minimum 36 points
     assert(BeamOverlayDrag::launcherSize(1.0f, 90, 60) == 20);       // never more than a third of a tiny window
 
     for (int w : {64, 320, 1280, 1920, 3840})
@@ -41,10 +41,10 @@ int main()
     // Window resize keeps the corner: bottom-right stays bottom-right.
     BeamOverlayDrag drag;
     drag.position = {1800, 1000};
-    drag.snap(1920, 1080, 49);
+    drag.snap(1920, 1080, 59);
     assert(drag.corner == BeamOverlayDrag::BottomRight);
     drag.anchor(1280, 720, BeamOverlayDrag::launcherSize(1.0f, 1280, 720));
-    assert(drag.position.x == 1280 - 32 - 16 && drag.position.y == 720 - 32 - 16);
-    assert(BeamOverlayDrag::margin(49) == 24 && BeamOverlayDrag::margin(20) == 12);
+    assert(drag.position.x == 1280 - 40 - 40 && drag.position.y == 720 - 40 - 40);
+    assert(BeamOverlayDrag::margin(59) == 59 && BeamOverlayDrag::margin(12) == 16);
     std::puts("PASS: Beam launcher corners, margins and window-adaptive size");
 }

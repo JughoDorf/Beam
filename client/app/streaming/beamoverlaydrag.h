@@ -16,18 +16,18 @@ public:
     bool pressed = false;
     bool moved = false;
 
-    /** Launcher size: about 4.5% of the window's short side in logical points,
-     * 32..64 points, never more than a third of the short side. */
+    /** Launcher size: about 5.5% of the window's short side in logical points,
+     * 36..72 points, never more than a third of the short side. */
     static int launcherSize(float scale, int width, int height)
     {
         const float dpi = scale > 0.25f ? scale : 1.0f;
         const int shortSide = SDL_max(1, SDL_min(width, height));
-        float points = shortSide / dpi * 0.045f;
-        points = points < 32.0f ? 32.0f : (points > 64.0f ? 64.0f : points);
+        float points = shortSide / dpi * 0.055f;
+        points = points < 36.0f ? 36.0f : (points > 72.0f ? 72.0f : points);
         return SDL_max(1, SDL_min((int)std::lround(points * dpi), shortSide / 3));
     }
-    /** Gap between the launcher and the window edges: half its size, at least 12 pixels. */
-    static int margin(int buttonSize) { return SDL_max(12, buttonSize / 2); }
+    /** Gap between the launcher and the window edges: its own size, at least 16 pixels. */
+    static int margin(int buttonSize) { return SDL_max(16, buttonSize); }
 
     void begin(int x, int y)
     {

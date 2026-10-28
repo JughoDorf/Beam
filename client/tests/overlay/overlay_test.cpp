@@ -69,7 +69,8 @@ int main(int argc, char** argv)
     for (const auto size : {QSize(1280, 800), QSize(900, 600), QSize(640, 480), QSize(320, 220)}) {
         for (float scale : {1.0f, 1.5f, 2.0f, 3.0f}) {
             const int buttonSize = BeamBar::launcherSize(scale, size.width(), size.height());
-            for (const SDL_Point launcher : {SDL_Point{12, 12}, SDL_Point{size.width() - buttonSize - 12, size.height() - buttonSize - 12}}) {
+            const int gap = BeamOverlayDrag::margin(buttonSize);
+            for (const SDL_Point launcher : {SDL_Point{gap, gap}, SDL_Point{size.width() - buttonSize - gap, size.height() - buttonSize - gap}}) {
                 for (bool wantSide : {false, true}) {
                     const bool side = wantSide && BeamBar::sidePanelFits(scale, size.width(), size.height(), launcher, buttonSize, 4);
                     auto buttons = menu(side);
@@ -104,7 +105,7 @@ int main(int argc, char** argv)
                         }
                         if (size == QSize(1280, 800) && scale == 1 && offset == 0) {
                             QImage image((const uchar*)surface->pixels, surface->w, surface->h, surface->pitch, QImage::Format_ARGB32);
-                            const char* name = launcher.x == 12 ? (side ? "overlay-menu-side.png" : "overlay-menu.png")
+                            const char* name = launcher.x == gap ? (side ? "overlay-menu-side.png" : "overlay-menu.png")
                                                                  : (side ? "overlay-menu-left-side.png" : "overlay-menu-left.png");
                             require(image.save(name), "save real menu render");
                         }
