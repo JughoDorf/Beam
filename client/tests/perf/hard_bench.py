@@ -54,6 +54,17 @@ def global_stats(text):
     return result
 
 
+def drift(rows, summary, warmup=60.0):
+    """Growth over the run: memory and handles from start to end, and the private-memory trend after warm-up."""
+    steady = [r for r in rows if r['t'] - rows[0]['t'] >= warmup] if rows else []
+    slope = None
+    if len(steady) >= 30:
+        slope = statistics.linear_regression([r['t'] for r in steady], [r['private_mb'] for r in steady]).slope * 3600
+    return dict(private_mb_delta=summary.get('private_mb_delta'), private_mb_per_hour=slope,
+                handles_start=rows[0]['handles'] if rows else None, handles_end=rows[-1]['handles'] if rows else None,
+                threads_max=summary.get('threads_max'))
+
+
 def report_summary(path, fps):
     samples = [s['video'] for s in json.loads(path.read_text(encoding='utf-8'))['samples'] if s.get('video')]
     rendered = [v['rendered_fps'] for v in samples]
@@ -103,7 +114,8 @@ for i, profile in enumerate(order):
                       server_mbps_min=min([float(w[1]) for w in windows]) if windows else None,
                       key_frames=sum(int(w[2]) for w in windows),
                       cpu=dict(client=resources['client']['cpu_core_pct_median'], server=resources['server']['cpu_core_pct_median']),
-                      memory_mb=dict(client=resources['client']['private_mb_max'], server=resources['server']['private_mb_max']))
+                      memory_mb=dict(client=resources['client']['private_mb_max'], server=resources['server']['private_mb_max']),
+                      drift={label: drift(probe.samples[label], resources[label]) for label in ('client', 'server')})
         with receipt.open('a', encoding='utf-8') as handle:
             handle.write(json.dumps(result) + '\n')
         print(tag, 'fps', result['client']['rendered_fps'], 'drop', result['client']['network_drop_pct'],
