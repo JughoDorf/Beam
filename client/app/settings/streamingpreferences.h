@@ -127,6 +127,14 @@ public:
     };
     Q_ENUM(BeamMode);
 
+    enum BeamColorScheme
+    {
+        BCS_SYSTEM,
+        BCS_LIGHT,
+        BCS_DARK,
+    };
+    Q_ENUM(BeamColorScheme);
+
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
@@ -169,7 +177,9 @@ public:
     Q_PROPERTY(bool beamPip MEMBER beamPip NOTIFY beamPipChanged)
     Q_PROPERTY(bool beamStartAudio MEMBER beamStartAudio NOTIFY beamStartAudioChanged)
     Q_PROPERTY(bool beamSwissTheme MEMBER beamSwissTheme NOTIFY beamSwissThemeChanged)
-    Q_PROPERTY(bool beamLightTheme MEMBER beamLightTheme NOTIFY beamLightThemeChanged)
+    Q_PROPERTY(bool beamLightTheme READ isBeamLightTheme WRITE setBeamLightTheme NOTIFY beamLightThemeChanged)
+    Q_PROPERTY(BeamColorScheme beamColorScheme READ getBeamColorScheme WRITE setBeamColorScheme NOTIFY beamColorSchemeChanged)
+    Q_PROPERTY(bool beamSystemDarkTheme READ isBeamSystemDarkTheme NOTIFY beamSystemColorSchemeChanged)
     Q_PROPERTY(bool beamClipboard MEMBER beamClipboard NOTIFY beamClipboardChanged)
     Q_PROPERTY(bool beamAdaptiveNetwork MEMBER beamAdaptiveNetwork NOTIFY beamAdaptiveNetworkChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
@@ -180,6 +190,11 @@ public:
 
     int getBeamMode() const { return beamMode; }
     void setBeamMode(int mode);
+    BeamColorScheme getBeamColorScheme() const { return m_BeamColorScheme; }
+    void setBeamColorScheme(BeamColorScheme scheme);
+    bool isBeamLightTheme() const { return beamLightTheme; }
+    void setBeamLightTheme(bool light);
+    bool isBeamSystemDarkTheme() const { return m_SystemDarkTheme; }
 
     Q_INVOKABLE bool retranslate();
 
@@ -215,8 +230,8 @@ public:
     bool beamStretch;
     bool beamPip;
     bool beamStartAudio;
-    bool beamSwissTheme; // Application appearance; independent of stream profiles.
-    bool beamLightTheme;
+    bool beamSwissTheme = true; // Application appearance; independent of stream profiles.
+    bool beamLightTheme = true; // Effective scheme; the legacy property setter selects manual light/dark.
     bool beamViewOnly; // Beam: watch without sending any input
     bool beamClipboard; // Beam: text copied here can be pasted on the host and back
     bool beamAdaptiveNetwork;
@@ -276,6 +291,8 @@ signals:
     void beamStartAudioChanged();
     void beamSwissThemeChanged();
     void beamLightThemeChanged();
+    void beamColorSchemeChanged();
+    void beamSystemColorSchemeChanged();
     void beamClipboardChanged();
     void beamAdaptiveNetworkChanged();
     void languageChanged();
@@ -286,7 +303,11 @@ private:
     explicit StreamingPreferences(QQmlEngine *qmlEngine);
 
     QString getSuffixFromLanguage(Language lang);
+    void updateSystemColorScheme(bool dark);
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
     QQmlEngine* m_QmlEngine;
+    BeamColorScheme m_BeamColorScheme = BCS_SYSTEM;
+    bool m_SystemDarkTheme = false;
 };
 

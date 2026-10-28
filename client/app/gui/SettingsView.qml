@@ -1916,8 +1916,9 @@ Item {
                     SettingsLabel { text: qsTr("Цветовая схема"); font.pixelSize: 12; topPadding: 4 }
                     Flow {
                         width: parent.width; spacing: 8
-                        BeamColorChoice { objectName: "beamLightChoice"; light: true; width: (parent.width-8)/2 }
-                        BeamColorChoice { objectName: "beamDarkChoice"; light: false; width: (parent.width-8)/2 }
+                        BeamColorChoice { objectName: "beamSystemChoice"; scheme: StreamingPreferences.BCS_SYSTEM; width: parent.width }
+                        BeamColorChoice { objectName: "beamLightChoice"; scheme: StreamingPreferences.BCS_LIGHT; width: (parent.width-8)/2 }
+                        BeamColorChoice { objectName: "beamDarkChoice"; scheme: StreamingPreferences.BCS_DARK; width: (parent.width-8)/2 }
                     }
                     SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Оформление применяется сразу и сохраняется для всех режимов.") }
                 }

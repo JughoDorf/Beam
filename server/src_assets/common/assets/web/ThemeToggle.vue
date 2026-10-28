@@ -48,10 +48,15 @@ onMounted(() => {
     </button>
     <ul class="dropdown-menu dropdown-menu-end theme-menu" aria-labelledby="bd-theme-text">
       <li class="theme-menu-full">
-        <button type="button" class="dropdown-item d-flex align-items-center active" data-bs-theme-value="auto" aria-pressed="true">
+        <button type="button" class="dropdown-item d-flex align-items-center active" data-bs-theme-value="auto" aria-pressed="true" :aria-label="$t('navbar.theme_group_swiss') + ': ' + $t('navbar.theme_auto')" aria-describedby="bd-theme-auto-description">
           <MonitorSmartphone :size="18" class="theme-icon icon"></MonitorSmartphone>
-          {{ $t('navbar.theme_auto') }}
+          <span>
+            <span class="d-block">{{ $t('navbar.theme_auto') }}</span>
+            <small id="bd-theme-auto-description" class="d-block text-wrap">{{ $t('navbar.theme_auto_description') }}</small>
+          </span>
         </button>
+      </li>
+      <li class="theme-menu-full">
         <button type="button" id="bd-theme-random" class="dropdown-item d-flex align-items-center">
           <Shuffle :size="18" class="theme-icon icon"></Shuffle>
           {{ $t('navbar.theme_random') }}

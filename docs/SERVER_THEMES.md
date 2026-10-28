@@ -1,11 +1,19 @@
 # Server themes
 
-The server web interface offers **Neo-Swiss → Light / Dark** beside the existing
-theme groups. The choice uses the existing `theme` local-storage key with values
-`swiss-light` and `swiss-dark`; it persists across page loads. Bootstrap receives
-`light` or `dark` respectively so its dialogs, native form controls and other
-components follow the selected appearance. Automatic mode retains its existing
-system light/dark behavior.
+The server web interface defaults to **Neo-Swiss** with **Automatic (system)**
+appearance. An unset preference and the stored `auto` choice follow the operating
+system's light/dark setting using `swiss-light` or `swiss-dark`. The menu calls
+this **Автоматически (система)** in Russian and identifies Neo-Swiss as the default
+style. The automatic option remains selected when the system appearance changes;
+the resolved light/dark palette is not written over the preference.
+
+Users can also choose **Neo-Swiss → Light / Dark** or any existing manual theme.
+The choice uses the existing `theme` local-storage key and persists across page
+loads. Explicit choices such as `light`, `dark`, `dracula` and `ocean` remain fixed
+when the operating system changes appearance. Selecting Automatic resumes system
+following. A single `matchMedia` change listener handles updates, without polling
+or duplicate listeners when another component mounts. Bootstrap continues to
+receive semantic `light`/`dark` values for its controls and dialogs.
 
 Neo-Swiss follows the desktop client's warm paper / deep green palette, compact
 corners, restrained borders and Onest typography. The web palette strengthens
@@ -31,5 +39,7 @@ area so a short phone screen can still reach the choices.
 Regression commands and the synthetic API boundary are documented in
 `server/tests/web/README.md`. The browser checks cover the four standard/Swiss
 light/dark combinations across seven pages at 360, 768 and 1440 pixels, plus a
-360 × 520 theme menu. Contrast checks use computed browser colors, including
+360 × 520 theme menu. Four additional browser cases cover fresh/automatic mode
+under both system appearances, live OS changes, persistence and manual-theme
+overrides without extra screenshots. Contrast checks use computed browser colors, including
 semantic button states and secondary text against every Swiss surface.

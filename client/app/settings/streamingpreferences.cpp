@@ -8,6 +8,9 @@
 #include <QCoreApplication>
 #include <QLocale>
 #include <QReadWriteLock>
+#include <QStyleHints>
+#include <QPalette>
+#include <QEvent>
 #include <QtMath>
 
 #include <QtDebug>
@@ -71,7 +74,66 @@ Q_GLOBAL_STATIC(QReadWriteLock, s_GlobalPrefsLock)
 StreamingPreferences::StreamingPreferences(QQmlEngine *qmlEngine)
     : m_QmlEngine(qmlEngine)
 {
+    m_SystemDarkTheme = QGuiApplication::palette().color(QPalette::Window).lightness() < 128;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    auto hints = QGuiApplication::styleHints();
+    if (hints->colorScheme() != Qt::ColorScheme::Unknown) {
+        m_SystemDarkTheme = hints->colorScheme() == Qt::ColorScheme::Dark;
+    }
+    // Qt receives Windows theme notifications through its native platform plugin.
+    // Keep listening in manual mode so returning to System uses the latest scheme.
+    connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme scheme) {
+        updateSystemColorScheme(scheme == Qt::ColorScheme::Unknown
+            ? QGuiApplication::palette().color(QPalette::Window).lightness() < 128
+            : scheme == Qt::ColorScheme::Dark);
+    });
+#endif
+    qGuiApp->installEventFilter(this);
     reload();
+}
+
+bool StreamingPreferences::eventFilter(QObject* watched, QEvent* event)
+{
+    // Older Qt/platforms without a color-scheme hint still notify palette changes.
+    if (event->type() == QEvent::ApplicationPaletteChange
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+            && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Unknown
+#endif
+            ) {
+        updateSystemColorScheme(QGuiApplication::palette().color(QPalette::Window).lightness() < 128);
+    }
+    return QObject::eventFilter(watched, event);
+}
+
+void StreamingPreferences::updateSystemColorScheme(bool dark)
+{
+    if (m_SystemDarkTheme == dark) {
+        return;
+    }
+    m_SystemDarkTheme = dark;
+    emit beamSystemColorSchemeChanged();
+    setBeamColorScheme(m_BeamColorScheme);
+}
+
+void StreamingPreferences::setBeamColorScheme(BeamColorScheme scheme)
+{
+    if (scheme < BCS_SYSTEM || scheme > BCS_DARK) {
+        return;
+    }
+    if (m_BeamColorScheme != scheme) {
+        m_BeamColorScheme = scheme;
+        emit beamColorSchemeChanged();
+    }
+    const bool light = scheme == BCS_LIGHT || (scheme == BCS_SYSTEM && !m_SystemDarkTheme);
+    if (beamLightTheme != light) {
+        beamLightTheme = light;
+        emit beamLightThemeChanged();
+    }
+}
+
+void StreamingPreferences::setBeamLightTheme(bool light)
+{
+    setBeamColorScheme(light ? BCS_LIGHT : BCS_DARK);
 }
 
 StreamingPreferences* StreamingPreferences::get(QQmlEngine *qmlEngine)
@@ -241,9 +303,20 @@ void StreamingPreferences::reload()
     beamStretch = settings.value(SER_BEAMSTRETCH, false).toBool();
     beamPip = settings.value(SER_BEAMPIP, false).toBool();
     beamStartAudio = settings.value(SER_BEAMSTARTAUDIO, true).toBool();
-    beamSwissTheme = settings.value("beamSwissTheme", false).toBool();
-    // The first Swiss preview was light-only; keep its appearance on upgrade.
-    beamLightTheme = settings.value("beamLightTheme", beamSwissTheme).toBool();
+    const bool swiss = settings.value("beamSwissTheme", true).toBool();
+    if (beamSwissTheme != swiss) {
+        beamSwissTheme = swiss;
+        emit beamSwissThemeChanged();
+    }
+    // Explicit legacy choices keep their appearance, including the light-only
+    // Swiss preview. Absent appearance keys identify the new Swiss/System default.
+    const bool hasLegacyAppearance = settings.contains("beamSwissTheme") || settings.contains("beamLightTheme");
+    const bool legacyLight = settings.value("beamLightTheme", settings.value("beamSwissTheme", false)).toBool();
+    const auto legacyScheme = hasLegacyAppearance ? (legacyLight ? BCS_LIGHT : BCS_DARK) : BCS_SYSTEM;
+    bool validScheme = false;
+    const int scheme = settings.value("beamColorScheme", static_cast<int>(legacyScheme)).toInt(&validScheme);
+    setBeamColorScheme(validScheme && scheme >= BCS_SYSTEM && scheme <= BCS_DARK
+        ? static_cast<BeamColorScheme>(scheme) : legacyScheme);
     beamClipboard = modeValue(SER_BEAMCLIPBOARD, true, false).toBool();
     beamAdaptiveNetwork = settings.value("beamAdaptiveNetwork", true).toBool();
     enableHdr = modeValue(SER_HDR, false, false).toBool();
@@ -469,6 +542,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_BEAMPIP, beamPip);
     settings.setValue(SER_BEAMSTARTAUDIO, beamStartAudio);
     settings.setValue("beamSwissTheme", beamSwissTheme);
+    settings.setValue("beamColorScheme", static_cast<int>(m_BeamColorScheme));
+    // Preserve the effective appearance for older clients reading the same profile.
     settings.setValue("beamLightTheme", beamLightTheme);
     settings.remove("beamnetworkmode"); // Obsolete optimization profile; never used by transport.
     settings.setValue(modeKey(SER_BEAMCLIPBOARD), beamClipboard);

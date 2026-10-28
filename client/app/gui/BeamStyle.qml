@@ -2,7 +2,8 @@ import QtQuick 2.15
 import StreamingPreferences 1.0
 import "BeamPalettes.js" as Palettes
 
-// Style and light/dark scheme are independent application preferences.
+// Style and color scheme are independent. The effective light flag follows
+// native system notifications while the selected scheme is System.
 QtObject {
     readonly property bool swiss: StreamingPreferences.beamSwissTheme
     readonly property bool dark: !StreamingPreferences.beamLightTheme

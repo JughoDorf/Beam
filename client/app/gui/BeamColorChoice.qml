@@ -4,16 +4,17 @@ import StreamingPreferences 1.0
 
 AbstractButton {
     id: control
-    property bool light: true
+    property int scheme: StreamingPreferences.BCS_LIGHT
     BeamStyle { id: colorStyle }
-    checked: StreamingPreferences.beamLightTheme === light
-    text: light ? qsTr("Светлая") : qsTr("Тёмная")
+    checked: StreamingPreferences.beamColorScheme === scheme
+    text: scheme === StreamingPreferences.BCS_SYSTEM ? qsTr("Как в системе")
+          : scheme === StreamingPreferences.BCS_LIGHT ? qsTr("Светлая") : qsTr("Тёмная")
     hoverEnabled: true
     activeFocusOnTab: true
     implicitWidth: 180; implicitHeight: 44
     leftPadding: 14; rightPadding: 14
     onClicked: {
-        StreamingPreferences.beamLightTheme = light
+        StreamingPreferences.beamColorScheme = scheme
         StreamingPreferences.save()
     }
     Accessible.role: Accessible.RadioButton
@@ -31,7 +32,8 @@ AbstractButton {
         Image {
             anchors.verticalCenter: parent.verticalCenter
             width: 18; height: 18
-            source: colorStyle.icon(control.light ? "qrc:/res/beam-sun.svg" : "qrc:/res/beam-moon.svg")
+            source: colorStyle.icon(control.scheme === StreamingPreferences.BCS_SYSTEM ? "qrc:/res/desktop_windows-48px.svg"
+                    : control.scheme === StreamingPreferences.BCS_LIGHT ? "qrc:/res/beam-sun.svg" : "qrc:/res/beam-moon.svg")
         }
         BeamLabel {
             text: control.text

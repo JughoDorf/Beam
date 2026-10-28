@@ -28,3 +28,8 @@ placeholders and the selected theme item. Computed Swiss text
 colors must reach 4.5:1 contrast on every surface; dark checked controls use dark
 marks on their pale fill. The layout test also requires the bundled Onest font to
 load and both Swiss choices to persist across reloads.
+
+Four compact system-theme cases also verify fresh/unset and stored automatic
+mode in both system appearances. They exercise live OS changes, fixed manual
+themes, switching back to automatic, selected-state labels and reload persistence.
+These cases write `theme-auto-results.json` without adding screenshots.

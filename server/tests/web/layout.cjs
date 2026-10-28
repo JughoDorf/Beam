@@ -43,6 +43,74 @@ const server=http.createServer((req,res)=>{
   if(!target.startsWith(root+path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {res.writeHead(404);res.end('Not found');return;}
   res.writeHead(200,{'Content-Type':types[path.extname(target)]||'application/octet-stream'});fs.createReadStream(target).pipe(res);
 });
+async function checkAutomaticThemes(browser,origin) {
+  const results=[];
+  for(const [saved,colorScheme,manual,manualBootstrap] of [
+    [null,'light','dark','dark'],[null,'dark','light','light'],
+    ['auto','light','dracula','dark'],['auto','dark','ocean','light']
+  ]) {
+    const context=await browser.newContext({colorScheme,viewport:{width:360,height:520},reducedMotion:'reduce'});
+    try {
+      if(saved)await context.addInitScript(value=>{if(!localStorage.getItem('theme'))localStorage.setItem('theme',value)},saved);
+      const page=await context.newPage();
+      const errors=[];
+      page.on('pageerror',error=>errors.push(error.message));
+      const waitForTheme=async (theme,bootstrap)=>{
+        await page.waitForFunction(value=>document.documentElement.dataset.theme===value,theme);
+        assert.equal(await page.locator('html').getAttribute('data-bs-theme'),bootstrap);
+      };
+      const openMenu=async()=>{
+        await page.getByRole('button',{name:'Открыть меню'}).click();
+        await page.locator('#beamNavigation.show').waitFor();
+        await page.locator('#bd-theme').click();
+        await page.locator('.theme-menu.show').waitFor();
+      };
+      await page.goto(origin,{waitUntil:'networkidle'});
+      await page.waitForFunction(()=>!document.querySelector('[v-cloak]'));
+      await waitForTheme('swiss-'+colorScheme,colorScheme);
+      await page.evaluate(()=>document.fonts.ready);
+      assert.ok(await page.evaluate(()=>document.fonts.check('500 16px "Beam Onest"')),'automatic mode loads the Swiss font');
+      assert.equal(await page.evaluate(()=>localStorage.getItem('theme')),saved,'automatic startup preserves the preference');
+      assert.equal(await page.locator('[data-bs-theme-value="auto"]').getAttribute('aria-pressed'),'true');
+      assert.match(await page.locator('#bd-theme').getAttribute('aria-label'),/Неошвейцарская: Автоматически \(система\)/);
+      const opposite=colorScheme==='dark'?'light':'dark';
+      await page.emulateMedia({colorScheme:opposite});
+      await waitForTheme('swiss-'+opposite,opposite);
+      assert.equal(await page.evaluate(()=>localStorage.getItem('theme')),saved,'system changes do not save a resolved palette');
+      await page.goto(origin+'/screens',{waitUntil:'networkidle'});
+      await waitForTheme('swiss-'+opposite,opposite);
+      await openMenu();
+      assert.equal(await page.locator('[data-bs-theme-value="auto"]').innerText(),'Автоматически (система)\nНеошвейцарская тема по умолчанию');
+      const bounds=await page.locator('.theme-menu').boundingBox();
+      assert.ok(bounds.x>=0 && bounds.x+bounds.width<=361 && bounds.y>=0 && bounds.y+bounds.height<=521,'automatic label fits the short phone menu');
+      await page.locator(`[data-bs-theme-value="${manual}"]`).click();
+      assert.equal(await page.evaluate(()=>localStorage.getItem('theme')),manual);
+      await page.evaluate(()=>{
+        window.__themeSystemChangeObserved=false;
+        matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{window.__themeSystemChangeObserved=true},{once:true});
+      });
+      await page.emulateMedia({colorScheme});
+      await page.waitForFunction(()=>window.__themeSystemChangeObserved);
+      await waitForTheme(manual,manualBootstrap);
+      await page.reload({waitUntil:'networkidle'});
+      await waitForTheme(manual,manualBootstrap);
+      assert.equal(await page.locator(`[data-bs-theme-value="${manual}"]`).getAttribute('aria-pressed'),'true','manual selection survives system change and reload');
+      await openMenu();
+      await page.locator('[data-bs-theme-value="auto"]').click();
+      await waitForTheme('swiss-'+colorScheme,colorScheme);
+      assert.equal(await page.evaluate(()=>localStorage.getItem('theme')),'auto');
+      await page.emulateMedia({colorScheme:opposite});
+      await waitForTheme('swiss-'+opposite,opposite);
+      await page.reload({waitUntil:'networkidle'});
+      await waitForTheme('swiss-'+opposite,opposite);
+      assert.equal(await page.locator('[data-bs-theme-value="auto"]').getAttribute('aria-pressed'),'true','automatic mode stays selected after reload');
+      assert.equal(await page.evaluate(()=>localStorage.getItem('theme')),'auto','automatic choice persists without becoming a fixed palette');
+      assert.deepEqual(errors,[],'automatic theme transitions produce no browser exceptions');
+      results.push({saved,system:colorScheme,manual});
+    } finally {await context.close();}
+  }
+  return results;
+}
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin=`http://127.0.0.1:${server.address().port}`;
@@ -50,6 +118,7 @@ const server=http.createServer((req,res)=>{
   fs.mkdirSync(output,{recursive:true});
   const results=[];
   try {
+    const automaticResults=await checkAutomaticThemes(browser,origin);
     for(const theme of ['light','dark','swiss-light','swiss-dark']) {
       const context=await browser.newContext({reducedMotion:'reduce'});
       await context.addInitScript(theme=>{if(!localStorage.getItem('theme'))localStorage.setItem('theme',theme)},theme);
@@ -158,6 +227,7 @@ const server=http.createServer((req,res)=>{
     }
     assert.deepEqual(writes,[],'preview never writes settings or starts a network');
     fs.writeFileSync(path.join(output,'layout-results.json'),JSON.stringify(results,null,2));
-    console.log(`PASS: ${results.length} built-page layouts; keyboard theme menu, settings dirty state, no writes or browser exceptions`);
+    fs.writeFileSync(path.join(output,'theme-auto-results.json'),JSON.stringify(automaticResults,null,2));
+    console.log(`PASS: ${results.length} built-page layouts; ${automaticResults.length} fresh/automatic system-theme cases; keyboard theme menu, settings dirty state, no writes or browser exceptions`);
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1}).finally(()=>server.close());

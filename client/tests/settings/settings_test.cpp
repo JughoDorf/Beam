@@ -10,11 +10,15 @@
 #include <QFontDatabase>
 #include <QTranslator>
 #include <QMetaProperty>
+#include <QStyleHints>
+#include <QSignalSpy>
+#include <QQmlComponent>
 #include <QFile>
 #include <QTest>
 #include "gui/beamcomputerfilter.h"
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 
 namespace WMUtils { bool isRunningWayland() { return false; } bool isGpuSlow() { return false; } }
 
@@ -127,6 +131,133 @@ static void choose(QQuickWindow* window, QQuickItem* combo, int index) {
     require(QTest::qWaitFor([&]{return !popup->property("visible").toBool();},2000),"choice popup finishes closing before the next action");
     QTest::qWait(50);
 }
+
+static void nativeSchemeNotification(Qt::ColorScheme scheme) {
+    // Exercise the production native-notification connection without changing
+    // Windows settings or QStyleHints' platform scheme/override.
+    require(QMetaObject::invokeMethod(QGuiApplication::styleHints(), "colorSchemeChanged",
+            Qt::DirectConnection, Q_ARG(Qt::ColorScheme, scheme)), "native scheme notification is available");
+}
+
+static void checkAppearancePreferences(StreamingPreferences* prefs, QQmlEngine& engine, const QString& guiPath) {
+    using P = StreamingPreferences;
+    require(prefs->beamSwissTheme && prefs->getBeamColorScheme() == P::BCS_SYSTEM,
+            "fresh clients default to Neo-Swiss and the system color scheme");
+    require(prefs->beamLightTheme != prefs->isBeamSystemDarkTheme(), "fresh effective color matches the system");
+    QSettings settings;
+    require(!settings.contains("beamSwissTheme") && !settings.contains("beamColorScheme") && !settings.contains("beamLightTheme"),
+            "loading fresh appearance does not write preferences");
+    const auto platformScheme = QGuiApplication::styleHints()->colorScheme();
+    const bool platformSystemDark = prefs->isBeamSystemDarkTheme();
+    auto removeAppearance = [&] {
+        for (const char* key : {"beamSwissTheme", "beamLightTheme", "beamColorScheme"}) settings.remove(key);
+    };
+    for (bool swiss : {false, true}) {
+        for (bool light : {false, true}) {
+            removeAppearance();
+            settings.setValue("beamSwissTheme", swiss);
+            settings.setValue("beamLightTheme", light);
+            prefs->reload();
+            require(prefs->beamSwissTheme == swiss && prefs->beamLightTheme == light &&
+                    prefs->getBeamColorScheme() == (light ? P::BCS_LIGHT : P::BCS_DARK),
+                    "all stored classic/Swiss light/dark choices migrate unchanged");
+            nativeSchemeNotification(light ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+            require(prefs->beamLightTheme == light, "migrated manual color ignores system changes");
+            prefs->save(); prefs->reload();
+            require(prefs->beamSwissTheme == swiss && prefs->beamLightTheme == light &&
+                    settings.value("beamColorScheme").toInt() == static_cast<int>(light ? P::BCS_LIGHT : P::BCS_DARK),
+                    "migrated appearance persists with the new scheme key");
+        }
+        removeAppearance();
+        settings.setValue("beamSwissTheme", swiss);
+        prefs->reload();
+        require(prefs->beamSwissTheme == swiss && prefs->beamLightTheme == swiss &&
+                prefs->getBeamColorScheme() == (swiss ? P::BCS_LIGHT : P::BCS_DARK),
+                "style-only legacy profiles retain classic dark or the original light Swiss preview");
+    }
+    removeAppearance();
+    settings.setValue("beamLightTheme", false);
+    prefs->reload();
+    require(prefs->beamSwissTheme && !prefs->beamLightTheme && prefs->getBeamColorScheme() == P::BCS_DARK,
+            "a stored legacy color is preserved even when no style key exists");
+    settings.setValue("beamColorScheme", 99);
+    prefs->reload();
+    require(prefs->getBeamColorScheme() == P::BCS_DARK, "invalid stored schemes fall back to the legacy choice");
+
+    // Opaque host/account state and both profiles must survive appearance edits.
+    const QVariantMap preservedSettings {
+        {"hosts/test/paired", true}, {"accounts/test/identity", QByteArray("account-fixture")},
+        {"sessions/test/state", QByteArray("session-fixture")},
+        {"modework/width", 1600}, {"modework/height", 900}, {"modework/fps", 75}, {"modework/bitrate", 17000},
+        {"modefull/width", 2560}, {"modefull/height", 1440}, {"modefull/fps", 144}, {"modefull/bitrate", 45000}
+    };
+    for (auto it = preservedSettings.begin(); it != preservedSettings.end(); ++it) settings.setValue(it.key(), it.value());
+    prefs->reload();
+    const auto before = snapshot(prefs);
+    QQmlComponent styleComponent(&engine);
+    styleComponent.setData(QString("import QtQuick 2.15\nimport \"%1\" as Beam\nBeam.BeamStyle {}")
+            .arg(QUrl::fromLocalFile(guiPath).toString()).toUtf8(), QUrl());
+    const auto style = std::unique_ptr<QObject>(styleComponent.create());
+    if (!style) std::fprintf(stderr, "%s\n", qPrintable(styleComponent.errorString()));
+    require(style != nullptr, "production palette fixture loads");
+    QSignalSpy effectiveChanges(prefs, &P::beamLightThemeChanged);
+    for (bool swiss : {false, true}) {
+        prefs->setProperty("beamSwissTheme", swiss);
+        for (auto scheme : {P::BCS_SYSTEM, P::BCS_LIGHT, P::BCS_DARK}) {
+            prefs->setBeamColorScheme(scheme);
+            for (bool systemDark : {false, true, false}) {
+                nativeSchemeNotification(systemDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+                const bool light = scheme == P::BCS_LIGHT || (scheme == P::BCS_SYSTEM && !systemDark);
+                require(prefs->beamLightTheme == light && prefs->isBeamSystemDarkTheme() == systemDark &&
+                        prefs->getBeamColorScheme() == scheme, "system changes update only automatic colors");
+                require(style->property("dark").toBool() != light && style->property("swiss").toBool() == swiss,
+                        "native changes reach the production QML style immediately");
+                require(style->property("background").value<QColor>() == QColor(swiss
+                        ? (light ? "#F5F3EE" : "#151C19") : (light ? "#F2F5FA" : "#111823")),
+                        "classic and Swiss use their correct manual and automatic palettes");
+                const int changes = effectiveChanges.count();
+                nativeSchemeNotification(systemDark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+                require(effectiveChanges.count() == changes, "duplicate native notifications cause no palette update");
+            }
+            prefs->save();
+            prefs->setBeamColorScheme(scheme == P::BCS_DARK ? P::BCS_LIGHT : P::BCS_DARK);
+            prefs->setProperty("beamSwissTheme", !swiss);
+            prefs->reload();
+            require(prefs->getBeamColorScheme() == scheme && prefs->beamSwissTheme == swiss,
+                    "system and manual schemes persist independently of style");
+            if (scheme == P::BCS_SYSTEM) {
+                require(settings.value("beamColorScheme").toInt() == P::BCS_SYSTEM,
+                        "saving automatic mode retains System despite the legacy effective bool");
+            }
+            for (auto it = preservedSettings.begin(); it != preservedSettings.end(); ++it)
+                require(settings.value(it.key()) == it.value(), "appearance preserves hosts, accounts, sessions and both stream profiles");
+            const auto after = snapshot(prefs);
+            for (auto it = before.begin(); it != before.end(); ++it) {
+                if (it.key() != "beamSwissTheme" && it.key() != "beamLightTheme" &&
+                    it.key() != "beamColorScheme" && it.key() != "beamSystemDarkTheme")
+                    require(after[it.key()] == it.value(), "appearance changes preserve all stream preferences");
+            }
+        }
+    }
+    nativeSchemeNotification(Qt::ColorScheme::Dark);
+    prefs->setBeamLightTheme(true);
+    require(prefs->getBeamColorScheme() == P::BCS_LIGHT && prefs->beamLightTheme,
+            "legacy light property setter selects manual light");
+    prefs->setBeamLightTheme(false);
+    require(prefs->getBeamColorScheme() == P::BCS_DARK && !prefs->beamLightTheme,
+            "legacy light property setter selects manual dark");
+    prefs->setBeamColorScheme(static_cast<P::BeamColorScheme>(99));
+    require(prefs->getBeamColorScheme() == P::BCS_DARK, "invalid runtime schemes are ignored");
+    nativeSchemeNotification(platformScheme);
+    require(prefs->isBeamSystemDarkTheme() == platformSystemDark, "fixture restores the observed native scheme");
+    // Only this test's isolated temporary INI is cleared before the layout tests.
+    settings.clear();
+    prefs->reload();
+    require(prefs->beamSwissTheme && prefs->getBeamColorScheme() == P::BCS_SYSTEM,
+            "clearing the isolated fixture restores fresh-install defaults");
+    std::printf("PASS appearance defaults, legacy migration, native events, palettes and persistence\n");
+}
+
 int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
     require(argc >= 2, "pass production app/gui directory");
@@ -153,10 +284,8 @@ int main(int argc, char** argv) {
     QQmlApplicationEngine engine;
     auto prefs = StreamingPreferences::get(&engine);
     qmlRegisterSingletonInstance("StreamingPreferences", 1, 0, "StreamingPreferences", prefs);
-    require(!prefs->beamSwissTheme && !prefs->beamLightTheme,"existing clients keep standard dark appearance");
-    QSettings().setValue("beamSwissTheme",true);
-    prefs->reload();
-    require(prefs->beamSwissTheme && prefs->beamLightTheme,"light-only Swiss preview migrates without changing its appearance");
+    checkAppearancePreferences(prefs, engine, QString::fromLocal8Bit(argv[1]));
+    if (app.arguments().contains("--appearance-only")) return 0;
     prefs->setProperty("beamSwissTheme",app.arguments().contains("--swiss"));
     prefs->setProperty("beamLightTheme",app.arguments().contains("--light"));
     prefs->save();prefs->reload();
@@ -245,6 +374,20 @@ int main(int argc, char** argv) {
     click(window,window->findChild<QQuickItem*>(selectedLight?"beamDarkChoice":"beamLightChoice"));
     require(prefs->beamLightTheme!=selectedLight && prefs->beamSwissTheme==selectedAppearance,"scheme changes immediately and preserves style");
     click(window,window->findChild<QQuickItem*>(selectedLight?"beamLightChoice":"beamDarkChoice"));
+    const auto selectedScheme = prefs->getBeamColorScheme();
+    auto systemChoice = window->findChild<QQuickItem*>("beamSystemChoice");
+    click(window,systemChoice);
+    require(prefs->getBeamColorScheme() == StreamingPreferences::BCS_SYSTEM && systemChoice->property("checked").toBool(),
+            "system choice selects and displays automatic mode");
+    nativeSchemeNotification(Qt::ColorScheme::Dark);
+    require(!prefs->beamLightTheme && systemChoice->property("checked").toBool(), "system choice stays selected through a native dark transition");
+    nativeSchemeNotification(Qt::ColorScheme::Light);
+    require(prefs->beamLightTheme && systemChoice->property("checked").toBool(), "system choice stays selected through a native light transition");
+    prefs->save(); prefs->setBeamColorScheme(StreamingPreferences::BCS_DARK); prefs->reload();
+    require(prefs->getBeamColorScheme() == StreamingPreferences::BCS_SYSTEM && systemChoice->property("checked").toBool(),
+            "automatic selection persists through reload");
+    nativeSchemeNotification(original["beamSystemDarkTheme"].toBool() ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
+    click(window,window->findChild<QQuickItem*>(selectedScheme == StreamingPreferences::BCS_LIGHT ? "beamLightChoice" : "beamDarkChoice"));
     unchanged(prefs,original);
     QMetaObject::invokeMethod(page, "selectSection", Q_ARG(QVariant, 2)); QTest::qWait(150);
     click(window, window->findChild<QQuickItem*>("captureSysKeysCheck"));

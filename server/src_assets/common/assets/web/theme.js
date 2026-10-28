@@ -2,12 +2,7 @@ const getStoredTheme = () => localStorage.getItem('theme')
 const setStoredTheme = theme => localStorage.setItem('theme', theme)
 
 export const getPreferredTheme = () => {
-    const storedTheme = getStoredTheme()
-    if (storedTheme) {
-        return storedTheme
-    }
-
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    return getStoredTheme() || 'auto'
 }
 
 // Define which themes are dark (for Bootstrap compatibility)
@@ -25,20 +20,14 @@ const darkThemes = new Set([
 ])
 
 const setTheme = theme => {
-    if (theme === 'auto') {
-        const preferredTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-        document.documentElement.dataset.bsTheme = preferredTheme
-        document.documentElement.dataset.theme = preferredTheme
-        console.log(`Theme set to auto (resolved to: ${preferredTheme})`)
-    } else {
-        // Set Bootstrap's data-bs-theme to 'light' or 'dark' for Bootstrap's own styles
-        const bsTheme = darkThemes.has(theme) ? 'dark' : 'light'
-        document.documentElement.dataset.bsTheme = bsTheme
-
-        // Set our custom data-theme attribute for our color schemes
-        document.documentElement.dataset.theme = theme
-        console.log(`Theme set to: ${theme} (Bootstrap: ${bsTheme})`)
-    }
+    const resolvedTheme = theme === 'auto'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'swiss-dark' : 'swiss-light')
+        : theme
+    // Bootstrap keeps its semantic light/dark values; our palette keeps its name.
+    const bsTheme = darkThemes.has(resolvedTheme) ? 'dark' : 'light'
+    document.documentElement.dataset.bsTheme = bsTheme
+    document.documentElement.dataset.theme = resolvedTheme
+    console.log(`Theme set to: ${theme} (resolved: ${resolvedTheme}, Bootstrap: ${bsTheme})`)
 }
 
 export const showActiveTheme = (theme, focus = false) => {
@@ -122,7 +111,7 @@ export function loadAutoTheme() {
 
         window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
             const storedTheme = getStoredTheme()
-            // Only auto-switch if theme is set to 'auto'
+            // An unset preference follows the same system mode as explicit 'auto'.
             if (storedTheme === 'auto' || !storedTheme) {
                 setTheme(getPreferredTheme())
             }

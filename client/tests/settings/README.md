@@ -1,6 +1,6 @@
 # Adaptive Windows settings test
 
-Build in an MSVC x64 environment with Qt 6 (Core, Gui, Qml, Quick,
+Build in an MSVC x64 environment with Qt 6.5 or newer (Core, Gui, Qml, Quick,
 QuickControls2, Network, Test) and the client's SDL2 SDK available:
 
 ```bat
@@ -20,6 +20,20 @@ to its current directory.
 The fixture loads the production settings QML and real StreamingPreferences.
 Network, EasyTier, gamepad and display services are stubs; preferences use a
 temporary INI directory. It does not connect to or change an installed Beam.
+
+Appearance checks run first in every invocation. Fresh profiles default to
+Neo-Swiss plus System; explicit classic/Swiss light/dark preferences and the
+original light-only Swiss preview migrate without changing their appearance.
+The fixture emits the native QStyleHints color-scheme signal to exercise the
+production connection and actual BeamStyle.qml palettes; it does not set a
+Qt color-scheme override or change the Windows theme. It checks light/dark
+notifications, duplicate events, manual-mode independence, persistence of all
+three choices, the compatibility bool setter, and preservation of both stream
+profiles plus opaque host/account/session settings. Pass `--appearance-only`
+to run just these isolated checks. Layout tests continue to choose their manual
+palette using `--light` and `--swiss`; repeat all four combinations for the
+complete rendering matrix. The settings interaction also verifies the System
+choice remains selected while native dark/light notifications arrive.
 
 It checks all six categories at 900×600, 640×480 and 480×360: horizontal
 control bounds, group overlap, adaptive navigation and unloading inactive
