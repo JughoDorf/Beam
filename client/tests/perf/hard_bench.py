@@ -57,8 +57,11 @@ def global_stats(text):
 
 
 def drift(rows, summary, warmup=60.0):
-    """Growth over the run: memory and handles from start to end, and the private-memory trend after warm-up."""
-    steady = [r for r in rows if r['t'] - rows[0]['t'] >= warmup] if rows else []
+    """Growth over the run: memory and handles from start to end, and the private-memory trend after warm-up.
+    The trend uses the second half of the run (at least `warmup` seconds in): the client's caches and
+    decoder pools keep filling for 2-3 minutes, which a fixed first minute would report as a leak."""
+    duration = rows[-1]['t'] - rows[0]['t'] if rows else 0
+    steady = [r for r in rows if r['t'] - rows[0]['t'] >= max(warmup, duration / 2)] if rows else []
     slope = None
     if len(steady) >= 30:
         slope = statistics.linear_regression([r['t'] for r in steady], [r['private_mb'] for r in steady]).slope * 3600

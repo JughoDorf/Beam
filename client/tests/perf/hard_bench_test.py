@@ -44,6 +44,11 @@ class Receipts(unittest.TestCase):
         self.assertEqual(result['handles_end'], 130)
         self.assertIsNone(namespace['drift'](rows[:40], {})['private_mb_per_hour'])
 
+    def test_long_warmup_then_flat_is_not_a_leak(self):
+        # Measured soak shape: 190 -> 240 MB over the first 150 s, then flat for ten minutes.
+        rows = [dict(t=float(i), private_mb=190 + 50 * min(i, 150) / 150, handles=900) for i in range(600)]
+        self.assertAlmostEqual(namespace['drift'](rows, {})['private_mb_per_hour'], 0, places=6)
+
     def test_recent_history_and_whole_session_are_identified(self):
         video = dict(rendered_fps=60, network_frame_drop_percent=0, rtt_ms=1)
         payload = dict(samples=[dict(video=video, video_age_ms=0), dict(video=video, video_age_ms=8000)],
