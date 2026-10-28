@@ -337,6 +337,8 @@ private:
 
     // Beam: local session menu
     bool beamBarHandleEvent(const SDL_Event& event);
+    /** Ctrl+Alt+Shift+F1..F13 switches this window's display; true when consumed. */
+    bool beamDisplayShortcut(const SDL_Event& event);
     void beamShowBar(bool pinned);
     void beamHideBar(bool restoreCapture = true);
     void beamRenderBar(bool force = false);
@@ -345,7 +347,6 @@ private:
     bool beamCompactMode() const;
     void beamRenderCompact(bool force = false);
     bool beamCompactHandleEvent(const SDL_Event& event);
-    void beamPollCompact();
     QVector<BeamBar::Button> beamSubmenuRows();
     // Beam: while no decoder pulls frames (connection start, screen restream), frames are
     // released at once instead of overflowing the decode unit queue into repeated IDR
@@ -420,16 +421,8 @@ private:
     bool m_BeamOverlayLegacyPosition = false;
     // Compact panel: independent from the classic launcher state above.
     bool m_BeamCompactHidden = false;
-    bool m_BeamCompactPositionReady = false;
-    bool m_BeamCompactPressed = false;
-    bool m_BeamCompactMoved = false;
     bool m_BeamCompactHovered = false;
-    SDL_Point m_BeamCompactPosition = {12, 12};
-    SDL_Point m_BeamCompactDragStart = {};
-    SDL_Point m_BeamCompactDragOrigin = {};
     SDL_Rect m_BeamCompactBody = {};
-    SDL_Rect m_BeamCompactGrip = {};
-    SDL_Rect m_BeamCompactPin = {};
     SDL_Rect m_BeamCompactLastBody = {};
     int m_BeamCompactPrimaryCount = 0;
     int m_BeamCompactPopupOwner = -1;

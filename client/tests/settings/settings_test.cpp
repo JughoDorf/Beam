@@ -480,6 +480,19 @@ int main(int argc, char** argv) {
     prefs->beamCompactPosition = 1; prefs->save(); prefs->beamCompactPosition = 0; prefs->reload();
     require(prefs->beamCompactPosition == 1, "compact panel position (bottom) persists");
     prefs->beamCompactPosition = 0;
+    // Compact panel: fixed at the top or bottom centre, so the page offers no corners or reset.
+    prefs->setProperty("beamOverlayMode", 1); QTest::qWait(100);
+    auto compactGroup = visualChild(window->contentItem(), "beamCompactGroup");
+    auto compactPanel = visualChild(window->contentItem(), "beamCompactPreviewPanel");
+    require(compactGroup && compactGroup->isVisible() && compactPanel, "compact panel settings show in compact mode");
+    require(!visualChild(window->contentItem(), "beamCompactCorner0") && !visualChild(window->contentItem(), "beamCompactPositionReset"),
+            "compact panel has no corner choice or position reset");
+    auto compactPreview = compactPanel->parentItem();
+    const auto centred = [&]() { return qAbs(compactPanel->x() * 2 + compactPanel->width() - compactPreview->width()) <= 1; };
+    require(centred() && compactPanel->y() < compactPreview->height() / 2, "compact preview: top centre");
+    prefs->setProperty("beamCompactPosition", 1); QTest::qWait(50);
+    require(centred() && compactPanel->y() > compactPreview->height() / 2, "compact preview: bottom centre");
+    prefs->setProperty("beamCompactPosition", 0); prefs->setProperty("beamOverlayMode", 0); QTest::qWait(50);
     prefs->setBeamOverlayCorner(0);
     delete window;
     prefs->setBeamMode(StreamingPreferences::BM_WORK);

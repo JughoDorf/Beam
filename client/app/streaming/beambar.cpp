@@ -299,22 +299,15 @@ const QImage& BeamBar::compactIconImage(int icon, int size, const QColor& color,
     return m_CompactIcons.last().image;
 }
 
-SDL_Point BeamBar::compactSize(float scale, int windowWidth, int windowHeight, int primaryCount)
-{
-    const auto layout = BeamCompactLayout::toolbar(scale, windowWidth, windowHeight, primaryCount, 0, 0);
-    return {layout.body.w, layout.body.h};
-}
-
 SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, int hoverIndex, int popupOwner,
-                                  float scale, int windowWidth, int windowHeight, SDL_Point toolbarOrigin,
-                                  int& scrollRow, SDL_Point& origin, SDL_Rect& body, SDL_Rect& grip, SDL_Rect& pin,
-                                  float opacity, bool pinned)
+                                  float scale, int windowWidth, int windowHeight, bool bottom,
+                                  int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity)
 {
     using BeamCompactLayout::Rect;
     for (auto& button : buttons) button.rect = {};
-    origin = {}; body = {}; grip = {}; pin = {};
+    origin = {}; body = {};
     if (primaryCount < 1 || primaryCount > buttons.size() || !std::isfinite(opacity)) return nullptr;
-    const auto layout = BeamCompactLayout::toolbar(scale, windowWidth, windowHeight, primaryCount, toolbarOrigin.x, toolbarOrigin.y);
+    const auto layout = BeamCompactLayout::anchored(scale, windowWidth, windowHeight, primaryCount, bottom);
     if (layout.buttons.empty()) return nullptr;
     m_LastLauncherSize = 0;
     const float s = layout.scale;
@@ -395,13 +388,6 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
             painter.drawLine(target.left()-px(2*s), target.top()+px(9*s), target.left()-px(2*s), target.bottom()-px(9*s));
         }
     }
-    const QRect gripBox = rect(layout.grip), pinBox = rect(layout.pin);
-    painter.setPen(Qt::NoPen); painter.setBrush(QColor(144, 153, 169, 150));
-    for (int column : {-1, 1}) for (int row : {-1, 0, 1})
-        painter.drawEllipse(QPointF(gripBox.center().x()+column*2*s, gripBox.center().y()+row*5*s), std::max(1.0f, s), std::max(1.0f, s));
-    painter.setPen(QPen(kSeparator, std::max(1.0f, s*.7f)));
-    painter.drawLine(pinBox.left()-px(4*s), pinBox.top()+px(9*s), pinBox.left()-px(4*s), pinBox.bottom()-px(9*s));
-    paintIcon(IconPin, pinBox, pinned ? QColor(134, 188, 255) : kMuted, std::max(1, px(17*s)));
     if (!popup.isEmpty()) {
         painter.drawImage(popup.topLeft()-QPoint(shadow, shadow), compactPanelImage(popup.width(), popup.height(), px(12*s), shadow, s));
         QFont titleFont = font; titleFont.setPixelSize(std::max(9, px(11*s))); titleFont.setWeight(QFont::DemiBold);
@@ -452,7 +438,7 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
     painter.end();
     origin = {bounds.x(), bounds.y()};
     const auto relative = [&](const QRect& r) { return SDL_Rect{r.x()-bounds.x(), r.y()-bounds.y(), r.width(), r.height()}; };
-    body = relative(rect(layout.body)); grip = relative(gripBox); pin = relative(pinBox);
+    body = relative(rect(layout.body));
     for (int i = 0; i < buttons.size(); ++i) if (!rows[i].isEmpty()) buttons[i].rect = relative(rows[i]);
     return surface;
 }

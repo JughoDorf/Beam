@@ -1,4 +1,5 @@
-// Compact Beam panel geometry: the panel, its buttons and popups stay inside the video window.
+// Compact Beam panel geometry: the panel, its buttons and popups stay inside the video window,
+// and the fixed placement is centred at the top or the bottom edge.
 //   cl /nologo /utf-8 /std:c++17 /EHsc /W4 client\tests\overlay\compact_layout.cpp
 #include "../../app/streaming/beamcompactlayout.h"
 #include <cassert>
@@ -30,12 +31,10 @@ int main()
                             assert(int(bar.buttons.size()) == count);
                             assert(bar.scale > 0 && bar.scale <= scale);
                             assert(inside(bar.body, width, height));
-                            assert(within(bar.grip, bar.body) && within(bar.pin, bar.body));
                             for (size_t i = 0; i < bar.buttons.size(); ++i) {
                                 assert(within(bar.buttons[i], bar.body));
                                 if (i) assert(bar.buttons[i].x >= bar.buttons[i - 1].x + bar.buttons[i - 1].w);
                             }
-                            assert(bar.buttons.back().x + bar.buttons.back().w <= bar.pin.x);
                             for (int owner : {0, count - 1}) {
                                 const Rect popup = BeamCompactLayout::popup(bar, owner, width, height, 282, 600);
                                 // A popup may be empty when no room is left above or below the panel.
@@ -46,6 +45,32 @@ int main()
                             }
                             ++layouts;
                         }
+    // Fixed placement: centred horizontally, top or bottom by choice, the same margin from either edge.
+    int anchoredLayouts = 0;
+    for (int width : {200, 480, 1280, 1920, 3840})
+        for (int height : {120, 360, 720, 1080, 2160})
+            for (float scale : {1.0f, 1.5f, 2.0f, 3.0f})
+                for (int count : {1, 8, 9, 16}) {
+                    const auto top = BeamCompactLayout::anchored(scale, width, height, count, false);
+                    const auto bottom = BeamCompactLayout::anchored(scale, width, height, count, true);
+                    assert(!top.buttons.empty() && !bottom.buttons.empty());
+                    assert(inside(top.body, width, height) && inside(bottom.body, width, height));
+                    for (const auto* bar : {&top, &bottom}) {
+                        const int left = bar->body.x, right = width - bar->body.x - bar->body.w;
+                        assert(left - right >= -1 && left - right <= 1);
+                    }
+                    assert(top.body.x == bottom.body.x && top.body.w == bottom.body.w);
+                    const int above = top.body.y, below = height - bottom.body.y - bottom.body.h;
+                    assert(above == below && above >= 1);
+                    assert(top.body.y <= bottom.body.y);
+                    ++anchoredLayouts;
+                }
+    {
+        const auto top = BeamCompactLayout::anchored(1.0f, 1920, 1080, 9, false);
+        const auto bottom = BeamCompactLayout::anchored(1.0f, 1920, 1080, 9, true);
+        assert(top.body.y == 16 && bottom.body.y + bottom.body.h == 1080 - 16);
+        assert(top.buttons.front().x == top.body.x + 6);
+    }
     // Invalid input yields no panel rather than an out-of-window one.
     assert(BeamCompactLayout::toolbar(1.0f, 63, 720, 4, 0, 0).buttons.empty());
     assert(BeamCompactLayout::toolbar(1.0f, 1280, 720, 0, 0, 0).buttons.empty());
@@ -53,5 +78,7 @@ int main()
     assert(BeamCompactLayout::toolbar(0.0f, 1280, 720, 4, 0, 0).buttons.empty());
     const auto bar = BeamCompactLayout::toolbar(1.0f, 1280, 720, 4, 0, 0);
     assert(BeamCompactLayout::popup(bar, -1, 1280, 720, 282, 200).w == 0 && BeamCompactLayout::popup(bar, 4, 1280, 720, 282, 200).w == 0);
-    std::printf("PASS: compact Beam panel, %d layouts: panel, buttons and popups inside the window\n", layouts);
+    assert(BeamCompactLayout::anchored(1.0f, 63, 720, 4, true).buttons.empty());
+    std::printf("PASS: compact Beam panel, %d layouts: panel, buttons and popups inside the window; "
+                "%d fixed placements centred at the top or bottom\n", layouts, anchoredLayouts);
 }

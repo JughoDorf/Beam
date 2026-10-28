@@ -84,9 +84,6 @@ static void pushBeamClipboardReply(uint32_t generation, BeamClipboardSync<QStrin
 #include "beamdrawing.h"
 #include "beamdrawinggeometry.h"
 #include "beamcompactlayout.h"
-#include "beamcompactlayout.h"
-#include "beamcompactlayout.h"
-#include "beamcompactlayout.h"
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QQuickOpenGLUtils>
@@ -1724,8 +1721,6 @@ void Session::beamRenderCompact(bool force)
         m_BeamBarRect = {};
         m_BeamBarButtons.clear();
         m_BeamCompactBody = {};
-        m_BeamCompactGrip = {};
-        m_BeamCompactPin = {};
         m_BeamCompactPrimaryCount = 0;
         m_BeamCompactPopupOwner = -1;
         if (m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar))
@@ -1809,60 +1804,26 @@ void Session::beamRenderCompact(bool force)
     {
         QDataStream out(&signature, QIODevice::WriteOnly);
         out << windowWidth << windowHeight << fullscreen << scale << m_BeamBarHover << owner << m_BeamBarScrollRow
-            << m_Preferences->beamCompactOpacity << m_Preferences->beamCompactPinned << m_Preferences->beamCompactPosition
-            << m_Preferences->beamCompactX() << m_Preferences->beamCompactY();
+            << m_Preferences->beamCompactOpacity << m_Preferences->beamCompactPosition;
         for (const auto& b : buttons)
             out << b.action << b.targetAppId << b.label << b.shortcut << b.icon << b.active << b.enabled
                 << b.submenu << b.danger << b.separator << b.panel;
     }
-    if (!force && !m_BeamCompactPressed && signature == m_BeamCompactSignature && m_BeamBar != nullptr &&
+    if (!force && signature == m_BeamCompactSignature && m_BeamBar != nullptr &&
         m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar)) return;
 
-    const SDL_Point size = BeamBar::compactSize(scale, windowWidth, windowHeight, primary.size());
-    if (size.x <= 0 || size.y <= 0) return;
-    const int edge = SDL_max(12, (int)std::lround(16 * scale));
-    auto anchor = [&]() {
-        // Center horizontally, place at top or bottom edge.
-        m_BeamCompactPosition.x = (windowWidth - size.x) / 2;
-        m_BeamCompactPosition.y = m_Preferences->beamCompactPosition == 1
-            ? windowHeight - size.y - edge  // Bottom-center
-            : edge;                          // Top-center
-    };
-    auto constrain = [&]() {
-        m_BeamCompactPosition.x = SDL_clamp(m_BeamCompactPosition.x, 0, SDL_max(0, windowWidth - size.x));
-        m_BeamCompactPosition.y = SDL_clamp(m_BeamCompactPosition.y, 0, SDL_max(0, windowHeight - size.y));
-    };
-    if (!m_BeamCompactPressed) {
-        const double nx = m_Preferences->beamCompactX();
-        const double ny = m_Preferences->beamCompactY();
-        if (!m_BeamCompactPositionReady) {
-            if (nx >= 0 && ny >= 0) {
-                m_BeamCompactPosition.x = (int)std::lround(nx * SDL_max(0, windowWidth - size.x));
-                m_BeamCompactPosition.y = (int)std::lround(ny * SDL_max(0, windowHeight - size.y));
-            } else anchor();
-            m_BeamCompactPositionReady = true;
-        } else if (nx >= 0 && ny >= 0) {
-            // A settings change or a window resize keeps the saved relative place.
-            m_BeamCompactPosition.x = (int)std::lround(nx * SDL_max(0, windowWidth - size.x));
-            m_BeamCompactPosition.y = (int)std::lround(ny * SDL_max(0, windowHeight - size.y));
-        } else anchor();
-        constrain();
-    }
-
     SDL_Point origin = {};
-    SDL_Rect body = {}, grip = {}, pin = {};
+    SDL_Rect body = {};
     int scroll = m_BeamBarScrollRow;
     if (m_BeamBar == nullptr) m_BeamBar = new BeamBar();
     SDL_Surface* surface = m_BeamBar->renderCompact(buttons, primary.size(), m_BeamBarHover, owner,
-        scale, windowWidth, windowHeight, m_BeamCompactPosition, scroll, origin, body, grip, pin,
-        m_Preferences->beamCompactOpacity / 100.0f, m_Preferences->beamCompactPinned);
+        scale, windowWidth, windowHeight, m_Preferences->beamCompactPosition == 1, scroll, origin, body,
+        m_Preferences->beamCompactOpacity / 100.0f);
     if (surface == nullptr) return;
     m_BeamCompactSignature = signature;
     m_BeamBarScrollRow = scroll;
     m_BeamBarRect = {origin.x, origin.y, surface->w, surface->h};
     m_BeamCompactBody = {origin.x + body.x, origin.y + body.y, body.w, body.h};
-    m_BeamCompactGrip = {origin.x + grip.x, origin.y + grip.y, grip.w, grip.h};
-    m_BeamCompactPin = {origin.x + pin.x, origin.y + pin.y, pin.w, pin.h};
     m_BeamCompactLastBody = m_BeamCompactBody;
     m_BeamBarTile = {};
     m_OverlayManager.setBeamPosition(origin);
@@ -1902,49 +1863,35 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         default: return BeamMenu::Root;
         }
     };
-    auto savePosition = [&]() {
-        int width, height;
-        SDL_GetWindowSize(m_Window, &width, &height);
-        const int spanX = SDL_max(1, width - m_BeamCompactBody.w);
-        const int spanY = SDL_max(1, height - m_BeamCompactBody.h);
-        m_Preferences->setBeamCompactX(double(m_BeamCompactPosition.x) / spanX);
-        m_Preferences->setBeamCompactY(double(m_BeamCompactPosition.y) / spanY);
+    auto closePopup = [&]() {
+        m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
+        beamRenderBar(true);
     };
-    if (m_BeamCompactPressed && event.type == SDL_MOUSEMOTION) {
-        const int dx = event.motion.x - m_BeamCompactDragStart.x;
-        const int dy = event.motion.y - m_BeamCompactDragStart.y;
-        if (SDL_abs(dx) >= SDL_max(4, (int)(6 * beamUiScale())) ||
-            SDL_abs(dy) >= SDL_max(4, (int)(6 * beamUiScale()))) m_BeamCompactMoved = true;
-        if (m_BeamCompactMoved) {
-            int width, height;
-            SDL_GetWindowSize(m_Window, &width, &height);
-            m_BeamCompactPosition = {m_BeamCompactDragOrigin.x + dx, m_BeamCompactDragOrigin.y + dy};
-            m_BeamCompactPosition.x = SDL_clamp(m_BeamCompactPosition.x, 0, SDL_max(0, width - m_BeamCompactBody.w));
-            m_BeamCompactPosition.y = SDL_clamp(m_BeamCompactPosition.y, 0, SDL_max(0, height - m_BeamCompactBody.h));
-            const int offsetX = m_BeamBarRect.x - m_BeamCompactBody.x;
-            const int offsetY = m_BeamBarRect.y - m_BeamCompactBody.y;
-            const int oldBodyX = m_BeamCompactBody.x, oldBodyY = m_BeamCompactBody.y;
-            m_BeamBarRect.x = m_BeamCompactPosition.x + offsetX;
-            m_BeamBarRect.y = m_BeamCompactPosition.y + offsetY;
-            m_BeamCompactGrip.x = m_BeamCompactPosition.x + (m_BeamCompactGrip.x - oldBodyX);
-            m_BeamCompactGrip.y = m_BeamCompactPosition.y + (m_BeamCompactGrip.y - oldBodyY);
-            m_BeamCompactPin.x = m_BeamCompactPosition.x + (m_BeamCompactPin.x - oldBodyX);
-            m_BeamCompactPin.y = m_BeamCompactPosition.y + (m_BeamCompactPin.y - oldBodyY);
-            m_BeamCompactBody.x = m_BeamCompactPosition.x;
-            m_BeamCompactBody.y = m_BeamCompactPosition.y;
-            m_OverlayManager.setBeamPosition({m_BeamBarRect.x, m_BeamBarRect.y});
+    // A press on the panel or its popup runs the button under it; the panel itself never moves.
+    auto press = [&](int x, int y) {
+        if (inSurface(x, y)) {
+            m_BeamOverlayInput.remember(event);
             m_BeamCompactLastActive = now;
+            const int hit = BeamBar::hitTest(m_BeamBarButtons, x - m_BeamBarRect.x, y - m_BeamBarRect.y);
+            if (hit >= 0 && hit < m_BeamCompactPrimaryCount && m_BeamBarButtons[hit].submenu) {
+                if (!m_BeamBarButtons[hit].enabled) return true;
+                const BeamMenu target = menuForAction(m_BeamBarButtons[hit].action);
+                const bool open = m_BeamMenu == target || (target == BeamMenu::Displays && m_BeamMenu == BeamMenu::Windows);
+                m_BeamMenu = open ? BeamMenu::Root : target;
+                m_BeamBarHover = hit; m_BeamBarScrollRow = 0;
+                beamRenderBar(true);
+            }
+            else if (hit >= 0) beamBarActivate(hit);
+            else if (m_BeamMenu != BeamMenu::Root) closePopup();
+            return true;
         }
-        return true;
-    }
-    if (m_BeamCompactPressed && event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) {
-        const bool moved = m_BeamCompactMoved;
-        m_BeamCompactPressed = false; m_BeamCompactMoved = false;
-        m_BeamOverlayInput.consumeTail(event);
-        SDL_CaptureMouse(SDL_FALSE);
-        if (moved) { savePosition(); beamRenderBar(true); }
-        return true;
-    }
+        if (m_BeamMenu != BeamMenu::Root) {
+            m_BeamOverlayInput.remember(event);
+            closePopup();
+            return true;
+        }
+        return false;
+    };
     if (m_BeamOverlayInput.consumeTail(event)) return true;
     switch (event.type) {
     case SDL_MOUSEMOTION:
@@ -1974,53 +1921,16 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
             if (inSurface(event.button.x, event.button.y)) { m_BeamOverlayInput.remember(event); return true; }
             return false;
         }
-        if (inRect(m_BeamCompactPin, event.button.x, event.button.y)) {
-            m_Preferences->beamCompactPinned = !m_Preferences->beamCompactPinned;
-            QSettings().setValue("beamoverlay/compactPinned", m_Preferences->beamCompactPinned);
-            m_BeamCompactLastActive = now; beamRenderBar(true); return true;
-        }
-        if (inRect(m_BeamCompactGrip, event.button.x, event.button.y)) {
-            m_BeamOverlayInput.remember(event);
-            if (!m_Preferences->beamCompactPinned) {
-                m_BeamCompactPressed = true; m_BeamCompactMoved = false;
-                m_BeamCompactDragStart = {event.button.x, event.button.y};
-                m_BeamCompactDragOrigin = m_BeamCompactPosition;
-                SDL_CaptureMouse(SDL_TRUE);
-            }
-            return true;
-        }
-        if (inSurface(event.button.x, event.button.y)) {
-            m_BeamOverlayInput.remember(event);
-            m_BeamCompactLastActive = now;
-            const int hit = BeamBar::hitTest(m_BeamBarButtons, event.button.x - m_BeamBarRect.x,
-                                             event.button.y - m_BeamBarRect.y);
-            if (hit >= 0) {
-                if (hit < m_BeamCompactPrimaryCount && m_BeamBarButtons[hit].submenu) {
-                    const BeamMenu target = menuForAction(m_BeamBarButtons[hit].action);
-                    m_BeamMenu = (m_BeamMenu == target || (target == BeamMenu::Displays && m_BeamMenu == BeamMenu::Windows))
-                        ? BeamMenu::Root : target;
-                    m_BeamBarHover = hit; m_BeamBarScrollRow = 0;
-                    beamRenderBar(true);
-                } else {
-                    beamBarActivate(hit);
-                }
-            } else if (m_BeamMenu != BeamMenu::Root) {
-                m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
-                beamRenderBar(true);
-            }
-            return true;
-        }
-        if (m_BeamMenu != BeamMenu::Root) {
-            m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
-            beamRenderBar(true);
-            return true;
-        }
-        return false;
+        return press(event.button.x, event.button.y);
     case SDL_MOUSEBUTTONUP:
-        if (inSurface(event.button.x, event.button.y) || m_BeamMenu != BeamMenu::Root) {
-            m_BeamOverlayInput.remember(event); return true;
-        }
-        return false;
+        if (event.button.which == SDL_TOUCH_MOUSEID) return false;
+        return inSurface(event.button.x, event.button.y) || m_BeamMenu != BeamMenu::Root;
+    case SDL_FINGERDOWN:
+    {
+        int width, height;
+        SDL_GetWindowSize(m_Window, &width, &height);
+        return press((int)(event.tfinger.x * width), (int)(event.tfinger.y * height));
+    }
     case SDL_MOUSEWHEEL:
         if (m_BeamMenu != BeamMenu::Root) {
             int mouseX, mouseY;
@@ -2033,55 +1943,54 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         }
         return false;
     case SDL_KEYDOWN:
-    case SDL_KEYUP:
     {
+        // Keys belong to the panel only while its popup is open or the pointer rests on it;
+        // otherwise they go to the remote desktop. A consumed press keeps its release here.
         int mouseX, mouseY;
         SDL_GetMouseState(&mouseX, &mouseY);
-        if (event.type == SDL_KEYUP) return inSurface(mouseX, mouseY) || m_BeamMenu != BeamMenu::Root;
-        if (!event.key.repeat) {
-            const SDL_Scancode key = event.key.keysym.scancode;
-            if (key == SDL_SCANCODE_ESCAPE) {
-                if (m_BeamMenu != BeamMenu::Root) {
-                    m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
-                    beamRenderBar(true);
-                } else {
-                    m_BeamCompactHidden = true; m_BeamBarHover = -1; beamRenderBar(true);
-                }
-                m_BeamOverlayInput.remember(event);
-                return true;
-            }
-            if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE) {
-                if (m_BeamBarHover >= 0 && m_BeamBarHover < m_BeamBarButtons.size()) beamBarActivate(m_BeamBarHover);
-                return true;
-            }
-            if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT || key == SDL_SCANCODE_TAB ||
-                key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN) {
-                const int count = m_BeamBarButtons.size();
-                if (count > 0) {
-                    const int direction = key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_UP ||
-                        (key == SDL_SCANCODE_TAB && (event.key.keysym.mod & KMOD_SHIFT)) ? -1 : 1;
-                    int next = m_BeamBarHover < 0 ? (direction > 0 ? -1 : 0) : m_BeamBarHover;
-                    const int first = (m_BeamMenu != BeamMenu::Root) ? m_BeamCompactPrimaryCount : 0;
-                    const int last = (m_BeamMenu != BeamMenu::Root) ? count : m_BeamCompactPrimaryCount;
-                    if (last <= first) next = 0;
-                    else {
-                        for (int i = 0; i < count; ++i) {
-                            next = first + ((next - first + direction + (last - first)) % (last - first));
-                            if (m_BeamBarButtons[next].enabled && m_BeamBarButtons[next].rect.h > 0) break;
-                        }
-                    }
-                    m_BeamBarHover = next; m_BeamCompactLastActive = now; beamRenderBar();
-                }
-                return true;
-            }
+        if (m_BeamMenu == BeamMenu::Root && !inSurface(mouseX, mouseY)) return false;
+        const SDL_Scancode key = event.key.keysym.scancode;
+        if (key == SDL_SCANCODE_ESCAPE) {
+            m_BeamOverlayInput.remember(event);
+            if (m_BeamMenu != BeamMenu::Root) closePopup();
+            else { m_BeamCompactHidden = true; m_BeamBarHover = -1; beamRenderBar(true); }
+            return true;
         }
-        return inSurface(mouseX, mouseY);
+        if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE) {
+            m_BeamOverlayInput.remember(event);
+            if (m_BeamBarHover >= 0 && m_BeamBarHover < m_BeamBarButtons.size()) beamBarActivate(m_BeamBarHover);
+            return true;
+        }
+        if (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT || key == SDL_SCANCODE_TAB ||
+            key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN) {
+            m_BeamOverlayInput.remember(event);
+            const int count = m_BeamBarButtons.size();
+            if (count > 0) {
+                const int direction = key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_UP ||
+                    (key == SDL_SCANCODE_TAB && (event.key.keysym.mod & KMOD_SHIFT)) ? -1 : 1;
+                int next = m_BeamBarHover < 0 ? (direction > 0 ? -1 : 0) : m_BeamBarHover;
+                const int first = (m_BeamMenu != BeamMenu::Root) ? m_BeamCompactPrimaryCount : 0;
+                const int last = (m_BeamMenu != BeamMenu::Root) ? count : m_BeamCompactPrimaryCount;
+                if (last <= first) next = 0;
+                else {
+                    for (int i = 0; i < count; ++i) {
+                        next = first + ((next - first + direction + (last - first)) % (last - first));
+                        if (m_BeamBarButtons[next].enabled && m_BeamBarButtons[next].rect.h > 0) break;
+                    }
+                }
+                m_BeamBarHover = next; m_BeamCompactLastActive = now; beamRenderBar();
+            }
+            return true;
+        }
+        // Other keys go to the remote desktop unless a popup, like a menu, holds the keyboard.
+        if (m_BeamMenu == BeamMenu::Root) return false;
+        m_BeamOverlayInput.remember(event);
+        return true;
     }
     case SDL_TEXTINPUT:
         return m_BeamMenu != BeamMenu::Root;
     case SDL_WINDOWEVENT:
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-            m_BeamCompactPressed = false; m_BeamCompactMoved = false; SDL_CaptureMouse(SDL_FALSE);
             if (m_BeamMenu != BeamMenu::Root) {
                 m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
                 beamRenderBar(true);
@@ -2093,9 +2002,20 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
     return false;
 }
 
-void Session::beamPollCompact()
+bool Session::beamDisplayShortcut(const SDL_Event& event)
 {
-    // Auto-hide removed per user request; panel stays visible until manually hidden.
+    // F-key display shortcuts must stay in this window, rather than switching
+    // the legacy shared capture used by a different Moonlight connection.
+    if (m_BeamChannel.isEmpty() || event.type != SDL_KEYDOWN || event.key.repeat ||
+        !((event.key.keysym.scancode >= SDL_SCANCODE_F1 && event.key.keysym.scancode <= SDL_SCANCODE_F12) ||
+          event.key.keysym.scancode == SDL_SCANCODE_F13) ||
+        !(event.key.keysym.mod & KMOD_CTRL) || !(event.key.keysym.mod & KMOD_ALT) || !(event.key.keysym.mod & KMOD_SHIFT)) {
+        return false;
+    }
+    m_BeamOverlayInput.remember(event);
+    m_InputHandler->raiseAllKeys();
+    beamSwitchDisplay(event.key.keysym.scancode == SDL_SCANCODE_F13 ? 13 : event.key.keysym.scancode - SDL_SCANCODE_F1 + 1);
+    return true;
 }
 
 /** Opens the side panel of a submenu row the pointer rests on (desktop menu behaviour). */
@@ -2137,7 +2057,6 @@ void Session::beamBarActivate(int index)
         m_BeamBarShown = false;
         if (beamCompactMode()) {
             m_BeamCompactHidden = m_BeamLauncherHidden;
-            m_BeamCompactPositionReady = false;
             m_BeamCompactLastActive = SDL_GetTicks();
         }
         beamRenderBar(true); return;
@@ -2387,6 +2306,8 @@ void Session::beamPollPip()
 
 bool Session::beamBarHandleEvent(const SDL_Event& event)
 {
+    // The compact panel has its own handling; it shares only the display shortcuts.
+    if (beamCompactMode()) return beamDisplayShortcut(event) || beamCompactHandleEvent(event);
     // Dragging keeps all movement and its closing release in this window.
     if (m_BeamOverlayDrag.pressed && event.type == SDL_MOUSEMOTION) {
         m_BeamOverlayDrag.move(event.motion.x, event.motion.y, SDL_max(4, (int)(6 * beamUiScale())));
@@ -2425,17 +2346,7 @@ bool Session::beamBarHandleEvent(const SDL_Event& event)
     }
     // Handle complete gestures locally, including releases after the menu closed.
     if (m_BeamOverlayInput.consumeTail(event)) return true;
-    // F-key display shortcuts must stay in this window, rather than switching
-    // the legacy shared capture used by a different Moonlight connection.
-    if (!m_BeamChannel.isEmpty() && event.type == SDL_KEYDOWN && !event.key.repeat &&
-        ((event.key.keysym.scancode >= SDL_SCANCODE_F1 && event.key.keysym.scancode <= SDL_SCANCODE_F12) ||
-         event.key.keysym.scancode == SDL_SCANCODE_F13) &&
-        (event.key.keysym.mod & KMOD_CTRL) && (event.key.keysym.mod & KMOD_ALT) && (event.key.keysym.mod & KMOD_SHIFT)) {
-        m_BeamOverlayInput.remember(event);
-        m_InputHandler->raiseAllKeys();
-        beamSwitchDisplay(event.key.keysym.scancode == SDL_SCANCODE_F13 ? 13 : event.key.keysym.scancode - SDL_SCANCODE_F1 + 1);
-        return true;
-    }
+    if (beamDisplayShortcut(event)) return true;
     auto inBar = [this](int x, int y) {
         return x >= m_BeamBarRect.x && x < m_BeamBarRect.x + m_BeamBarRect.w &&
                y >= m_BeamBarRect.y && y < m_BeamBarRect.y + m_BeamBarRect.h;
@@ -4132,7 +4043,6 @@ void Session::exec()
         beamPollClipboard();
         beamPollPip();
         beamPollDrawing();
-        beamPollCompact();
         m_BeamDiagnostics.eventFinished(SDL_GetTicks());
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform

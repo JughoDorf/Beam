@@ -81,8 +81,6 @@ public:
         ActionDrawingOpacity = -32,
         ActionDrawingLifetime = -33,
         ActionOverlayMode = -34,
-        ActionCompactPin = -35,
-        ActionCompactAutoHide = -36,
         ActionOverlayMenu = -37,
     };
 
@@ -105,14 +103,13 @@ public:
 
     /** Optional horizontal panel. First primaryCount entries are icon buttons;
      * following entries are the popup rows for popupOwner (a primary index or -1).
-     * Rectangles returned in buttons/body/grip/pin are surface-relative; origin
+     * The panel is centred at the top edge, or at the bottom one when @p bottom is set.
+     * Rectangles returned in buttons/body are surface-relative; origin
      * is window-relative. Hidden popup rows have an empty rectangle. No native
      * window is created and the caller alone decides commands and interaction. */
     SDL_Surface* renderCompact(QVector<Button>& buttons, int primaryCount, int hoverIndex, int popupOwner,
-                              float scale, int windowWidth, int windowHeight, SDL_Point toolbarOrigin,
-                              int& scrollRow, SDL_Point& origin, SDL_Rect& body, SDL_Rect& grip, SDL_Rect& pin,
-                              float opacity = 1.0f, bool pinned = false);
-    static SDL_Point compactSize(float scale, int windowWidth, int windowHeight, int primaryCount);
+                              float scale, int windowWidth, int windowHeight, bool bottom,
+                              int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity = 1.0f);
 
     /** Whether a side panel with @p rows rows fits beside the menu in this window. */
     static bool sidePanelFits(float scale, int windowWidth, int windowHeight, SDL_Point button,

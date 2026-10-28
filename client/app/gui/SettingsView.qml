@@ -1918,39 +1918,21 @@ Item {
                     Rectangle {
                         id: compactPreview
                         objectName: "beamCompactPreview"
-                        readonly property real nx: StreamingPreferences.beamCompactX >= 0 ? StreamingPreferences.beamCompactX : StreamingPreferences.beamCompactCorner % 2
-                        readonly property real ny: StreamingPreferences.beamCompactY >= 0 ? StreamingPreferences.beamCompactY : Math.floor(StreamingPreferences.beamCompactCorner / 2)
                         width: Math.min(parent.width, 360); height: Math.round(width * 9 / 16)
                         radius: settingsStyle.smallRadius; color: settingsStyle.background
                         border.width: 1; border.color: settingsStyle.border
                         Rectangle {
+                            objectName: "beamCompactPreviewPanel"
                             width: Math.min(220, parent.width - 24); height: 32
-                            x: 12 + compactPreview.nx * Math.max(0, parent.width - width - 24)
-                            y: 12 + compactPreview.ny * Math.max(0, parent.height - height - 24)
+                            x: Math.round((parent.width - width) / 2)
+                            y: StreamingPreferences.beamCompactPosition === 1 ? parent.height - height - 12 : 12
                             opacity: StreamingPreferences.beamCompactOpacity / 100
                             radius: settingsStyle.smallRadius; color: settingsStyle.primary
                             BeamLabel { anchors.centerIn: parent; text: "BEAM  ·  " + qsTr("Сеанс"); color: settingsStyle.primaryText; font.pixelSize: 11; font.weight: Font.DemiBold }
                         }
                         Accessible.name: qsTr("Предпросмотр положения компактной панели")
                     }
-                    SettingsLabel { width: parent.width; text: qsTr("Начальное положение") }
-                    Flow {
-                        width: parent.width; spacing: 6
-                        Repeater {
-                            model: [qsTr("Левый верхний"), qsTr("Правый верхний"), qsTr("Левый нижний"), qsTr("Правый нижний")]
-                            BeamSettingsButton {
-                                objectName: "beamCompactCorner" + index
-                                text: modelData
-                                checked: StreamingPreferences.beamCompactCorner === index && StreamingPreferences.beamCompactX < 0 && StreamingPreferences.beamCompactY < 0
-                                onClicked: StreamingPreferences.beamCompactCorner = index
-                            }
-                        }
-                    }
-                    BeamSettingsButton {
-                        objectName: "beamCompactPositionReset"
-                        text: qsTr("Сбросить положение панели")
-                        onClicked: StreamingPreferences.resetBeamCompactPosition()
-                    }
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Панель всегда по центру окна — сверху или снизу, как выбрано выше в разделе «Оверлей». Перетаскивать её нельзя.") }
                 }
             }
             BeamSettingsGroup {
