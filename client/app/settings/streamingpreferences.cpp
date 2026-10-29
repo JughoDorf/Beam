@@ -1,6 +1,7 @@
 #include "streamingpreferences.h"
 #include "utils.h"
 #include "streaming/beamoverlaydrag.h"
+#include "streaming/beamcompactlayout.h"
 
 #include <QGuiApplication>
 #include <QScreen>
@@ -64,6 +65,9 @@
 #define SER_BEAMOVERLAYMODE "beamoverlay/mode"
 #define SER_BEAMCOMPACTPOSITION "beamoverlay/compactPosition"
 #define SER_BEAMCOMPACTOPACITY "beamoverlay/compactOpacity"
+#define SER_BEAMCOMPACTAUTOSIZE "beamoverlay/compactAutoSize"
+#define SER_BEAMCOMPACTSIZE "beamoverlay/compactSize"
+#define SER_BEAMCOMPACTMARGIN "beamoverlay/compactMargin"
 #define SER_BEAMDRAWINGCOLOR "beamdrawing/color"
 #define SER_BEAMDRAWINGWIDTH "beamdrawing/width"
 #define SER_BEAMDRAWINGTOOL "beamdrawing/tool"
@@ -315,8 +319,11 @@ void StreamingPreferences::reload()
     beamOverlaySize = qBound(50, settings.value(SER_BEAMOVERLAYSIZE, 100).toInt(), 200);
     beamOverlayMargin = qBound(0, settings.value(SER_BEAMOVERLAYMARGIN, 100).toInt(), 300);
     beamOverlayMode = qBound(0, settings.value(SER_BEAMOVERLAYMODE, 0).toInt(), 1);
-    beamCompactPosition = qBound(0, settings.value(SER_BEAMCOMPACTPOSITION, 0).toInt(), 1);
+    beamCompactPosition = qBound(0, settings.value(SER_BEAMCOMPACTPOSITION, 0).toInt(), 5);
     beamCompactOpacity = qBound(40, settings.value(SER_BEAMCOMPACTOPACITY, 90).toInt(), 100);
+    beamCompactAutoSize = settings.value(SER_BEAMCOMPACTAUTOSIZE, true).toBool();
+    beamCompactSize = qBound(50, settings.value(SER_BEAMCOMPACTSIZE, 100).toInt(), 200);
+    beamCompactMargin = qBound(0, settings.value(SER_BEAMCOMPACTMARGIN, 30).toInt(), 300);
     beamDrawingColor = qBound(0, settings.value(SER_BEAMDRAWINGCOLOR, 0xffca28).toInt(), 0xffffff);
     beamDrawingWidth = qBound(1, settings.value(SER_BEAMDRAWINGWIDTH, 4).toInt(), 12);
     beamDrawingTool = qBound(0, settings.value(SER_BEAMDRAWINGTOOL, 0).toInt(), 1);
@@ -563,8 +570,11 @@ void StreamingPreferences::save()
     settings.setValue(SER_BEAMOVERLAYSIZE, beamOverlaySize);
     settings.setValue(SER_BEAMOVERLAYMARGIN, beamOverlayMargin);
     settings.setValue(SER_BEAMOVERLAYMODE, qBound(0, beamOverlayMode, 1));
-    settings.setValue(SER_BEAMCOMPACTPOSITION, qBound(0, beamCompactPosition, 1));
+    settings.setValue(SER_BEAMCOMPACTPOSITION, qBound(0, beamCompactPosition, 5));
     settings.setValue(SER_BEAMCOMPACTOPACITY, qBound(40, beamCompactOpacity, 100));
+    settings.setValue(SER_BEAMCOMPACTAUTOSIZE, beamCompactAutoSize);
+    settings.setValue(SER_BEAMCOMPACTSIZE, qBound(50, beamCompactSize, 200));
+    settings.setValue(SER_BEAMCOMPACTMARGIN, qBound(0, beamCompactMargin, 300));
     settings.setValue(SER_BEAMDRAWINGCOLOR, qBound(0, beamDrawingColor, 0xffffff));
     settings.setValue(SER_BEAMDRAWINGWIDTH, qBound(1, beamDrawingWidth, 12));
     settings.setValue(SER_BEAMDRAWINGTOOL, qBound(0, beamDrawingTool, 1));
@@ -605,6 +615,13 @@ QRect StreamingPreferences::beamOverlayPreview(int width, int height) const
     const int size = BeamOverlayDrag::launcherSize(1.0f, width, height, beamOverlaySize);
     drag.anchor(width, height, size);
     return QRect(drag.position.x, drag.position.y, size, size);
+}
+
+QRect StreamingPreferences::beamCompactPreview(int width, int height) const
+{
+    const auto bar = BeamCompactLayout::configured(1.0f, width, height, 9, beamCompactPosition,
+                                                  beamCompactAutoSize, beamCompactSize, beamCompactMargin);
+    return QRect(bar.body.x, bar.body.y, bar.body.w, bar.body.h);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

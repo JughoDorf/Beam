@@ -480,18 +480,46 @@ int main(int argc, char** argv) {
     prefs->beamCompactPosition = 1; prefs->save(); prefs->beamCompactPosition = 0; prefs->reload();
     require(prefs->beamCompactPosition == 1, "compact panel position (bottom) persists");
     prefs->beamCompactPosition = 0;
-    // Compact panel: fixed at the top or bottom centre, so the page offers no corners or reset.
+    // Panel settings are independent of classic launcher settings and use the production geometry.
     prefs->setProperty("beamOverlayMode", 1); QTest::qWait(100);
     auto compactGroup = visualChild(window->contentItem(), "beamCompactGroup");
     auto compactPanel = visualChild(window->contentItem(), "beamCompactPreviewPanel");
     require(compactGroup && compactGroup->isVisible() && compactPanel, "compact panel settings show in compact mode");
-    require(!visualChild(window->contentItem(), "beamCompactCorner0") && !visualChild(window->contentItem(), "beamCompactPositionReset"),
-            "compact panel has no corner choice or position reset");
+    require(visualChild(window->contentItem(), "beamCompactAutoSizeCheck") && visualChild(window->contentItem(), "beamCompactReset"),
+            "panel has automatic sizing and reset controls");
+    require(!visualChild(window->contentItem(), "overlayButtonCheck")->isVisible(), "classic visibility checkbox does not disable the compact panel");
     auto compactPreview = compactPanel->parentItem();
     const auto centred = [&]() { return qAbs(compactPanel->x() * 2 + compactPanel->width() - compactPreview->width()) <= 1; };
     require(centred() && compactPanel->y() < compactPreview->height() / 2, "compact preview: top centre");
     prefs->setProperty("beamCompactPosition", 1); QTest::qWait(50);
     require(centred() && compactPanel->y() > compactPreview->height() / 2, "compact preview: bottom centre");
+    for (const QSize size : {QSize(900,600), QSize(640,480), QSize(480,360)}) {
+        window->resize(size); QTest::qWait(100);
+        auto content = qvariant_cast<QQuickItem*>(loader->property("item"));
+        checkHorizontalBounds(content, scroll);
+        QList<QQuickItem*> groups;
+        for (auto child : content->childItems()) if (child->isVisible()) groups.append(child);
+        for (int i = 1; i < groups.size(); ++i)
+            require(groups[i]->y()+1 >= groups[i-1]->y()+groups[i-1]->height(), "panel settings groups stay separate at every window size");
+        require(window->grabWindow().save(QString("compact-settings-%1.png").arg(size.width())), "compact settings screenshot saved");
+    }
+    const auto compactAutoHeight = compactPanel->height();
+    prefs->setProperty("beamCompactAutoSize", false);
+    prefs->setProperty("beamCompactSize", 200);
+    prefs->setProperty("beamCompactMargin", 80);
+    prefs->setProperty("beamCompactPosition", 5); QTest::qWait(50);
+    require(compactPanel->height() > compactAutoHeight, "manual panel size changes its production preview");
+    require(compactPanel->x() > compactPreview->width()/2 && compactPanel->y() > compactPreview->height()/2,
+            "bottom-right position uses the right corner");
+    prefs->save(); prefs->beamCompactPosition = 0; prefs->beamCompactAutoSize = true; prefs->beamCompactSize = 100; prefs->beamCompactMargin = 30;
+    prefs->reload();
+    require(prefs->beamCompactPosition == 5 && !prefs->beamCompactAutoSize && prefs->beamCompactSize == 200 && prefs->beamCompactMargin == 80,
+            "all panel geometry preferences survive reload");
+    require(prefs->beamOverlaySize == 100 && prefs->beamOverlayMargin == 100, "panel settings leave classic geometry intact");
+    require(QMetaObject::invokeMethod(window->findChild<QObject*>("beamCompactReset"), "clicked"), "panel defaults can be restored");
+    QTest::qWait(50);
+    require(prefs->beamCompactPosition == 0 && prefs->beamCompactAutoSize && prefs->beamCompactSize == 100 &&
+            prefs->beamCompactMargin == 30 && prefs->beamCompactOpacity == 90, "reset restores panel geometry and opacity");
     prefs->setProperty("beamCompactPosition", 0); prefs->setProperty("beamOverlayMode", 0); QTest::qWait(50);
     prefs->setBeamOverlayCorner(0);
     delete window;

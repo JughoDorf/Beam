@@ -118,6 +118,16 @@ SDL_Color OverlayManager::getOverlayColor(OverlayType type)
 void OverlayManager::setOverlayRenderer(IOverlayRenderer* renderer)
 {
     m_Renderer = renderer;
+    // The launcher can be painted before the first decoder exists. Attaching
+    // that decoder must deliver the queued pixels, without waiting for a click
+    // or hover to repaint them. Do not rasterize ready-made surfaces as text.
+    if (m_Renderer != nullptr) {
+        for (int i = 0; i < OverlayMax; ++i) {
+            if (m_Overlays[i].enabled && m_Overlays[i].surface != nullptr) {
+                m_Renderer->notifyOverlayUpdated(static_cast<OverlayType>(i));
+            }
+        }
+    }
 }
 
 void OverlayManager::setOverlaySurface(OverlayType type, SDL_Surface* surface)

@@ -71,6 +71,40 @@ int main()
         assert(top.body.y == 16 && bottom.body.y + bottom.body.h == 1080 - 16);
         assert(top.buttons.front().x == top.body.x + 6);
     }
+    int configuredLayouts = 0;
+    for (int width : {64, 200, 480, 1280, 1920, 3840})
+        for (int height : {64, 120, 360, 720, 1080, 2160})
+            for (float dpi : {1.0f, 1.5f, 2.0f, 3.0f})
+                for (int position = 0; position < 6; ++position)
+                    for (bool automatic : {false, true})
+                        for (int size : {50, 100, 200})
+                            for (int margin : {0, 30, 300}) {
+                                const auto panel = BeamCompactLayout::configured(dpi, width, height, 9, position, automatic, size, margin);
+                                assert(panel.buttons.size() == 9);
+                                assert(panel.body.x >= 0 && panel.body.y >= 0);
+                                assert(panel.body.x+panel.body.w <= width && panel.body.y+panel.body.h <= height);
+                                for (const auto& button : panel.buttons) {
+                                    assert(button.x >= panel.body.x && button.y >= panel.body.y);
+                                    assert(button.x+button.w <= panel.body.x+panel.body.w);
+                                    assert(button.y+button.h <= panel.body.y+panel.body.h);
+                                }
+                                if (position < 2) assert(std::abs(2*panel.body.x+panel.body.w-width) <= 1);
+                                const bool bottom = position == 1 || position >= 4;
+                                assert(bottom ? 2*panel.body.y+panel.body.h >= height : 2*panel.body.y+panel.body.h <= height);
+                                ++configuredLayouts;
+                            }
+    const auto small = BeamCompactLayout::configured(1, 800, 600, 9, 0, true, 100, 30);
+    const auto large = BeamCompactLayout::configured(1, 1920, 1080, 9, 0, true, 100, 30);
+    assert(small.body.h < large.body.h);
+    for (int width : {20, 100, 260, 520}) {
+        const int inset = BeamCompactLayout::sliderInset(width);
+        assert(BeamCompactLayout::sliderValue(10+inset, 10, width) == 0);
+        assert(BeamCompactLayout::sliderValue(10+width-inset, 10, width) == 100);
+        assert(BeamCompactLayout::sliderValue(10+width/2, 10, width) == 50);
+        assert(BeamCompactLayout::sliderValue(-1000, 10, width) == 0);
+        assert(BeamCompactLayout::sliderValue(10000, 10, width) == 100);
+    }
+    std::printf("PASS: %d configurable panel layouts and volume slider bounds\n", configuredLayouts);
     // Invalid input yields no panel rather than an out-of-window one.
     assert(BeamCompactLayout::toolbar(1.0f, 63, 720, 4, 0, 0).buttons.empty());
     assert(BeamCompactLayout::toolbar(1.0f, 1280, 720, 0, 0, 0).buttons.empty());

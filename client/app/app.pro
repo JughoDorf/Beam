@@ -262,6 +262,7 @@ HEADERS += \
     streaming/beamoverlayinput.h \
     streaming/beamoverlaydrag.h \
     streaming/beamcompactlayout.h \
+    streaming/audio/beamaudiogain.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \

@@ -6,7 +6,7 @@
 
 /** Pixel geometry for the optional in-session icon panel. No OS window or
  * session command is created here. All rectangles stay within the video window.
- * The panel is not movable: it is centred at the top or the bottom edge. */
+ * The panel anchors to a selected edge/corner and adapts to the window. */
 namespace BeamCompactLayout {
 struct Rect {
     int x = 0, y = 0, w = 0, h = 0;
@@ -54,6 +54,37 @@ inline Toolbar anchored(float requestedScale, int windowWidth, int windowHeight,
     const int margin = std::min(std::max(12, px(16*probe.scale)), (windowHeight-probe.body.h)/2);
     return toolbar(requestedScale, windowWidth, windowHeight, count, (windowWidth-probe.body.w)/2,
                    bottom ? windowHeight-probe.body.h-margin : margin);
+}
+
+/** Keep legacy positions 0/1 (top/bottom centre). New positions are top-left,
+ * top-right, bottom-left and bottom-right. Margin is a percentage of bar height.
+ * Auto size uses logical window dimensions; manual size still fits the window. */
+inline Toolbar configured(float dpi, int width, int height, int count, int position,
+                          bool automatic, int sizePercent, int marginPercent)
+{
+    if (!std::isfinite(dpi) || dpi <= 0) return {};
+    const float factor = automatic ? std::clamp(std::min(width, height) / dpi / 900.0f, .8f, 1.25f)
+                                   : std::clamp(sizePercent, 50, 200) / 100.0f;
+    const auto probe = toolbar(dpi * factor, width, height, count, 0, 0);
+    if (probe.buttons.empty()) return probe;
+    const int gap = px(probe.body.h * std::clamp(marginPercent, 0, 300) / 100.0f);
+    const int gapX = std::min(gap, (width - probe.body.w) / 2);
+    const int gapY = std::min(gap, (height - probe.body.h) / 2);
+    position = std::clamp(position, 0, 5);
+    const bool bottom = position == 1 || position >= 4;
+    const bool left = position == 2 || position == 4;
+    const bool right = position == 3 || position == 5;
+    return toolbar(probe.scale, width, height, count,
+                   left ? gapX : right ? width - probe.body.w - gapX : (width - probe.body.w) / 2,
+                   bottom ? height - probe.body.h - gapY : gapY);
+}
+
+// Slider painting and pointer input share the same inset, in row coordinates.
+inline int sliderInset(int width) { return std::max(1, width / 14); }
+inline int sliderValue(int x, int left, int width)
+{
+    const int inset = sliderInset(width);
+    return std::clamp(px(100.0f * (x - left - inset) / std::max(1, width - 2*inset)), 0, 100);
 }
 
 /** The popup uses the larger vertical side of the panel and clamps horizontally

@@ -179,6 +179,9 @@ public:
     Q_PROPERTY(int beamOverlayMode MEMBER beamOverlayMode NOTIFY beamOverlayModeChanged)
     Q_PROPERTY(int beamCompactPosition MEMBER beamCompactPosition NOTIFY beamCompactPositionChanged)
     Q_PROPERTY(int beamCompactOpacity MEMBER beamCompactOpacity NOTIFY beamCompactOpacityChanged)
+    Q_PROPERTY(bool beamCompactAutoSize MEMBER beamCompactAutoSize NOTIFY beamCompactAutoSizeChanged)
+    Q_PROPERTY(int beamCompactSize MEMBER beamCompactSize NOTIFY beamCompactSizeChanged)
+    Q_PROPERTY(int beamCompactMargin MEMBER beamCompactMargin NOTIFY beamCompactMarginChanged)
     Q_PROPERTY(int beamDrawingColor MEMBER beamDrawingColor NOTIFY beamDrawingColorChanged)
     Q_PROPERTY(int beamDrawingWidth MEMBER beamDrawingWidth NOTIFY beamDrawingWidthChanged)
     Q_PROPERTY(int beamDrawingTool MEMBER beamDrawingTool NOTIFY beamDrawingToolChanged)
@@ -241,8 +244,11 @@ public:
     int beamOverlaySize;    ///< Beam button size, percent of the window-adaptive size (50..200).
     int beamOverlayMargin;  ///< Gap to the window edges, percent of the button size (0..300).
     int beamOverlayMode = 0; // 0: classic button, 1: compact panel.
-    int beamCompactPosition = 0; // 0: top-center, 1: bottom-center; the panel is not movable.
+    int beamCompactPosition = 0; // 0/1: top/bottom centre; 2..5: corners.
     int beamCompactOpacity = 90; // Percent.
+    bool beamCompactAutoSize = true;
+    int beamCompactSize = 100; // Manual size, percent of the DPI-scaled bar.
+    int beamCompactMargin = 30; // Percent of panel height.
     int beamDrawingColor = 0xffca28; ///< RGB, without an alpha byte.
     int beamDrawingWidth = 4; ///< Pen/eraser width, 1..12 pixels.
     int beamDrawingTool = 0; ///< 0 pen, 1 eraser.
@@ -256,6 +262,7 @@ public:
     void setBeamOverlayCorner(int corner);
     /** Beam button rectangle in a width x height window at 1x scale, for the settings preview. */
     Q_INVOKABLE QRect beamOverlayPreview(int width, int height) const;
+    Q_INVOKABLE QRect beamCompactPreview(int width, int height) const;
     bool beamStretch;
     bool beamPip;
     bool beamStartAudio;
@@ -321,6 +328,9 @@ signals:
     void beamOverlayModeChanged();
     void beamCompactPositionChanged();
     void beamCompactOpacityChanged();
+    void beamCompactAutoSizeChanged();
+    void beamCompactSizeChanged();
+    void beamCompactMarginChanged();
     void beamDrawingColorChanged();
     void beamDrawingWidthChanged();
     void beamDrawingToolChanged();

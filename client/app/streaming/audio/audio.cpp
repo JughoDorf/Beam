@@ -1,4 +1,5 @@
 #include "../session.h"
+#include "beamaudiogain.h"
 #include "renderers/renderer.h"
 
 #ifdef HAVE_SLAUDIO
@@ -217,6 +218,14 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
         if (samplesDecoded > 0) {
             SDL_assert(desiredBufferSize >= frameSize * samplesDecoded);
             desiredBufferSize = frameSize * samplesDecoded;
+            const int volume = s_ActiveSession->m_BeamAudioVolume.load(std::memory_order_relaxed);
+            if (s_ActiveSession->m_AudioRenderer->getAudioBufferFormat() == IAudioRenderer::AudioFormat::Float32NE) {
+                BeamAudioGain::apply(static_cast<float*>(buffer), samplesDecoded, s_ActiveSession->m_ActiveAudioConfig.channelCount,
+                                     s_ActiveSession->m_BeamAudioGain, volume);
+            } else {
+                BeamAudioGain::apply(static_cast<short*>(buffer), samplesDecoded, s_ActiveSession->m_ActiveAudioConfig.channelCount,
+                                     s_ActiveSession->m_BeamAudioGain, volume);
+            }
         }
         else {
             desiredBufferSize = 0;

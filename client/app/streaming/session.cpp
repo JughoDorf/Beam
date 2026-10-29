@@ -1,5 +1,6 @@
 #include "session.h"
 #include "beamdecodercachestore.h"
+#include "beamcompactlayout.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "backend/richpresencemanager.h"
@@ -1413,10 +1414,23 @@ void Session::beamToggleBar()
         if (m_BeamCompactHidden) {
             m_BeamCompactHidden = false;
             m_BeamCompactLastActive = SDL_GetTicks();
+            // Relative game input hides/locks the local pointer. Release it
+            // while the panel is open, just as the classic menu does.
+            if (SDL_GetRelativeMouseMode()) {
+                m_InputHandler->raiseAllInputs();
+                m_InputHandler->setCaptureActive(false);
+                m_BeamCompactRestoreCapture = true;
+            }
+            SDL_ShowCursor(SDL_ENABLE);
         } else {
             m_BeamCompactHidden = true;
             m_BeamMenu = BeamMenu::Root;
             m_BeamBarHover = -1;
+            if (m_BeamCompactRestoreCapture) {
+                if (!m_BeamViewOnly && !m_BeamDrawingActive && (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS))
+                    m_InputHandler->setCaptureActive(true);
+                m_BeamCompactRestoreCapture = false;
+            }
         }
         beamRenderBar(true);
         return;
@@ -1433,6 +1447,7 @@ void Session::beamShowBar(bool pinned)
 {
     Q_UNUSED(pinned);
     if (beamCompactMode()) {
+        if (m_BeamCompactHidden) { beamToggleBar(); beamRefreshCurrentDisplay(); return; }
         m_BeamCompactHidden = false;
         m_BeamCompactLastActive = SDL_GetTicks();
         beamRenderBar(true);
@@ -1483,6 +1498,14 @@ QVector<BeamBar::Button> Session::beamSubmenuRows()
         return b;
     };
     QVector<BeamBar::Button> sub;
+    if (m_BeamMenu == BeamMenu::Audio) {
+        sub.append(make(BeamBar::ActionVolume, QString("Громкость: %1%").arg(m_BeamAudioVolume.load()), BeamBar::IconSound));
+        sub.last().sliderValue = m_BeamAudioVolume.load();
+        sub.last().enabled = !m_BeamAuxiliaryWindow;
+        sub.append(make(BeamBar::ActionAudio, m_BeamAudioMuted.load() ? "Включить звук" : "Выключить звук",
+                        m_BeamAudioMuted.load() ? BeamBar::IconSoundOff : BeamBar::IconSound));
+        sub.last().enabled = !m_BeamAuxiliaryWindow;
+    }
     if (m_BeamMenu == BeamMenu::Diagnostics) {
         sub.append(make(BeamBar::ActionStats, "Статистика на экране", BeamBar::IconStats));
         sub.last().active = m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug);
@@ -1719,6 +1742,8 @@ bool Session::beamCompactMode() const
 void Session::beamRenderCompact(bool force)
 {
     if (m_BeamCompactHidden) {
+        m_BeamVolumeDragging = false;
+        m_BeamCompactCloseAt = 0;
         m_BeamCompactSignature.clear();
         m_BeamBarRect = {};
         m_BeamBarButtons.clear();
@@ -1761,6 +1786,7 @@ void Session::beamRenderCompact(bool force)
         const bool muted = m_BeamAudioMuted.load();
         primary.append(make(BeamBar::ActionAudio, muted ? "Звук [выкл]" : "Звук [вкл]",
                             muted ? BeamBar::IconSoundOff : BeamBar::IconSound));
+        primary.last().active = !muted && m_BeamAudioVolume.load() > 0;
     }
     primary.append(make(BeamBar::ActionToggleMode, control ? "Только просмотр" : "Только просмотр · право пользователя",
                         m_BeamViewOnly ? BeamBar::IconViewOnly : BeamBar::IconControl));
@@ -1779,6 +1805,7 @@ void Session::beamRenderCompact(bool force)
 
     auto menuForAction = [](int action) {
         switch (action) {
+        case BeamBar::ActionAudio: return BeamMenu::Audio;
         case BeamBar::ActionDisplaysMenu: return BeamMenu::Displays;
         case BeamBar::ActionPipMenu: return BeamMenu::Pip;
         case BeamBar::ActionDiagnosticsMenu: return BeamMenu::Diagnostics;
@@ -1806,10 +1833,11 @@ void Session::beamRenderCompact(bool force)
     {
         QDataStream out(&signature, QIODevice::WriteOnly);
         out << windowWidth << windowHeight << fullscreen << scale << m_BeamBarHover << owner << m_BeamBarScrollRow
-            << m_Preferences->beamCompactOpacity << m_Preferences->beamCompactPosition;
+            << m_Preferences->beamCompactOpacity << m_Preferences->beamCompactPosition
+            << m_Preferences->beamCompactAutoSize << m_Preferences->beamCompactSize << m_Preferences->beamCompactMargin;
         for (const auto& b : buttons)
             out << b.action << b.targetAppId << b.label << b.shortcut << b.icon << b.active << b.enabled
-                << b.submenu << b.danger << b.separator << b.panel;
+                << b.submenu << b.danger << b.separator << b.panel << b.sliderValue;
     }
     if (!force && signature == m_BeamCompactSignature && m_BeamBar != nullptr &&
         m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar)) return;
@@ -1820,7 +1848,8 @@ void Session::beamRenderCompact(bool force)
     if (m_BeamBar == nullptr) m_BeamBar = new BeamBar();
     SDL_Surface* surface = m_BeamBar->renderCompact(buttons, primary.size(), m_BeamBarHover, owner,
         scale, windowWidth, windowHeight, m_Preferences->beamCompactPosition == 1, scroll, origin, body,
-        m_Preferences->beamCompactOpacity / 100.0f);
+        m_Preferences->beamCompactOpacity / 100.0f, m_Preferences->beamCompactPosition,
+        m_Preferences->beamCompactAutoSize, m_Preferences->beamCompactSize, m_Preferences->beamCompactMargin);
     if (surface == nullptr) return;
     m_BeamCompactSignature = signature;
     m_BeamBarScrollRow = scroll;
@@ -1832,18 +1861,41 @@ void Session::beamRenderCompact(bool force)
     m_OverlayManager.setOverlaySurface(Overlay::OverlayBeamBar, surface);
 }
 
+void Session::beamSetVolume(int percent)
+{
+    if (m_BeamAuxiliaryWindow) return;
+    percent = SDL_clamp(percent, 0, 100);
+    if (m_BeamAudioVolume.load(std::memory_order_relaxed) == percent &&
+        m_BeamAudioMuted.load(std::memory_order_relaxed) == (percent == 0)) return;
+    m_BeamAudioVolume.store(percent, std::memory_order_relaxed);
+    m_BeamAudioMuted.store(percent == 0, std::memory_order_relaxed);
+    beamRenderBar();
+}
+
+void Session::beamPollCompact()
+{
+    if (m_BeamCompactCloseAt && SDL_TICKS_PASSED(SDL_GetTicks(), m_BeamCompactCloseAt)) {
+        m_BeamCompactCloseAt = 0;
+        if (beamCompactMode() && !m_BeamCompactHidden && !m_BeamVolumeDragging) {
+            m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
+            beamRenderBar();
+        }
+    }
+}
+
 bool Session::beamCompactHandleEvent(const SDL_Event& event)
 {
     if (!beamCompactMode()) return false;
     const Uint32 now = SDL_GetTicks();
     // A hidden panel takes no input; only Ctrl+Alt+Shift+B (or the menu) brings it back.
-    if (m_BeamCompactHidden) return false;
+    if (m_BeamCompactHidden) return m_BeamOverlayInput.consumeTail(event);
     auto inRect = [](const SDL_Rect& r, int x, int y) {
         return r.w > 0 && r.h > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     };
     auto inSurface = [&](int x, int y) { return inRect(m_BeamBarRect, x, y); };
     auto menuForAction = [](int action) {
         switch (action) {
+        case BeamBar::ActionAudio: return BeamMenu::Audio;
         case BeamBar::ActionDisplaysMenu: return BeamMenu::Displays;
         case BeamBar::ActionPipMenu: return BeamMenu::Pip;
         case BeamBar::ActionDiagnosticsMenu: return BeamMenu::Diagnostics;
@@ -1859,9 +1911,19 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
     // A press on the panel or its popup runs the button under it; the panel itself never moves.
     auto press = [&](int x, int y) {
         if (inSurface(x, y)) {
+            m_BeamCompactCloseAt = 0;
             m_BeamOverlayInput.remember(event);
             m_BeamCompactLastActive = now;
             const int hit = BeamBar::hitTest(m_BeamBarButtons, x - m_BeamBarRect.x, y - m_BeamBarRect.y);
+            if (hit >= 0 && m_BeamBarButtons[hit].action == BeamBar::ActionVolume && m_BeamBarButtons[hit].enabled) {
+                const auto& r = m_BeamBarButtons[hit].rect;
+                m_BeamVolumeRect = {m_BeamBarRect.x+r.x, m_BeamBarRect.y+r.y, r.w, r.h};
+                m_BeamVolumeDragging = true;
+                m_BeamVolumeTouch = event.type == SDL_FINGERDOWN;
+                m_BeamVolumeFinger = m_BeamVolumeTouch ? event.tfinger.fingerId : 0;
+                beamSetVolume(BeamCompactLayout::sliderValue(x, m_BeamVolumeRect.x, m_BeamVolumeRect.w));
+                return true;
+            }
             if (hit >= 0 && hit < m_BeamCompactPrimaryCount && m_BeamBarButtons[hit].submenu) {
                 if (!m_BeamBarButtons[hit].enabled) return true;
                 const BeamMenu target = menuForAction(m_BeamBarButtons[hit].action);
@@ -1879,20 +1941,58 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
             closePopup();
             return true;
         }
+        if (m_BeamCompactRestoreCapture) {
+            m_BeamOverlayInput.remember(event);
+            beamToggleBar(); // Click back into the game without forwarding this UI gesture.
+            return true;
+        }
         return false;
     };
+    // Keep a slider drag local even outside the popup; its release must not
+    // reach the remote desktop. No renderer/device is reopened for a gain change.
+    if (m_BeamVolumeDragging) {
+        if (!m_BeamVolumeTouch && event.type == SDL_MOUSEMOTION) {
+            beamSetVolume(BeamCompactLayout::sliderValue(event.motion.x, m_BeamVolumeRect.x, m_BeamVolumeRect.w));
+            return true;
+        }
+        if (m_BeamVolumeTouch && event.type == SDL_FINGERMOTION && event.tfinger.fingerId == m_BeamVolumeFinger) {
+            int width, height; SDL_GetWindowSize(m_Window, &width, &height);
+            beamSetVolume(BeamCompactLayout::sliderValue(int(event.tfinger.x*width), m_BeamVolumeRect.x, m_BeamVolumeRect.w));
+            return true;
+        }
+        if ((!m_BeamVolumeTouch && event.type == SDL_MOUSEBUTTONUP && event.button.button == SDL_BUTTON_LEFT) ||
+            (m_BeamVolumeTouch && event.type == SDL_FINGERUP && event.tfinger.fingerId == m_BeamVolumeFinger)) {
+            m_BeamVolumeDragging = false;
+            int x = m_BeamVolumeTouch ? 0 : event.button.x;
+            int y = m_BeamVolumeTouch ? 0 : event.button.y;
+            if (m_BeamVolumeTouch) {
+                int width, height; SDL_GetWindowSize(m_Window, &width, &height);
+                x = int(event.tfinger.x*width); y = int(event.tfinger.y*height);
+            }
+            if (!inSurface(x, y)) {
+                m_BeamCompactHovered = false;
+                m_BeamCompactCloseAt = now+300;
+            }
+        }
+    }
     if (m_BeamOverlayInput.consumeTail(event)) return true;
     switch (event.type) {
     case SDL_MOUSEMOTION:
     {
         if (event.motion.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode()) return false;
         if (inSurface(event.motion.x, event.motion.y)) {
+            m_BeamCompactCloseAt = 0;
             m_BeamCompactHovered = true; m_BeamCompactLastActive = now;
             const int hover = BeamBar::hitTest(m_BeamBarButtons, event.motion.x - m_BeamBarRect.x,
                                                event.motion.y - m_BeamBarRect.y);
             // Only a change of the hovered button redraws; skipping one would leave a stale highlight.
             if (hover != m_BeamBarHover) {
                 m_BeamBarHover = hover;
+                if (hover >= 0 && hover < m_BeamCompactPrimaryCount && m_BeamBarButtons[hover].enabled &&
+                    (m_BeamBarButtons[hover].submenu || m_BeamBarButtons[hover].action == BeamBar::ActionAudio)) {
+                    m_BeamMenu = menuForAction(m_BeamBarButtons[hover].action);
+                    m_BeamBarScrollRow = 0;
+                }
                 beamRenderBar();
             }
             SDL_ShowCursor(SDL_ENABLE);
@@ -1900,6 +2000,7 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         }
         if (m_BeamCompactHovered) {
             m_BeamCompactHovered = false; m_BeamCompactLastActive = now;
+            if (m_BeamMenu != BeamMenu::Root) m_BeamCompactCloseAt = now + 300;
             if (m_BeamBarHover != -1) { m_BeamBarHover = -1; beamRenderBar(); }
         }
         return false;
@@ -1926,6 +2027,10 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
             SDL_GetMouseState(&mouseX, &mouseY);
             if (inSurface(mouseX, mouseY)) {
                 const int direction = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1 : 1;
+                if (m_BeamMenu == BeamMenu::Audio) {
+                    beamSetVolume(m_BeamAudioVolume.load() + 5*event.wheel.y*direction);
+                    return true;
+                }
                 m_BeamBarScrollRow = SDL_max(0, m_BeamBarScrollRow - event.wheel.y * direction);
                 m_BeamBarHover = -1; m_BeamCompactLastActive = now; beamRenderBar(); return true;
             }
@@ -1942,10 +2047,17 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         if ((event.key.keysym.mod & KMOD_CTRL) && (event.key.keysym.mod & KMOD_ALT) &&
             (event.key.keysym.mod & KMOD_SHIFT)) return false;
         const SDL_Scancode key = event.key.keysym.scancode;
+        m_BeamCompactCloseAt = 0;
+        if (m_BeamMenu == BeamMenu::Audio && (key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_RIGHT ||
+                                             key == SDL_SCANCODE_UP || key == SDL_SCANCODE_DOWN)) {
+            m_BeamOverlayInput.remember(event);
+            beamSetVolume(m_BeamAudioVolume.load() + ((key == SDL_SCANCODE_LEFT || key == SDL_SCANCODE_DOWN) ? -5 : 5));
+            return true;
+        }
         if (key == SDL_SCANCODE_ESCAPE) {
             m_BeamOverlayInput.remember(event);
             if (m_BeamMenu != BeamMenu::Root) closePopup();
-            else { m_BeamCompactHidden = true; m_BeamBarHover = -1; beamRenderBar(true); }
+            else beamToggleBar();
             return true;
         }
         if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_SPACE) {
@@ -1983,6 +2095,8 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         return m_BeamMenu != BeamMenu::Root;
     case SDL_WINDOWEVENT:
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            m_BeamVolumeDragging = false;
+            m_BeamCompactCloseAt = 0;
             if (m_BeamMenu != BeamMenu::Root) {
                 m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
                 beamRenderBar(true);
@@ -2043,14 +2157,18 @@ void Session::beamBarActivate(int index)
     case BeamBar::ActionOverlayMenu: m_BeamMenu = BeamMenu::Overlay; break;
     case BeamBar::ActionOverlayMode:
     {
+        if (beamCompactMode() && !m_BeamCompactHidden) beamToggleBar();
         m_Preferences->beamOverlayMode = m_Preferences->beamOverlayMode == 1 ? 0 : 1;
         QSettings().setValue("beamoverlay/mode", m_Preferences->beamOverlayMode);
         m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
         m_BeamBarShown = false;
+        m_BeamVolumeDragging = false; m_BeamCompactCloseAt = 0;
         if (beamCompactMode()) {
             // Chosen from the open menu: show the panel now; the shortcut puts it away.
             m_BeamCompactHidden = false;
             m_BeamCompactLastActive = SDL_GetTicks();
+            m_BeamCompactRestoreCapture = m_BeamBarRestoreCapture;
+            m_BeamBarRestoreCapture = false;
         }
         beamRenderBar(true); return;
     }
@@ -2121,14 +2239,17 @@ void Session::beamBarActivate(int index)
             !m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug));
         beamRenderBar(); return;
     case BeamBar::ActionAudio:
-        if (!m_BeamAuxiliaryWindow) m_BeamAudioMuted.store(!m_BeamAudioMuted.load());
+        if (!m_BeamAuxiliaryWindow) {
+            if (m_BeamAudioMuted.load() && m_BeamAudioVolume.load() == 0) m_BeamAudioVolume.store(100);
+            m_BeamAudioMuted.store(!m_BeamAudioMuted.load());
+        }
         beamRenderBar(); return;
+    case BeamBar::ActionVolume: return; // Slider input is handled locally, never as a display/app ID.
     case BeamBar::ActionFullscreen:
         beamHideBar(); toggleFullscreen(); return;
     case BeamBar::ActionHide:
         if (beamCompactMode()) {
-            m_BeamCompactHidden = true; m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1;
-            beamRenderBar(true); return;
+            beamToggleBar(); return;
         }
         m_BeamLauncherHidden = !m_BeamLauncherHidden;
         beamHideBar(); return;
@@ -4036,6 +4157,7 @@ void Session::exec()
         beamPollClipboard();
         beamPollPip();
         beamPollDrawing();
+        beamPollCompact();
         m_BeamDiagnostics.eventFinished(SDL_GetTicks());
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
@@ -4047,7 +4169,8 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, m_BeamClipboard.waitMs(SDL_GetTicks(), m_BeamPip || !m_BeamPipToken.isEmpty() ? 16 : 1000))) {
+        if (!SDL_WaitEventTimeout(&event, m_BeamClipboard.waitMs(SDL_GetTicks(), m_BeamPip || !m_BeamPipToken.isEmpty() ? 16 :
+                                                               m_BeamCompactCloseAt ? 50 : 1000))) {
             presence.runCallbacks();
             continue;
         }
@@ -4225,7 +4348,7 @@ void Session::exec()
             // Capture the mouse on SDL_WINDOWEVENT_ENTER if needed
             // (Beam: never in view-only mode, the mouse stays with the local desktop)
             if (needsFirstEnterCapture && event.window.event == SDL_WINDOWEVENT_ENTER) {
-                if (!m_BeamViewOnly && !m_BeamBarShown) {
+                if (!m_BeamViewOnly && !m_BeamBarShown && (!beamCompactMode() || m_BeamCompactHidden)) {
                     m_InputHandler->setCaptureActive(true);
                 }
                 needsFirstEnterCapture = false;
@@ -4458,7 +4581,7 @@ void Session::exec()
                 // or mouse hiding state to the new window. By capturing after the decoder
                 // is set up, this ensures the window re-creation is already done.
                 if (needsPostDecoderCreationCapture) {
-                    if (!m_BeamViewOnly && !m_BeamBarShown) {
+                    if (!m_BeamViewOnly && !m_BeamBarShown && (!beamCompactMode() || m_BeamCompactHidden)) {
                         m_InputHandler->setCaptureActive(true);
                     }
                     needsPostDecoderCreationCapture = false;

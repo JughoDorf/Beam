@@ -42,6 +42,7 @@ public:
         bool danger = false;    // red, e.g. Disconnect
         bool separator = false; // thin line above this row
         int panel = 0;          // 0: menu, 1: side panel of the open row
+        int sliderValue = -1;   // 0..100: a volume slider instead of a command row.
         SDL_Rect rect = {};     // filled by renderMenu(), relative to the surface
     };
 
@@ -82,6 +83,7 @@ public:
         ActionDrawingLifetime = -33,
         ActionOverlayMode = -34,
         ActionOverlayMenu = -37,
+        ActionVolume = -38,
     };
 
     BeamBar();
@@ -103,13 +105,15 @@ public:
 
     /** Optional horizontal panel. First primaryCount entries are icon buttons;
      * following entries are the popup rows for popupOwner (a primary index or -1).
-     * The panel is centred at the top edge, or at the bottom one when @p bottom is set.
+     * Legacy callers use top/bottom centre. A nonnegative position selects the
+     * configured anchor with independent automatic/manual sizing and margin.
      * Rectangles returned in buttons/body are surface-relative; origin
      * is window-relative. Hidden popup rows have an empty rectangle. No native
      * window is created and the caller alone decides commands and interaction. */
     SDL_Surface* renderCompact(QVector<Button>& buttons, int primaryCount, int hoverIndex, int popupOwner,
                               float scale, int windowWidth, int windowHeight, bool bottom,
-                              int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity = 1.0f);
+                              int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity = 1.0f,
+                              int position = -1, bool automatic = false, int sizePercent = 100, int marginPercent = 30);
 
     /** Whether a side panel with @p rows rows fits beside the menu in this window. */
     static bool sidePanelFits(float scale, int windowWidth, int windowHeight, SDL_Point button,

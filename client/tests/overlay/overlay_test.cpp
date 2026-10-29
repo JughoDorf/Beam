@@ -65,6 +65,36 @@ int main(int argc, char** argv)
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
     BeamBar bar;
+    for (const auto size : {QSize(480,360), QSize(900,600), QSize(1920,1080)}) {
+        for (int position = 0; position < 6; ++position) {
+            QVector<BeamBar::Button> buttons;
+            for (int i = 0; i < 9; ++i) {
+                BeamBar::Button button; button.label = "Beam"; button.icon = BeamBar::IconScreens;
+                buttons.append(button);
+            }
+            buttons[3].label = "Звук"; buttons[3].icon = BeamBar::IconSound;
+            BeamBar::Button slider; slider.action = BeamBar::ActionVolume; slider.label = "Громкость: 50%"; slider.sliderValue = 50;
+            buttons.append(slider);
+            BeamBar::Button mute; mute.label = "Выключить звук"; mute.icon = BeamBar::IconSoundOff;
+            buttons.append(mute);
+            int scroll = 0; SDL_Point origin{}; SDL_Rect body{};
+            auto* panel = bar.renderCompact(buttons, 9, 9, 3, 1.5f, size.width(), size.height(), false, scroll, origin, body,
+                                             .9f, position, true, 100, 30);
+            require(panel && buttons[9].rect.h > 0 && buttons[10].rect.h > 0, "volume slider and mute fit beside compact panel");
+            for (int i = 0; i < buttons.size(); ++i) {
+                const auto& r = buttons[i].rect;
+                require(origin.x+r.x >= 0 && origin.y+r.y >= 0 && origin.x+r.x+r.w <= size.width() && origin.y+r.y+r.h <= size.height(),
+                        "compact controls stay inside the session window at every position");
+                for (int j = i+1; j < buttons.size(); ++j) require(!overlaps(r, buttons[j].rect), "volume controls do not overlap other actions");
+                require(BeamBar::hitTest(buttons, r.x+r.w/2, r.y+r.h/2) == i, "compact controls hit-test at their rendered location");
+            }
+            if (size.width() == 900 && position == 1) {
+                const QImage image((const uchar*)panel->pixels, panel->w, panel->h, panel->pitch, QImage::Format_ARGB32);
+                require(image.save("compact-volume.png"), "volume panel screenshot saved");
+            }
+            SDL_FreeSurface(panel);
+        }
+    }
     int layouts = 0, sideLayouts = 0;
     for (const auto size : {QSize(1280, 800), QSize(900, 600), QSize(640, 480), QSize(320, 220)}) {
         for (float scale : {1.0f, 1.5f, 2.0f, 3.0f}) {

@@ -303,6 +303,8 @@ private:
     bool m_AudioDisabled;
     bool m_AudioMuted;
     std::atomic<bool> m_BeamAudioMuted {false};
+    std::atomic<int> m_BeamAudioVolume {100}; // Session gain; never changes the OS mixer or host.
+    float m_BeamAudioGain = 1.0f; // Used only by the audio playback thread.
     bool m_BeamAuxiliaryWindow = false;
     QString m_BeamParentChannel;
     Uint32 m_FullScreenFlag;
@@ -379,7 +381,7 @@ private:
     bool m_BeamBarRestoreCapture;  // the hotkey released the mouse; take it back on close
     int m_BeamBarHover;
     bool m_BeamDisconnectOnly = false;
-    enum class BeamMenu { Root, Displays, Windows, Pip, Diagnostics, Drawing, Overlay };
+    enum class BeamMenu { Root, Displays, Windows, Pip, Diagnostics, Drawing, Overlay, Audio };
     bool beamDrawingAllowed() const;
     void beamSetDrawing(bool enabled, bool restoreCapture = true);
     void beamPollDrawing();
@@ -421,8 +423,16 @@ private:
     bool m_BeamOverlayLegacyPosition = false;
     // Compact panel: independent from the classic launcher state above.
     bool m_BeamCompactHidden = true;
+    bool m_BeamCompactRestoreCapture = false;
     bool m_BeamCompactHiddenBeforeDrawing = true; ///< Restored when drawing ends.
     bool m_BeamCompactHovered = false;
+    Uint32 m_BeamCompactCloseAt = 0;
+    void beamPollCompact();
+    void beamSetVolume(int percent);
+    bool m_BeamVolumeDragging = false;
+    bool m_BeamVolumeTouch = false;
+    SDL_FingerID m_BeamVolumeFinger = 0;
+    SDL_Rect m_BeamVolumeRect = {};
     SDL_Rect m_BeamCompactBody = {};
     int m_BeamCompactPrimaryCount = 0;
     int m_BeamCompactPopupOwner = -1;

@@ -1798,7 +1798,8 @@ Item {
                     SettingsCheckBox {
                         id: overlayButtonCheck
                         objectName: "overlayButtonCheck"
-                        text: qsTr("Показывать оверлей Beam")
+                        text: qsTr("Показывать кнопку Beam при подключении")
+                        visible: StreamingPreferences.beamOverlayMode === 0
                         checked: StreamingPreferences.beamOverlayButton
                         onToggled: StreamingPreferences.beamOverlayButton = checked
                     }
@@ -1810,16 +1811,6 @@ Item {
                         currentIndex: StreamingPreferences.beamOverlayMode
                         onActivated: StreamingPreferences.beamOverlayMode = currentIndex
                         Accessible.name: qsTr("Режим показа оверлея")
-                    }
-                    BeamSettingsComboBox {
-                        objectName: "beamCompactPositionChoice"
-                        width: Math.min(parent.width, 360)
-                        model: [qsTr("Сверху по центру"), qsTr("Снизу по центру")]
-                        currentIndex: StreamingPreferences.beamCompactPosition
-                        onActivated: StreamingPreferences.beamCompactPosition = currentIndex
-                        enabled: StreamingPreferences.beamOverlayMode === 1
-                        visible: StreamingPreferences.beamOverlayMode === 1
-                        Accessible.name: qsTr("Расположение компактной панели")
                     }
                 }
             }
@@ -1906,6 +1897,44 @@ Item {
                 visible: StreamingPreferences.beamOverlayMode === 1
                 Column {
                     anchors.fill: parent; spacing: 8
+                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("При подключении панель скрыта. Ctrl+Alt+Shift+B показывает и убирает её. Наведите на звук для регулировки громкости; нажмите, чтобы выключить или включить звук.") }
+                    SettingsLabel { width: parent.width; text: qsTr("Положение панели") }
+                    BeamSettingsComboBox {
+                        objectName: "beamCompactPositionChoice"
+                        width: Math.min(parent.width, 360)
+                        model: [qsTr("Сверху по центру"), qsTr("Снизу по центру"), qsTr("Слева сверху"), qsTr("Справа сверху"), qsTr("Слева снизу"), qsTr("Справа снизу")]
+                        currentIndex: StreamingPreferences.beamCompactPosition
+                        onActivated: StreamingPreferences.beamCompactPosition = currentIndex
+                        Accessible.name: qsTr("Расположение компактной панели")
+                    }
+                    SettingsCheckBox {
+                        objectName: "beamCompactAutoSizeCheck"
+                        text: qsTr("Автоматический размер под окно сеанса")
+                        checked: StreamingPreferences.beamCompactAutoSize
+                        onToggled: StreamingPreferences.beamCompactAutoSize = checked
+                    }
+                    SettingsLabel {
+                        width: parent.width; font.pixelSize: 13
+                        text: StreamingPreferences.beamCompactAutoSize ? qsTr("Размер подстраивается под окно и масштаб экрана") : qsTr("Размер панели: %1%").arg(compactSize.value)
+                    }
+                    SettingsSlider {
+                        id: compactSize
+                        objectName: "beamCompactSizeSlider"
+                        width: parent.width; from: 50; to: 200; stepSize: 10; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamCompactSize
+                        enabled: !StreamingPreferences.beamCompactAutoSize
+                        onMoved: StreamingPreferences.beamCompactSize = value
+                        Accessible.name: qsTr("Размер компактной панели")
+                    }
+                    SettingsLabel { width: parent.width; font.pixelSize: 13; text: qsTr("Отступ от краёв: %1% высоты панели").arg(compactMargin.value) }
+                    SettingsSlider {
+                        id: compactMargin
+                        objectName: "beamCompactMarginSlider"
+                        width: parent.width; from: 0; to: 300; stepSize: 10; snapMode: Slider.SnapAlways
+                        value: StreamingPreferences.beamCompactMargin
+                        onMoved: StreamingPreferences.beamCompactMargin = value
+                        Accessible.name: qsTr("Отступ компактной панели от краёв окна")
+                    }
                     SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("Непрозрачность панели: %1%").arg(compactOpacity.value) }
                     SettingsSlider {
                         id: compactOpacity
@@ -1918,21 +1947,41 @@ Item {
                     Rectangle {
                         id: compactPreview
                         objectName: "beamCompactPreview"
+                        readonly property rect panel: {
+                            StreamingPreferences.beamCompactPosition; StreamingPreferences.beamCompactAutoSize
+                            StreamingPreferences.beamCompactSize; StreamingPreferences.beamCompactMargin
+                            return StreamingPreferences.beamCompactPreview(1920, 1080)
+                        }
                         width: Math.min(parent.width, 360); height: Math.round(width * 9 / 16)
                         radius: settingsStyle.smallRadius; color: settingsStyle.background
                         border.width: 1; border.color: settingsStyle.border
                         Rectangle {
                             objectName: "beamCompactPreviewPanel"
-                            width: Math.min(220, parent.width - 24); height: 32
-                            x: Math.round((parent.width - width) / 2)
-                            y: StreamingPreferences.beamCompactPosition === 1 ? parent.height - height - 12 : 12
+                            width: compactPreview.panel.width * compactPreview.width / 1920
+                            height: compactPreview.panel.height * compactPreview.height / 1080
+                            x: compactPreview.panel.x * compactPreview.width / 1920
+                            y: compactPreview.panel.y * compactPreview.height / 1080
                             opacity: StreamingPreferences.beamCompactOpacity / 100
                             radius: settingsStyle.smallRadius; color: settingsStyle.primary
-                            BeamLabel { anchors.centerIn: parent; text: "BEAM  ·  " + qsTr("Сеанс"); color: settingsStyle.primaryText; font.pixelSize: 11; font.weight: Font.DemiBold }
+                            Row {
+                                anchors.centerIn: parent; spacing: Math.max(1, parent.height / 10)
+                                Repeater {
+                                    model: 9
+                                    Rectangle { width: compactPreview.panel.height * compactPreview.height / 1080 * 0.5; height: width; radius: 1; color: settingsStyle.primaryText; opacity: 0.8 }
+                                }
+                            }
                         }
                         Accessible.name: qsTr("Предпросмотр положения компактной панели")
                     }
-                    SettingsLabel { width: parent.width; font.pixelSize: 12; text: qsTr("В сеансе панель скрыта; Ctrl+Alt+Shift+B показывает и убирает её. Она всегда по центру окна — сверху или снизу, как выбрано выше, и не перетаскивается.") }
+                    BeamSettingsButton {
+                        objectName: "beamCompactReset"
+                        text: qsTr("Восстановить настройки панели")
+                        onClicked: {
+                            StreamingPreferences.beamCompactPosition = 0; StreamingPreferences.beamCompactAutoSize = true
+                            StreamingPreferences.beamCompactSize = 100; StreamingPreferences.beamCompactMargin = 30; StreamingPreferences.beamCompactOpacity = 90
+                            compactSize.value = 100; compactMargin.value = 30; compactOpacity.value = 90
+                        }
+                    }
                 }
             }
             BeamSettingsGroup {

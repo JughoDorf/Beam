@@ -301,18 +301,21 @@ const QImage& BeamBar::compactIconImage(int icon, int size, const QColor& color,
 
 SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, int hoverIndex, int popupOwner,
                                   float scale, int windowWidth, int windowHeight, bool bottom,
-                                  int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity)
+                                  int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity,
+                                  int position, bool automatic, int sizePercent, int marginPercent)
 {
     using BeamCompactLayout::Rect;
     for (auto& button : buttons) button.rect = {};
     origin = {}; body = {};
     if (primaryCount < 1 || primaryCount > buttons.size() || !std::isfinite(opacity)) return nullptr;
-    const auto layout = BeamCompactLayout::anchored(scale, windowWidth, windowHeight, primaryCount, bottom);
+    const auto layout = position < 0 ? BeamCompactLayout::anchored(scale, windowWidth, windowHeight, primaryCount, bottom)
+        : BeamCompactLayout::configured(scale, windowWidth, windowHeight, primaryCount, position, automatic, sizePercent, marginPercent);
     if (layout.buttons.empty()) return nullptr;
     m_LastLauncherSize = 0;
     const float s = layout.scale;
     const int shadow = std::max(1, px(8*s)), radius = std::max(2, px(14*s)), pad = std::max(1, px(8*s));
     const int rowHeight = std::max(1, px(36*s)), separator = std::max(1, px(8*s)), header = std::max(1, px(28*s));
+    const auto heightFor = [&](int i) { return buttons[i].sliderValue >= 0 ? std::max(1, px(60*s)) : rowHeight; };
     const auto rect = [](const Rect& r) { return QRect(r.x, r.y, r.w, r.h); };
     QVector<QRect> rows(buttons.size());
     for (int i = 0; i < primaryCount; ++i) rows[i] = rect(layout.buttons[i]);
@@ -324,17 +327,17 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
     if (popupActive) {
         int desiredHeight = 2*pad+header;
         for (int i = primaryCount; i < buttons.size(); ++i)
-            desiredHeight += rowHeight+(buttons[i].separator && i > primaryCount ? separator : 0);
+            desiredHeight += heightFor(i)+(buttons[i].separator && i > primaryCount ? separator : 0);
         popup = rect(BeamCompactLayout::popup(layout, popupOwner, windowWidth, windowHeight, px(282*s), desiredHeight));
         if (popup.height() < 2*pad+header+rowHeight) popup = {};
         scrollRow = std::clamp(scrollRow, 0, popupCount-1);
         int cursor = popup.y()+pad+header;
         for (int i = primaryCount+scrollRow; !popup.isEmpty() && i < buttons.size(); ++i) {
             const int gap = i > primaryCount+scrollRow && buttons[i].separator ? separator : 0;
-            if (cursor+gap+rowHeight > popup.y()+popup.height()-pad) break;
+            if (cursor+gap+heightFor(i) > popup.y()+popup.height()-pad) break;
             cursor += gap;
-            rows[i] = QRect(popup.x()+pad, cursor, popup.width()-2*pad, rowHeight);
-            cursor += rowHeight;
+            rows[i] = QRect(popup.x()+pad, cursor, popup.width()-2*pad, heightFor(i));
+            cursor += heightFor(i);
         }
     } else {
         scrollRow = 0;
@@ -406,6 +409,22 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
             if (button.separator && i > primaryCount+scrollRow) {
                 painter.setPen(QPen(kSeparator, std::max(1.0f, s*.7f)));
                 painter.drawLine(target.left()+pad, target.top()-separator/2, target.right()-pad, target.top()-separator/2);
+            }
+            if (button.sliderValue >= 0) {
+                painter.setPen(color);
+                const int inset = BeamCompactLayout::sliderInset(target.width());
+                const QRect label = target.adjusted(inset, 0, -inset, -target.height()/2);
+                painter.drawText(label, Qt::AlignVCenter, elidedLabel(metrics, font.key(), button.label, label.width()));
+                const int left = target.x()+inset, right = target.x()+target.width()-inset;
+                const int y = target.y()+target.height()*3/4;
+                const int knob = left+(right-left)*std::clamp(button.sliderValue, 0, 100)/100;
+                painter.setPen(QPen(kSeparator, std::max(2.0f, 3*s), Qt::SolidLine, Qt::RoundCap));
+                painter.drawLine(left, y, right, y);
+                painter.setPen(QPen(QColor(134,188,255), std::max(2.0f, 3*s), Qt::SolidLine, Qt::RoundCap));
+                painter.drawLine(left, y, knob, y);
+                painter.setPen(Qt::NoPen); painter.setBrush(QColor(134,188,255));
+                painter.drawEllipse(QPointF(knob,y), std::max(3.0f,5*s), std::max(3.0f,5*s));
+                continue;
             }
             const QRect iconBox(target.left()+px(2*s), target.top(), px(30*s), target.height());
             paintIcon(button.icon, iconBox, color, std::max(1, px(17*s)));
