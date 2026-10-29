@@ -91,7 +91,7 @@
         <div class="form-check form-switch mt-2">
           <input class="form-check-input" type="checkbox" id="rightDrawing" :checked="drawingEnabled()" @change="form.drawing = $event.target.checked">
           <label class="form-check-label" for="rightDrawing">Рисование <span class="badge beam-soft">Экспериментально</span></label>
-          <div class="form-text">Только рабочий режим Beam для Windows. Рисунок виден на сервере и всем зрителям этого экрана. Не даёт управление мышью, клавиатурой или геймпадом. Цвет, толщину, прозрачность и время исчезновения пользователь выбирает в меню рисования клиента. Ластик и очистка действуют только на его собственные штрихи.</div>
+          <div class="form-text">Здесь задаётся только право рисования. Цвет, толщину, прозрачность и время исчезновения пользователь выбирает в клиенте Beam. Только рабочий режим Windows; рисунок виден на сервере и всем зрителям этого экрана. Не даёт управление мышью, клавиатурой или геймпадом. Ластик и очистка действуют только на собственные штрихи.</div>
         </div>
         <div class="form-text mt-2" v-if="!form.control && !form.gamepad">Только просмотр{{ drawingEnabled() ? ' с рисованием' : '' }}: управление компьютером не передаётся.</div>
       </div>

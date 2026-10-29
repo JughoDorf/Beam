@@ -1384,7 +1384,7 @@ namespace nvhttp {
       tree.put("root.BeamDrawingSupported", 1);
       tree.put("root.BeamDrawingProtocol", 2);
       tree.put("root.BeamDrawing", drawing_user && drawing_user->enabled && drawing_user->drawing ? 1 : 0);
-      tree.put("root.BeamDrawingSeconds", drawing_user ? drawing_user->drawing_seconds : 5);
+      tree.put("root.BeamDrawingSeconds", beam::drawing::legacy_lifetime_seconds);
 #endif
 
     #ifdef _WIN32
@@ -2448,7 +2448,8 @@ namespace nvhttp {
     if (!state) { beam_reply(response, 409); return; }
     if (request->method == "GET") {
       pt::ptree tree; tree.put("root.<xmlattr>.status_code", 200);
-      tree.put("root.drawing_epoch", state->epoch); tree.put("root.drawing_seconds", user->drawing_seconds);
+      tree.put("root.drawing_epoch", state->epoch);
+      tree.put("root.drawing_seconds", beam::drawing::legacy_lifetime_seconds);
       tree.put("root.drawing_protocol", 2);
       std::ostringstream data; pt::write_xml(data, tree); response->write(data.str()); return;
     }
@@ -2468,7 +2469,7 @@ namespace nvhttp {
           beam_reply(response, 409, "Выбранный экран изменился"); return;
         }
         command.display = display->id; command.x = display->x; command.y = display->y;
-        command.width = display->width; command.height = display->height; command.seconds = user->drawing_seconds;
+        command.width = display->width; command.height = display->height;
         if (json.contains("protocol")) {
           const auto &protocol = json.at("protocol");
           if (!protocol.is_number_integer() || protocol.get<int>() != 2) { beam_reply(response, 400); return; }

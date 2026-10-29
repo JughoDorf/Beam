@@ -37,7 +37,6 @@ namespace beam::users {
     bool control = true;  ///< Keyboard/mouse, touch/pen, clipboard and virtual display access.
     bool gamepad = true;  ///< Independent permission for controller input, including viewer accounts.
     bool drawing = false; ///< Experimental desktop annotations; independent of all input permissions.
-    int drawing_seconds = 5; ///< Lifetime of this user's shared annotations, 1..60 seconds.
     std::vector<std::string> displays;  ///< Allowed display device IDs; empty means all displays.
     bool enabled = true;  ///< Disabled users cannot log in or stream.
     bool silent = false;  ///< Silent mode: no session notifications on the server for this user.

@@ -31,13 +31,15 @@ const server=http.createServer((req,res)=>{
    await page.addInitScript(theme=>localStorage.setItem('theme',theme),theme);await page.goto(base+'/users.html',{waitUntil:'networkidle'});
    await page.getByRole('button',{name:'Изменить',exact:true}).click();
    assert.equal(await page.locator('#rightControl').isChecked(),false);assert.equal(await page.locator('#rightGamepad').isChecked(),false);assert.equal(await page.locator('#rightDrawing').isChecked(),true);
-   assert.equal(await page.locator('#drawingSeconds').inputValue(),'7');
+   assert.equal(await page.locator('#drawingSeconds').count(),0);
+   assert.equal(await page.getByText('Здесь задаётся только право рисования.',{exact:false}).count(),1);
    await page.locator('#rightDrawing').uncheck();assert.equal(await page.locator('#drawingSeconds').count(),0);
-   await page.locator('#rightDrawing').check();await page.locator('#drawingSeconds').selectOption('2');
+   await page.locator('#rightDrawing').check();
    await page.screenshot({path:path.join(out,`users-drawing-${theme}-${width}.png`),fullPage:true});
    const scroll=await page.evaluate(()=>document.documentElement.scrollWidth);assert(scroll<=width+1);
    saved=null;await page.getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('.alert-success').waitFor();
-   assert.equal(saved.control,false);assert.equal(saved.gamepad,false);assert.equal(saved.drawing,true);assert.equal(saved.drawing_seconds,2);assert.deepEqual(errors,[]);
+   assert.equal(saved.control,false);assert.equal(saved.gamepad,false);assert.equal(saved.drawing,true);
+   assert.equal(Object.hasOwn(saved,'drawing_seconds'),false);assert.deepEqual(errors,[]);
    await page.getByRole('button',{name:'Добавить пользователя',exact:true}).click();await page.locator('#userName').fill('admin');
    assert.equal(await page.locator('#rightDrawing').isChecked(),true);
    await page.locator('#rightDrawing').uncheck();await page.locator('#userName').fill('other');assert.equal(await page.locator('#rightDrawing').isChecked(),false);
@@ -46,6 +48,6 @@ const server=http.createServer((req,res)=>{
    await page.close();count++;
   }
  }finally{await browser.close();server.close()}
- fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({cases:count,independent_permissions:true,custom_and_preset_expiry:true,overflow:0,errors:0},null,2));
- console.log('PASS: 8 user-editor theme/width cases; independent viewer drawing grant, expiry, save payload, no overflow/errors');
+ fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({cases:count,independent_permissions:true,client_only_expiry:true,legacy_field_ignored:true,overflow:0,errors:0},null,2));
+ console.log('PASS: 8 user-editor theme/width cases; drawing grant only, client expiry, legacy field excluded from save payload, no overflow/errors');
 })().catch(e=>{console.error(e);server.close();process.exitCode=1});

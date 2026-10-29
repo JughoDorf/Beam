@@ -101,7 +101,6 @@ namespace beam::users {
           {"control", user.control},
           {"gamepad", user.gamepad},
           {"drawing", user.drawing},
-          {"drawing_seconds", user.drawing_seconds},
           {"displays", user.displays},
           {"enabled", user.enabled},
           {"silent", user.silent},
@@ -175,7 +174,6 @@ namespace beam::users {
           // Preserve old grants: existing viewers gain no new input permission.
           user.gamepad = node.value("gamepad", user.control);
           user.drawing = node.value("drawing", user.name == "admin");
-          user.drawing_seconds = std::clamp(node.value("drawing_seconds", 5), 1, 60);
           user.displays = node.value("displays", std::vector<std::string> {});
           user.enabled = node.value("enabled", true);
           user.silent = node.value("silent", false);
@@ -234,7 +232,6 @@ namespace beam::users {
     stored.control = user.control;
     stored.gamepad = user.gamepad;
     stored.drawing = user.drawing;
-    stored.drawing_seconds = std::clamp(user.drawing_seconds, 1, 60);
     stored.displays = user.displays;
     stored.enabled = user.enabled;
     stored.silent = user.silent;
