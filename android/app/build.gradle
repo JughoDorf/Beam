@@ -17,8 +17,8 @@ android {
         targetSdk 36
         testInstrumentationRunner "com.limelight.beam.BeamUiChecks"
 
-        versionName "2.3.0"
-        versionCode = 14
+        versionName "2.4.0"
+        versionCode = 15
 
         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
         ndk.debugSymbolLevel = 'FULL'
