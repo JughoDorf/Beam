@@ -9,6 +9,10 @@ on:
         description: Upload unsigned test APKs and reports to Actions artifacts
         type: boolean
         default: false
+      delivery_release:
+        description: Deliver unsigned APKs to a private draft release when artifact storage is unavailable
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -55,6 +59,10 @@ jobs:
       # to the APK job. Intermediate artifacts need not consume storage quota.
   android:
     needs: easytier-native
+    # Release delivery is manually requested, restricted below to a private repo,
+    # and never has signing credentials. Other jobs retain contents:read.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -133,6 +141,24 @@ jobs:
       - name: Check Android TV remote navigation
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: BEAM_TEST_API=31 BEAM_TEST_FLAVOR=android-tv bash tests/emulator.sh
+      - name: Deliver unsigned APKs to a private draft release
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.delivery_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private')" == "true" ]]
+          tag="ci-android-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "Unsigned Android build $GITHUB_RUN_ID" \
+            --notes "Private CI delivery only. Unsigned APKs are not a published Beam release; signing and release acceptance happen separately."
+          tar -czf "$RUNNER_TEMP/beam-android-test-evidence.tar.gz" \
+            app/build/reports/tests/testDebugUnitTest app/build/test-results/testDebugUnitTest \
+            dist/ui dist/manifest.txt
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" \
+            dist/BeamAndroid-*-unsigned.apk dist/build.json dist/manifest.txt dist/apksigner.jar \
+            "$RUNNER_TEMP/beam-android-test-evidence.tar.gz"
+          echo "Private delivery tag: $tag"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always() && github.event_name == 'workflow_dispatch' && inputs.upload_apks
         with:
