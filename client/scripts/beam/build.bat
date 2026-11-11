@@ -37,6 +37,13 @@ windeployqt.exe --dir "%DEPLOY%" --release --qmldir "%SRC%\app\gui" --no-opengl-
 if errorlevel 1 goto fail
 copy /y "%BUILD%\app\release\Beam.exe" "%DEPLOY%" >nul
 if errorlevel 1 goto fail
+if defined BEAM_RUST_NETWORK_TARGET_DIR (
+    copy /y "%BEAM_RUST_NETWORK_TARGET_DIR%\x86_64-pc-windows-msvc\release\beam_netcore.dll" "%DEPLOY%" >nul
+    if errorlevel 1 goto fail
+) else if exist "%DEPLOY%\beam_netcore.dll" (
+    del "%DEPLOY%\beam_netcore.dll"
+    if errorlevel 1 goto fail
+)
 if not exist "%DEPLOY%\licenses" mkdir "%DEPLOY%\licenses"
 copy /y "%SRC%\app\res\fonts\Onest-OFL.txt" "%DEPLOY%\licenses\Onest-OFL.txt" >nul
 if errorlevel 1 goto fail

@@ -7,3 +7,5 @@ INCLUDEPATH += $$CLIENT/app $$CLIENT/moonlight-common-c/moonlight-common-c/src $
 SOURCES += feedback_worker.cpp $$CLIENT/app/streaming/beamnetworkfeedback.cpp $$CLIENT/app/backend/nvaddress.cpp
 HEADERS += $$CLIENT/app/backend/nvhttp.h
 QMAKE_CXXFLAGS += -utf-8
+BEAM_RUST_NETWORK_TARGET_DIR = $$(BEAM_RUST_NETWORK_TARGET_DIR)
+!isEmpty(BEAM_RUST_NETWORK_TARGET_DIR): include(../../../common/rust-network/beam_netcore.pri)

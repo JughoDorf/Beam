@@ -4,6 +4,7 @@
 #include <memory>
 #include <QSemaphore>
 #include <QString>
+#include "beamframeobserver.h"
 
 class NvComputer;
 
@@ -32,13 +33,11 @@ private:
     std::atomic<uint64_t> sequence_ {0}, received_ {0}, lost_ {0}, at_ {0};
     std::atomic<int> decodeUs_ {0}, rttMs_ {0};
     std::atomic<uint64_t> networkSequence_ {0}, networkReceived_ {0}, networkLost_ {0}, networkAt_ {0};
-    // Only the RTP receive thread touches these two fields. Each previous frame
+    // Only the RTP receive thread touches the observer. Each previous frame
     // is finalized once at the next frame, avoiding a boundary's false loss.
     // Completion means all RTP/FEC blocks arrived, even if the depacketizer
     // must discard this frame while waiting for a valid reference/IDR.
-    uint32_t lastFrame_ = 0;
-    unsigned networkStream_ = 0;
-    bool haveFrame_ = false, completeFrame_ = false;
+    BeamFrameObserver observer_;
     QSemaphore wake_;
     std::atomic<unsigned> stream_ {0};
     std::atomic<bool> stopped_ {false};

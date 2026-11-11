@@ -11,6 +11,7 @@ export PATH="/c/Program Files/nodejs:$PATH"
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_DOCS=OFF \
     -DBUILD_TESTS=OFF \
+    "-DBEAM_RUST_NETWORK_TARGET_DIR=${BEAM_RUST_NETWORK_TARGET_DIR:-}" \
     -DSUNSHINE_PUBLISHER_NAME="Project Beam" \
     -DSUNSHINE_PUBLISHER_WEBSITE=https://jughodorf.github.io/beam-site/ \
     -DSUNSHINE_PUBLISHER_ISSUE_URL= \

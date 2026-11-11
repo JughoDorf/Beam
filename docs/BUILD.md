@@ -56,6 +56,9 @@ bash scripts/beam/build.sh
 Результат: `server/cmake-build-release/beam-server.exe`.
 `BEAM_JOBS` управляет числом заданий (по умолчанию 3).
 
+Параметры экспериментальной сборки Windows с сетевыми компонентами Rust
+описаны в [RUST_MIGRATION.md](RUST_MIGRATION.md).
+
 ## Установщики
 
 После сборки обеих частей и подготовки runtime по разделу ниже, в MSYS2 UCRT64

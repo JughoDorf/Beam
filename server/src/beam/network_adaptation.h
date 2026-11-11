@@ -13,6 +13,10 @@
 #include <utility>
 #include "network_cadence.h"
 #include "encoded_rate.h"
+#ifdef BEAM_RUST_NETWORK
+#include <memory>
+#include "beam_netcore.h"
+#endif
 
 namespace beam::network {
   inline constexpr int PolicyRevision = 13;
@@ -26,9 +30,9 @@ namespace beam::network {
 
   /** Pure policy; owner supplies a monotonic clock. Unknown, idle and decoder-bound
    * intervals cannot initiate a reduction. The requested quality is the ceiling. */
-  class controller_t {
+  class cpp_controller_t {
   public:
-    explicit controller_t(int ceiling_kbps, int fps, bool quality_guard = false) :
+    explicit cpp_controller_t(int ceiling_kbps, int fps, bool quality_guard = false) :
         ceiling_(std::clamp(ceiling_kbps, 1000, 1000000)),
         floor_(std::min(ceiling_, 2000)), current_(ceiling_), fps_(std::max(1, fps)), quality_guard_(quality_guard) {}
 
@@ -175,6 +179,36 @@ namespace beam::network {
     bool probing_ = false;
     bool quality_guard_ = false;
   };
+
+#ifdef BEAM_RUST_NETWORK
+  class rust_controller_t {
+  public:
+    explicit rust_controller_t(int ceiling_kbps, int fps, bool quality_guard = false) :
+        ceiling_(std::clamp(ceiling_kbps, 1000, 1000000)),
+        floor_(std::min(ceiling_, 2000)),
+        current_(ceiling_),
+        controller_(beam_net_controller_new(ceiling_kbps, fps, quality_guard), beam_net_controller_free) {}
+
+    int update(sample_t sample, uint64_t now_ms, bool allow_recovery = true) {
+      current_ = beam_net_controller_update(controller_.get(),
+        {sample.rtt_ms, sample.received_frames, sample.lost_frames, sample.decode_us, sample.poor},
+        now_ms, allow_recovery);
+      return current_;
+    }
+
+    int current() const { return current_; }
+    int ceiling() const { return ceiling_; }
+    int floor() const { return floor_; }
+
+  private:
+    int ceiling_, floor_, current_;
+    std::unique_ptr<BeamNetController, decltype(&beam_net_controller_free)> controller_;
+  };
+
+  using controller_t = rust_controller_t;
+#else
+  using controller_t = cpp_controller_t;
+#endif
 
   /** Match the existing RTSP budget calculation, including fixed audio and FEC.
    * A bitrate request includes FEC; it is not the raw encoder rate. */

@@ -12,6 +12,8 @@ unix:!macx {
 }
 
 include(../globaldefs.pri)
+BEAM_RUST_NETWORK_TARGET_DIR = $$(BEAM_RUST_NETWORK_TARGET_DIR)
+!isEmpty(BEAM_RUST_NETWORK_TARGET_DIR): include(../../common/rust-network/beam_netcore.pri)
 
 # Precompile QML files to avoid writing qmlcache on portable versions.
 # Since this binds the app against the Qt runtime version, we will only

@@ -31,22 +31,13 @@ BeamNetworkTelemetry::Snapshot BeamNetworkTelemetry::snapshot() {
     }
 }
 void BeamNetworkTelemetry::observeFrame(uint32_t frameIndex, bool complete) {
-    const auto stream = stream_.load();
-    if (networkStream_ != stream) { networkStream_ = stream; haveFrame_ = false; }
-    if (complete) {
-        if (haveFrame_ && frameIndex == lastFrame_) completeFrame_ = true;
-        return;
-    }
-    if (haveFrame_ && frameIndex == lastFrame_) return; // Another FEC block of this frame.
-    const uint32_t delta = frameIndex - lastFrame_;
+    const auto delta = observer_.observe(stream_.load(), frameIndex, complete);
+    if (!delta.new_frame) return;
     ++networkSequence_;
-    if (haveFrame_ && delta <= 100000) {
-        networkReceived_ += completeFrame_ ? 1 : 0;
-        networkLost_ += delta - (completeFrame_ ? 1 : 0);
-    }
+    if (delta.received) networkReceived_ += delta.received;
+    if (delta.lost) networkLost_ += delta.lost;
     networkAt_ = monotonicMs();
     ++networkSequence_;
-    lastFrame_ = frameIndex; haveFrame_ = true; completeFrame_ = false;
 }
 BeamNetworkTelemetry::Snapshot BeamNetworkTelemetry::networkSnapshot() {
     for (;;) {

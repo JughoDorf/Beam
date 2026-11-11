@@ -62,6 +62,11 @@ include(${CMAKE_MODULE_PATH}/compile_definitions/common.cmake)
 
 # target definitions
 include(${CMAKE_MODULE_PATH}/targets/common.cmake)
+set(BEAM_RUST_NETWORK_TARGET_DIR "" CACHE PATH "Cargo target directory for the experimental Beam network policy")
+if(BEAM_RUST_NETWORK_TARGET_DIR)
+    include(../common/rust-network/BeamRustNetwork.cmake)
+    beam_link_rust_network(sunshine)
+endif()
 if(WIN32)
     target_link_libraries(sunshine bcrypt advapi32 shell32)
     add_executable(beam-easytier-host "${CMAKE_SOURCE_DIR}/../common/easytier/host.cpp")
