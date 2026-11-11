@@ -332,7 +332,7 @@ void StreamingPreferences::reload()
     beamStretch = settings.value(SER_BEAMSTRETCH, false).toBool();
     beamPip = settings.value(SER_BEAMPIP, false).toBool();
     beamStartAudio = settings.value(SER_BEAMSTARTAUDIO, true).toBool();
-    const bool swiss = settings.value("beamSwissTheme", true).toBool();
+    const bool swiss = settings.value("beamSwissTheme", false).toBool();
     if (beamSwissTheme != swiss) {
         beamSwissTheme = swiss;
         emit beamSwissThemeChanged();

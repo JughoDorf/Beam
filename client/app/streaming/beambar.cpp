@@ -7,6 +7,7 @@
 #include <cmath>
 #include <QFontDatabase>
 #include <QFontMetrics>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSvgRenderer>
@@ -23,6 +24,9 @@ const QColor kDisabled(104, 110, 122);
 const QColor kDanger(255, 107, 107);
 const QColor kAccent(96, 160, 255);
 const QColor kSeparator(255, 255, 255, 24);
+const QColor kCompactAccent(176, 213, 255);
+const QColor kCompactMuted(184, 198, 218);
+const QColor kCompactDivider(159, 183, 220, 76);
 
 int px(float value) { return (int)std::lround(value); }
 
@@ -275,8 +279,11 @@ const QImage& BeamBar::compactPanelImage(int width, int height, int radius, int 
         painter.setBrush(QColor(0, 0, 0, 8+(4-i)*5));
         painter.drawRoundedRect(body.adjusted(-grow, -grow+scale*2, grow, grow), radius+grow, radius+grow);
     }
-    painter.setPen(QPen(QColor(255, 255, 255, 32), std::max(1.0f, scale*.75f)));
-    painter.setBrush(QColor(24, 28, 36, 250));
+    painter.setPen(QPen(QColor(147, 174, 218, 125), std::max(1.0f, scale*.75f)));
+    QLinearGradient background(body.topLeft(), body.bottomLeft());
+    background.setColorAt(0, QColor(26, 37, 56));
+    background.setColorAt(1, QColor(12, 19, 32));
+    painter.setBrush(background);
     painter.drawRoundedRect(body, radius, radius);
     painter.end();
     if (m_CompactPanels.size() >= 4) m_CompactPanels.removeFirst();
@@ -292,7 +299,7 @@ const QImage& BeamBar::compactIconImage(int icon, int size, const QColor& color,
     QImage image(size, size, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
-    drawIcon(painter, icon, QRectF(0, 0, size, size), color, scale);
+    drawIcon(painter, icon, QRectF(0, 0, size, size), color, scale * 1.2f);
     painter.end();
     if (m_CompactIcons.size() >= 64) m_CompactIcons.removeFirst();
     m_CompactIcons.append({icon, size, color.rgba(), scale, image});
@@ -301,12 +308,12 @@ const QImage& BeamBar::compactIconImage(int icon, int size, const QColor& color,
 
 SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, int hoverIndex, int popupOwner,
                                   float scale, int windowWidth, int windowHeight, bool bottom,
-                                  int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity,
+                                  int& scrollRow, SDL_Point& origin, SDL_Rect& body, SDL_Rect& popupBody, float opacity,
                                   int position, bool automatic, int sizePercent, int marginPercent)
 {
     using BeamCompactLayout::Rect;
     for (auto& button : buttons) button.rect = {};
-    origin = {}; body = {};
+    origin = {}; body = {}; popupBody = {};
     if (primaryCount < 1 || primaryCount > buttons.size() || !std::isfinite(opacity)) return nullptr;
     const auto layout = position < 0 ? BeamCompactLayout::anchored(scale, windowWidth, windowHeight, primaryCount, bottom)
         : BeamCompactLayout::configured(scale, windowWidth, windowHeight, primaryCount, position, automatic, sizePercent, marginPercent);
@@ -322,7 +329,7 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
     const int popupCount = buttons.size()-primaryCount;
     const bool popupActive = popupCount > 0 && popupOwner >= 0 && popupOwner < primaryCount;
     QRect popup, tip;
-    QFont font(fontFamily()); font.setPixelSize(std::max(9, px(13*s))); font.setWeight(QFont::Medium);
+    QFont font(fontFamily()); font.setPixelSize(std::max(9, px(13*s))); font.setWeight(QFont::DemiBold);
     const QFontMetrics metrics(font);
     if (popupActive) {
         int desiredHeight = 2*pad+header;
@@ -359,9 +366,19 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
     SDL_FillRect(surface, nullptr, 0);
     QImage image((uchar*)surface->pixels, surface->w, surface->h, surface->pitch, QImage::Format_ARGB32_Premultiplied);
     QPainter painter(&image); painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.setOpacity(std::clamp(opacity, 0.0f, 1.0f));
     painter.translate(-bounds.topLeft());
     painter.drawImage(QPoint(layout.body.x-shadow, layout.body.y-shadow), compactPanelImage(layout.body.w, layout.body.h, radius, shadow, s));
+    const QRect logo = rect(layout.logo);
+    painter.setPen(QPen(QColor(95, 149, 231, 135), std::max(1.0f, s*.7f)));
+    painter.setBrush(QColor(24, 47, 84));
+    painter.drawRoundedRect(QRectF(logo).adjusted(.5, .5, -.5, -.5), px(10*s), px(10*s));
+    const int logoInset = px(6*s);
+    painter.drawImage(logo.adjusted(logoInset, logoInset, -logoInset, -logoInset), m_Icon);
+    const int brandDivider = (logo.right() + rows.front().left()) / 2;
+    painter.setPen(QPen(kCompactDivider, std::max(1.0f, s*.7f)));
+    painter.drawLine(brandDivider, logo.top()+px(6*s), brandDivider, logo.bottom()-px(6*s));
     const auto paintIcon = [&](int icon, const QRect& target, QColor color, int pixels = 0) {
         const int size = pixels ? pixels : std::max(1, px(21*s));
         painter.drawImage(QPoint(target.center().x()-size/2, target.center().y()-size/2), compactIconImage(icon, size, color, s));
@@ -369,11 +386,11 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
     for (int i = 0; i < primaryCount; ++i) {
         const auto& button = buttons[i]; const QRect target = rows[i];
         const bool hovered = i == hoverIndex, opened = i == popupOwner && popupActive;
-        QColor color = !button.enabled ? kDisabled : button.danger ? kDanger : button.active ? QColor(134, 188, 255) : kText;
-        if (button.active || hovered || opened) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(button.danger ? QColor(255, 92, 102, hovered ? 40 : 22) :
-                             button.active ? QColor(88, 147, 242, hovered ? 65 : 40) : QColor(255, 255, 255, opened ? 30 : 20));
+        const QColor color = !button.enabled ? kMuted : button.danger ? kDanger : button.active ? kCompactAccent : kText;
+        if (button.enabled && (button.active || hovered || opened)) {
+            painter.setPen(QPen(button.danger ? QColor(246, 109, 120, 115) : kCompactDivider, std::max(1.0f, s*.7f)));
+            painter.setBrush(button.danger ? QColor(79, 37, 50) :
+                             button.active ? QColor(45, 84, 147) : QColor(53, 67, 91));
             painter.drawRoundedRect(QRectF(target).adjusted(1, 1, -1, -1), px(9*s), px(9*s));
         }
         paintIcon(button.icon, target, color);
@@ -387,23 +404,25 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
             painter.drawPolyline(QPolygonF({arrow+QPointF(-2*s, -s), arrow+QPointF(0, s), arrow+QPointF(2*s, -s)}));
         }
         if (button.separator && i > 0) {
-            painter.setPen(QPen(kSeparator, std::max(1.0f, s*.7f)));
+            painter.setPen(QPen(kCompactDivider, std::max(1.0f, s*.7f)));
             painter.drawLine(target.left()-px(2*s), target.top()+px(9*s), target.left()-px(2*s), target.bottom()-px(9*s));
         }
     }
     if (!popup.isEmpty()) {
         painter.drawImage(popup.topLeft()-QPoint(shadow, shadow), compactPanelImage(popup.width(), popup.height(), px(12*s), shadow, s));
-        QFont titleFont = font; titleFont.setPixelSize(std::max(9, px(11*s))); titleFont.setWeight(QFont::DemiBold);
-        painter.setFont(titleFont); painter.setPen(kMuted);
+        QFont titleFont = font; titleFont.setWeight(QFont::Bold);
+        painter.setFont(titleFont); painter.setPen(kText);
         const QRect titleBox(popup.x()+2*pad, popup.y()+pad, popup.width()-4*pad, header);
         painter.drawText(titleBox, Qt::AlignVCenter, elidedLabel(QFontMetrics(titleFont), titleFont.key(), buttons[popupOwner].label, titleBox.width()));
+        painter.setPen(QPen(kCompactDivider, std::max(1.0f, s*.7f)));
+        painter.drawLine(popup.left()+pad, titleBox.bottom(), popup.right()-pad, titleBox.bottom());
         painter.setFont(font);
         for (int i = primaryCount; i < buttons.size(); ++i) {
             if (rows[i].isEmpty()) continue;
             const auto& button = buttons[i]; const QRect target = rows[i];
-            const QColor color = !button.enabled ? kDisabled : button.danger ? kDanger : button.active ? QColor(134, 188, 255) : kText;
+            const QColor color = !button.enabled ? kMuted : button.danger ? kDanger : button.active ? kCompactAccent : kText;
             if (i == hoverIndex || button.open) {
-                painter.setPen(Qt::NoPen); painter.setBrush(button.danger ? QColor(255, 92, 102, 32) : kHover);
+                painter.setPen(Qt::NoPen); painter.setBrush(button.danger ? QColor(79, 37, 50) : QColor(53, 67, 91));
                 painter.drawRoundedRect(target, px(7*s), px(7*s));
             }
             if (button.separator && i > primaryCount+scrollRow) {
@@ -418,11 +437,11 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
                 const int left = target.x()+inset, right = target.x()+target.width()-inset;
                 const int y = target.y()+target.height()*3/4;
                 const int knob = left+(right-left)*std::clamp(button.sliderValue, 0, 100)/100;
-                painter.setPen(QPen(kSeparator, std::max(2.0f, 3*s), Qt::SolidLine, Qt::RoundCap));
+                painter.setPen(QPen(kCompactDivider, std::max(2.0f, 3*s), Qt::SolidLine, Qt::RoundCap));
                 painter.drawLine(left, y, right, y);
-                painter.setPen(QPen(QColor(134,188,255), std::max(2.0f, 3*s), Qt::SolidLine, Qt::RoundCap));
+                painter.setPen(QPen(kCompactAccent, std::max(2.0f, 3*s), Qt::SolidLine, Qt::RoundCap));
                 painter.drawLine(left, y, knob, y);
-                painter.setPen(Qt::NoPen); painter.setBrush(QColor(134,188,255));
+                painter.setPen(Qt::NoPen); painter.setBrush(kCompactAccent);
                 painter.drawEllipse(QPointF(knob,y), std::max(3.0f,5*s), std::max(3.0f,5*s));
                 continue;
             }
@@ -438,7 +457,7 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
                 painter.drawPolyline(QPolygonF({center+QPointF(-4*s, 0), center+QPointF(-s, 3*s), center+QPointF(5*s, -3*s)}));
             } else if (button.submenu) paintIcon(IconBack, QRect(target.right()-px(23*s), target.top(), px(23*s), target.height()), color, px(12*s));
         }
-        painter.setPen(QPen(kMuted, std::max(1.0f, 1.2f*s), Qt::SolidLine, Qt::RoundCap));
+        painter.setPen(QPen(kCompactMuted, std::max(1.0f, 1.2f*s), Qt::SolidLine, Qt::RoundCap));
         if (scrollRow > 0) {
             const QPointF center(popup.right()-pad, popup.top()+pad+header/2);
             painter.drawPolyline(QPolygonF({center+QPointF(-2*s, s), center+QPointF(0, -s), center+QPointF(2*s, s)}));
@@ -458,6 +477,7 @@ SDL_Surface* BeamBar::renderCompact(QVector<Button>& buttons, int primaryCount, 
     origin = {bounds.x(), bounds.y()};
     const auto relative = [&](const QRect& r) { return SDL_Rect{r.x()-bounds.x(), r.y()-bounds.y(), r.width(), r.height()}; };
     body = relative(rect(layout.body));
+    if (!popup.isEmpty()) popupBody = relative(popup);
     for (int i = 0; i < buttons.size(); ++i) if (!rows[i].isEmpty()) buttons[i].rect = relative(rows[i]);
     return surface;
 }

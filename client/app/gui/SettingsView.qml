@@ -1962,12 +1962,25 @@ Item {
                             x: compactPreview.panel.x * compactPreview.width / 1920
                             y: compactPreview.panel.y * compactPreview.height / 1080
                             opacity: StreamingPreferences.beamCompactOpacity / 100
-                            radius: settingsStyle.smallRadius; color: settingsStyle.primary
+                            radius: Math.max(2, height / 4); color: "#172236"
+                            border.width: 1; border.color: "#617ba2"
                             Row {
                                 anchors.centerIn: parent; spacing: Math.max(1, parent.height / 10)
+                                Image {
+                                    width: compactPreview.panel.height * compactPreview.height / 1080 * 0.68
+                                    height: width
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    source: "qrc:/res/moonlight.svg"
+                                }
                                 Repeater {
                                     model: 9
-                                    Rectangle { width: compactPreview.panel.height * compactPreview.height / 1080 * 0.5; height: width; radius: 1; color: settingsStyle.primaryText; opacity: 0.8 }
+                                    Rectangle {
+                                        width: compactPreview.panel.height * compactPreview.height / 1080 * 0.48
+                                        height: width
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        radius: 1
+                                        color: "#ceddf3"
+                                    }
                                 }
                             }
                         }

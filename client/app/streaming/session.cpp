@@ -1748,6 +1748,8 @@ void Session::beamRenderCompact(bool force)
         m_BeamBarRect = {};
         m_BeamBarButtons.clear();
         m_BeamCompactBody = {};
+        m_BeamCompactPopup = {};
+        m_BeamCompactHovered = false;
         m_BeamCompactPrimaryCount = 0;
         m_BeamCompactPopupOwner = -1;
         if (m_OverlayManager.isOverlayEnabled(Overlay::OverlayBeamBar))
@@ -1844,10 +1846,11 @@ void Session::beamRenderCompact(bool force)
 
     SDL_Point origin = {};
     SDL_Rect body = {};
+    SDL_Rect popup = {};
     int scroll = m_BeamBarScrollRow;
     if (m_BeamBar == nullptr) m_BeamBar = new BeamBar();
     SDL_Surface* surface = m_BeamBar->renderCompact(buttons, primary.size(), m_BeamBarHover, owner,
-        scale, windowWidth, windowHeight, m_Preferences->beamCompactPosition == 1, scroll, origin, body,
+        scale, windowWidth, windowHeight, m_Preferences->beamCompactPosition == 1, scroll, origin, body, popup,
         m_Preferences->beamCompactOpacity / 100.0f, m_Preferences->beamCompactPosition,
         m_Preferences->beamCompactAutoSize, m_Preferences->beamCompactSize, m_Preferences->beamCompactMargin);
     if (surface == nullptr) return;
@@ -1855,6 +1858,7 @@ void Session::beamRenderCompact(bool force)
     m_BeamBarScrollRow = scroll;
     m_BeamBarRect = {origin.x, origin.y, surface->w, surface->h};
     m_BeamCompactBody = {origin.x + body.x, origin.y + body.y, body.w, body.h};
+    m_BeamCompactPopup = {origin.x + popup.x, origin.y + popup.y, popup.w, popup.h};
     m_BeamBarTile = {};
     m_OverlayManager.setBeamPosition(origin);
     m_BeamBarButtons = buttons;
@@ -1893,6 +1897,9 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         return r.w > 0 && r.h > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
     };
     auto inSurface = [&](int x, int y) { return inRect(m_BeamBarRect, x, y); };
+    auto inControls = [&](int x, int y) {
+        return inRect(m_BeamCompactBody, x, y) || inRect(m_BeamCompactPopup, x, y);
+    };
     auto menuForAction = [](int action) {
         switch (action) {
         case BeamBar::ActionAudio: return BeamMenu::Audio;
@@ -1908,11 +1915,15 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
         m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
         beamRenderBar(true);
     };
-    // A press on the panel or its popup runs the button under it; the panel itself never moves.
-    auto press = [&](int x, int y) {
-        if (inSurface(x, y)) {
+    auto press = [&](int x, int y, bool activate) {
+        // Claim the whole gesture, including its release after the overlay closes.
+        m_BeamOverlayInput.remember(event);
+        if (!inControls(x, y)) {
+            beamToggleBar();
+            return true;
+        }
+        if (activate) {
             m_BeamCompactCloseAt = 0;
-            m_BeamOverlayInput.remember(event);
             m_BeamCompactLastActive = now;
             const int hit = BeamBar::hitTest(m_BeamBarButtons, x - m_BeamBarRect.x, y - m_BeamBarRect.y);
             if (hit >= 0 && m_BeamBarButtons[hit].action == BeamBar::ActionVolume && m_BeamBarButtons[hit].enabled) {
@@ -1934,19 +1945,8 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
             }
             else if (hit >= 0) beamBarActivate(hit);
             else if (m_BeamMenu != BeamMenu::Root) closePopup();
-            return true;
         }
-        if (m_BeamMenu != BeamMenu::Root) {
-            m_BeamOverlayInput.remember(event);
-            closePopup();
-            return true;
-        }
-        if (m_BeamCompactRestoreCapture) {
-            m_BeamOverlayInput.remember(event);
-            beamToggleBar(); // Click back into the game without forwarding this UI gesture.
-            return true;
-        }
-        return false;
+        return true;
     };
     // Keep a slider drag local even outside the popup; its release must not
     // reach the remote desktop. No renderer/device is reopened for a gain change.
@@ -2007,11 +2007,7 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
     }
     case SDL_MOUSEBUTTONDOWN:
         if (event.button.which == SDL_TOUCH_MOUSEID || SDL_GetRelativeMouseMode()) return false;
-        if (event.button.button != SDL_BUTTON_LEFT) {
-            if (inSurface(event.button.x, event.button.y)) { m_BeamOverlayInput.remember(event); return true; }
-            return false;
-        }
-        return press(event.button.x, event.button.y);
+        return press(event.button.x, event.button.y, event.button.button == SDL_BUTTON_LEFT);
     case SDL_MOUSEBUTTONUP:
         if (event.button.which == SDL_TOUCH_MOUSEID) return false;
         return inSurface(event.button.x, event.button.y) || m_BeamMenu != BeamMenu::Root;
@@ -2019,7 +2015,7 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
     {
         int width, height;
         SDL_GetWindowSize(m_Window, &width, &height);
-        return press((int)(event.tfinger.x * width), (int)(event.tfinger.y * height));
+        return press((int)(event.tfinger.x * width), (int)(event.tfinger.y * height), true);
     }
     case SDL_MOUSEWHEEL:
         if (m_BeamMenu != BeamMenu::Root) {
@@ -2094,15 +2090,10 @@ bool Session::beamCompactHandleEvent(const SDL_Event& event)
     case SDL_TEXTINPUT:
         return m_BeamMenu != BeamMenu::Root;
     case SDL_WINDOWEVENT:
-        if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-            m_BeamVolumeDragging = false;
-            m_BeamCompactCloseAt = 0;
-            if (m_BeamMenu != BeamMenu::Root) {
-                m_BeamMenu = BeamMenu::Root; m_BeamBarHover = -1; m_BeamBarScrollRow = 0;
-                beamRenderBar(true);
-            }
-        } else if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) beamRenderBar(true);
-        else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED && !m_BeamCompactHidden) beamRenderBar();
+        if (event.window.windowID != SDL_GetWindowID(m_Window)) return false;
+        if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) beamToggleBar();
+        else if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) beamRenderBar(true);
+        else if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) beamRenderBar();
         return false;
     }
     return false;

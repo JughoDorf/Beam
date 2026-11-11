@@ -31,6 +31,8 @@ int main()
                             assert(int(bar.buttons.size()) == count);
                             assert(bar.scale > 0 && bar.scale <= scale);
                             assert(inside(bar.body, width, height));
+                            assert(within(bar.logo, bar.body));
+                            assert(bar.logo.x + bar.logo.w < bar.buttons.front().x);
                             for (size_t i = 0; i < bar.buttons.size(); ++i) {
                                 assert(within(bar.buttons[i], bar.body));
                                 if (i) assert(bar.buttons[i].x >= bar.buttons[i - 1].x + bar.buttons[i - 1].w);
@@ -69,7 +71,8 @@ int main()
         const auto top = BeamCompactLayout::anchored(1.0f, 1920, 1080, 9, false);
         const auto bottom = BeamCompactLayout::anchored(1.0f, 1920, 1080, 9, true);
         assert(top.body.y == 16 && bottom.body.y + bottom.body.h == 1080 - 16);
-        assert(top.buttons.front().x == top.body.x + 6);
+        assert(top.logo.x == top.body.x + 6);
+        assert(top.buttons.front().x == top.logo.x + top.logo.w + 12);
     }
     int configuredLayouts = 0;
     for (int width : {64, 200, 480, 1280, 1920, 3840})
@@ -83,6 +86,8 @@ int main()
                                 assert(panel.buttons.size() == 9);
                                 assert(panel.body.x >= 0 && panel.body.y >= 0);
                                 assert(panel.body.x+panel.body.w <= width && panel.body.y+panel.body.h <= height);
+                                assert(within(panel.logo, panel.body));
+                                assert(panel.logo.x + panel.logo.w < panel.buttons.front().x);
                                 for (const auto& button : panel.buttons) {
                                     assert(button.x >= panel.body.x && button.y >= panel.body.y);
                                     assert(button.x+button.w <= panel.body.x+panel.body.w);

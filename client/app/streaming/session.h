@@ -434,6 +434,7 @@ private:
     SDL_FingerID m_BeamVolumeFinger = 0;
     SDL_Rect m_BeamVolumeRect = {};
     SDL_Rect m_BeamCompactBody = {};
+    SDL_Rect m_BeamCompactPopup = {};
     int m_BeamCompactPrimaryCount = 0;
     int m_BeamCompactPopupOwner = -1;
     Uint32 m_BeamCompactLastActive = 0;

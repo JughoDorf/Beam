@@ -15,6 +15,7 @@ struct Rect {
 struct Toolbar {
     float scale = 1;
     Rect body;
+    Rect logo;
     std::vector<Rect> buttons;
 };
 
@@ -25,19 +26,21 @@ inline Toolbar toolbar(float requestedScale, int windowWidth, int windowHeight, 
     Toolbar out;
     if (count < 1 || count > 16 || windowWidth < 64 || windowHeight < 64 ||
         !std::isfinite(requestedScale) || requestedScale <= 0) return out;
-    const int nominalWidth = 12 + count*40 + (count-1)*4;
+    const int nominalWidth = 12 + (count+1)*40 + (count-1)*4 + 12;
     out.scale = std::min(requestedScale, std::min((windowWidth-8.0f)/nominalWidth, (windowHeight-8.0f)/52.0f));
     const float s = out.scale;
     const int edge = std::max(1, px(4*s)), pad = std::max(1, px(6*s)), gap = std::max(1, px(4*s));
+    const int brandGap = std::max(1, px(12*s));
     const int button = std::max(1, px(40*s));
-    const int width = 2*pad + count*button + (count-1)*gap;
+    const int width = 2*pad + (count+1)*button + (count-1)*gap + brandGap;
     const int height = 2*pad + button;
     // Integer rounding at high DPI must not add pixels past the available edge.
     if (width > windowWidth-2*edge || height > windowHeight-2*edge) {
         return toolbar(s*.97f, windowWidth, windowHeight, count, x, y);
     }
     out.body = {std::clamp(x, edge, windowWidth-width-edge), std::clamp(y, edge, windowHeight-height-edge), width, height};
-    int cursor = out.body.x+pad;
+    out.logo = {out.body.x+pad, out.body.y+pad, button, button};
+    int cursor = out.logo.x + out.logo.w + brandGap;
     for (int i = 0; i < count; ++i) {
         out.buttons.push_back({cursor, out.body.y+pad, button, button});
         cursor += button + gap;

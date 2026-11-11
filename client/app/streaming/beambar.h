@@ -107,12 +107,12 @@ public:
      * following entries are the popup rows for popupOwner (a primary index or -1).
      * Legacy callers use top/bottom centre. A nonnegative position selects the
      * configured anchor with independent automatic/manual sizing and margin.
-     * Rectangles returned in buttons/body are surface-relative; origin
+     * Rectangles returned in buttons/body/popupBody are surface-relative; origin
      * is window-relative. Hidden popup rows have an empty rectangle. No native
      * window is created and the caller alone decides commands and interaction. */
     SDL_Surface* renderCompact(QVector<Button>& buttons, int primaryCount, int hoverIndex, int popupOwner,
                               float scale, int windowWidth, int windowHeight, bool bottom,
-                              int& scrollRow, SDL_Point& origin, SDL_Rect& body, float opacity = 1.0f,
+                              int& scrollRow, SDL_Point& origin, SDL_Rect& body, SDL_Rect& popupBody, float opacity = 1.0f,
                               int position = -1, bool automatic = false, int sizePercent = 100, int marginPercent = 30);
 
     /** Whether a side panel with @p rows rows fits beside the menu in this window. */

@@ -266,7 +266,7 @@ public:
     bool beamStretch;
     bool beamPip;
     bool beamStartAudio;
-    bool beamSwissTheme = true; // Application appearance; independent of stream profiles.
+    bool beamSwissTheme = false; // Application appearance; independent of stream profiles.
     bool beamLightTheme = true; // Effective scheme; the legacy property setter selects manual light/dark.
     bool beamViewOnly; // Beam: watch without sending any input
     bool beamClipboard; // Beam: text copied here can be pasted on the host and back

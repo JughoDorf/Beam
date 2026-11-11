@@ -68,19 +68,31 @@ int main(int argc, char** argv)
     for (const auto size : {QSize(480,360), QSize(900,600), QSize(1920,1080)}) {
         for (int position = 0; position < 6; ++position) {
             QVector<BeamBar::Button> buttons;
-            for (int i = 0; i < 9; ++i) {
-                BeamBar::Button button; button.label = "Beam"; button.icon = BeamBar::IconScreens;
+            const auto add = [&](const char* label, int icon) {
+                BeamBar::Button button; button.label = QString::fromUtf8(label); button.icon = icon;
                 buttons.append(button);
-            }
-            buttons[3].label = "Звук"; buttons[3].icon = BeamBar::IconSound;
+            };
+            add("Экраны", BeamBar::IconScreens); buttons.last().submenu = true;
+            add("BeamPiP", BeamBar::IconPip); buttons.last().enabled = false;
+            add("На весь экран", BeamBar::IconFullscreen);
+            add("Звук", BeamBar::IconSound); buttons.last().active = true;
+            add("Только просмотр", BeamBar::IconControl);
+            add("Диагностика", BeamBar::IconStats); buttons.last().submenu = true;
+            add("Рисование", BeamBar::IconPen);
+            add("Оверлей", BeamBar::IconSettings); buttons.last().submenu = true;
+            add("Отключиться", BeamBar::IconDisconnect); buttons.last().danger = true; buttons.last().separator = true;
             BeamBar::Button slider; slider.action = BeamBar::ActionVolume; slider.label = "Громкость: 50%"; slider.sliderValue = 50;
             buttons.append(slider);
             BeamBar::Button mute; mute.label = "Выключить звук"; mute.icon = BeamBar::IconSoundOff;
             buttons.append(mute);
-            int scroll = 0; SDL_Point origin{}; SDL_Rect body{};
-            auto* panel = bar.renderCompact(buttons, 9, 9, 3, 1.5f, size.width(), size.height(), false, scroll, origin, body,
+            int scroll = 0; SDL_Point origin{}; SDL_Rect body{}, popup{};
+            auto* panel = bar.renderCompact(buttons, 9, 9, 3, 1.5f, size.width(), size.height(), false, scroll, origin, body, popup,
                                              .9f, position, true, 100, 30);
             require(panel && buttons[9].rect.h > 0 && buttons[10].rect.h > 0, "volume slider and mute fit beside compact panel");
+            require(body.w > 0 && popup.w > 0 && !overlaps(body, popup), "compact body and popup have separate input bounds");
+            require(buttons[0].rect.x > body.x + buttons[0].rect.w, "logo has a dedicated slot left of the buttons");
+            require(BeamBar::hitTest(buttons, body.x + buttons[0].rect.w/2, body.y + body.h/2) == -1,
+                    "logo does not trigger a button action");
             for (int i = 0; i < buttons.size(); ++i) {
                 const auto& r = buttons[i].rect;
                 require(origin.x+r.x >= 0 && origin.y+r.y >= 0 && origin.x+r.x+r.w <= size.width() && origin.y+r.y+r.h <= size.height(),

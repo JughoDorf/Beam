@@ -150,8 +150,8 @@ static void nativeSchemeNotification(Qt::ColorScheme scheme) {
 
 static void checkAppearancePreferences(StreamingPreferences* prefs, QQmlEngine& engine, const QString& guiPath) {
     using P = StreamingPreferences;
-    require(prefs->beamSwissTheme && prefs->getBeamColorScheme() == P::BCS_SYSTEM,
-            "fresh clients default to Neo-Swiss and the system color scheme");
+    require(!prefs->beamSwissTheme && prefs->getBeamColorScheme() == P::BCS_SYSTEM,
+            "fresh clients default to Beam and the system color scheme");
     require(prefs->beamLightTheme != prefs->isBeamSystemDarkTheme(), "fresh effective color matches the system");
     QSettings settings;
     require(!settings.contains("beamSwissTheme") && !settings.contains("beamColorScheme") && !settings.contains("beamLightTheme"),
@@ -187,7 +187,7 @@ static void checkAppearancePreferences(StreamingPreferences* prefs, QQmlEngine& 
     removeAppearance();
     settings.setValue("beamLightTheme", false);
     prefs->reload();
-    require(prefs->beamSwissTheme && !prefs->beamLightTheme && prefs->getBeamColorScheme() == P::BCS_DARK,
+    require(!prefs->beamSwissTheme && !prefs->beamLightTheme && prefs->getBeamColorScheme() == P::BCS_DARK,
             "a stored legacy color is preserved even when no style key exists");
     settings.setValue("beamColorScheme", 99);
     prefs->reload();
@@ -262,7 +262,7 @@ static void checkAppearancePreferences(StreamingPreferences* prefs, QQmlEngine& 
     // Only this test's isolated temporary INI is cleared before the layout tests.
     settings.clear();
     prefs->reload();
-    require(prefs->beamSwissTheme && prefs->getBeamColorScheme() == P::BCS_SYSTEM,
+    require(!prefs->beamSwissTheme && prefs->getBeamColorScheme() == P::BCS_SYSTEM,
             "clearing the isolated fixture restores fresh-install defaults");
     std::printf("PASS appearance defaults, legacy migration, native events, palettes and persistence\n");
 }
@@ -509,7 +509,8 @@ int main(int argc, char** argv) {
     prefs->setProperty("beamCompactMargin", 80);
     prefs->setProperty("beamCompactPosition", 5); QTest::qWait(50);
     require(compactPanel->height() > compactAutoHeight, "manual panel size changes its production preview");
-    require(compactPanel->x() > compactPreview->width()/2 && compactPanel->y() > compactPreview->height()/2,
+    require(compactPanel->x() + compactPanel->width()/2 > compactPreview->width()/2 &&
+            compactPanel->y() + compactPanel->height()/2 > compactPreview->height()/2,
             "bottom-right position uses the right corner");
     prefs->save(); prefs->beamCompactPosition = 0; prefs->beamCompactAutoSize = true; prefs->beamCompactSize = 100; prefs->beamCompactMargin = 30;
     prefs->reload();
