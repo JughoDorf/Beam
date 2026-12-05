@@ -1,0 +1,535 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { BeamIcon } from "icons.slint";
+
+export component BeamButton inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <string> trailing-icon;
+    in property <string> hint: text;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    in property <bool> primary: false;
+    in property <bool> pill: false;
+    in property <bool> quiet: false;
+    in property <bool> stretch-label: false;
+    in property <bool> tooltip: icon != "" && text == "";
+    in property <length> control-height: 36px;
+    callback clicked;
+    out property <bool> hovered: pointer.has-hover;
+    min-height: control-height;
+    preferred-height: control-height;
+    max-height: control-height;
+    min-width: text == "" ? control-height : content.min-width;
+    max-width: text == "" ? control-height : 10000px;
+    border-radius: Theme.control-radius;
+    border-width: 1px;
+    border-color: keys.has-focus || (active && pill) ? Theme.accent
+        : quiet || primary ? transparent : Theme.secondary-border;
+    background: primary ? (pointer.pressed ? Theme.primary-pressed : pointer.has-hover ? Theme.primary-hover : Theme.primary)
+        : active ? Theme.selected : pointer.has-hover ? Theme.secondary-hover
+        : quiet ? transparent : Theme.secondary;
+    opacity: enabled ? 1 : 0.5;
+    animate background, border-color, opacity { duration: 120ms; easing: ease-out; }
+    accessible-role: button;
+    accessible-label: hint;
+    accessible-enabled: enabled;
+    // A popup can move focus. Run accessibility actions after AccessKit
+    // returns from the current Windows action callback.
+    accessible-action-default => { if root.enabled { invoke.start(); } }
+    invoke := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => { self.stop(); if root.enabled { root.clicked(); } }
+    }
+    forward-focus: keys;
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    content := HorizontalLayout {
+        padding-left: root.text == "" ? 0px : (root.pill ? 7px : 12px);
+        padding-right: self.padding-left;
+        spacing: 7px;
+        alignment: root.stretch-label ? (root.trailing-icon == "" ? start : stretch) : center;
+        if root.icon != "": Rectangle {
+            width: 17px;
+            BeamIcon {
+                name: root.icon;
+                width: 17px; height: 17px;
+                x: 0px; y: (parent.height - self.height) / 2;
+                colorize: root.primary ? Theme.primary-text : root.active ? Theme.selected-text : Theme.text;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.primary ? Theme.primary-text : root.active ? Theme.selected-text : Theme.text;
+            font-size: 13px;
+            font-weight: root.primary || root.active ? 650 : 550;
+            vertical-alignment: center;
+        }
+        if root.trailing-icon != "" && root.stretch-label: Rectangle { horizontal-stretch: 1; }
+        if root.trailing-icon != "": Rectangle {
+            width: 17px;
+            BeamIcon {
+                name: root.trailing-icon;
+                width: 17px; height: 17px;
+                x: 0px; y: (parent.height - self.height) / 2;
+                colorize: Theme.muted;
+            }
+        }
+    }
+    pointer := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keys.focus(); root.clicked(); }
+    }
+    private property <int> hint-id: 0;
+    init => { if root.tooltip { root.hint-id = BeamMenus.allocate(); } }
+    changed hovered => {
+        if !self.hovered && BeamHints.owner == self.hint-id { BeamHints.label = ""; }
+    }
+    Timer {
+        interval: 500ms;
+        running: root.tooltip && root.hovered && !BeamMenus.open;
+        triggered => {
+            self.stop();
+            BeamHints.owner = root.hint-id;
+            BeamHints.label = root.hint;
+            BeamHints.left = root.absolute-position.x;
+            BeamHints.top = root.absolute-position.y;
+            BeamHints.bottom = root.absolute-position.y + root.height;
+        }
+    }
+}
+
+export component BeamPrimaryButton inherits BeamButton { primary: true; }
+export component BeamSecondaryButton inherits BeamButton {}
+export component BeamPillToggle inherits BeamButton { pill: true; control-height: 32px; }
+
+export component BeamCard inherits Rectangle {
+    in property <bool> hovered: false;
+    background: hovered ? Theme.card-hover : Theme.card;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: Theme.card-radius;
+    animate background { duration: 120ms; easing: ease-out; }
+    @children
+}
+
+export component BeamToggle inherits Rectangle {
+    in property <string> text;
+    in property <string> description;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled;
+    min-height: description == "" ? 32px : max(49px, labels.min-height);
+    opacity: enabled ? 1 : 0.55;
+    border-width: keys.has-focus ? 1px : 0px;
+    border-color: Theme.accent;
+    border-radius: Theme.control-radius;
+    accessible-role: switch;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-checked: checked;
+    accessible-action-default => { invoke.start(); }
+    invoke := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => { self.stop(); root.flip(); }
+    }
+    forward-focus: keys;
+    function flip() {
+        if root.enabled { root.checked = !root.checked; root.toggled(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.flip(); return accept; }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        labels := VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Text { text: root.text; color: Theme.text; font-weight: 550; wrap: word-wrap; }
+            if root.description != "": Text {
+                text: root.description; color: Theme.muted; font-size: 12px; wrap: word-wrap;
+            }
+        }
+        Rectangle {
+            width: 38px;
+            Rectangle {
+                x: 0px; y: (parent.height - 22px) / 2;
+                width: 38px; height: 22px;
+                border-radius: 11px;
+                background: root.checked ? Theme.accent : Theme.switch-off;
+                animate background { duration: 140ms; easing: ease-out; }
+                Rectangle {
+                    x: root.checked ? 19px : 3px; y: 3px;
+                    width: 16px; height: 16px; border-radius: 8px;
+                    background: #f8fafc;
+                    animate x { duration: 150ms; easing: ease-in-out; }
+                }
+            }
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { keys.focus(); root.flip(); }
+    }
+}
+
+export component BeamInput inherits Rectangle {
+    in property <string> placeholder;
+    in property <string> leading-icon;
+    in property <string> trailing-icon;
+    in property <string> trailing-label;
+    in property <bool> enabled: true;
+    in property <InputType> input-type: InputType.text;
+    in-out property <string> text <=> editor.text;
+    callback accepted <=> editor.accepted;
+    callback edited <=> editor.edited;
+    callback trailing-clicked;
+    min-width: 100px;
+    min-height: 38px;
+    border-radius: Theme.control-radius;
+    border-width: 1px;
+    border-color: editor.has-focus ? Theme.accent : Theme.field-border;
+    background: Theme.field;
+    animate border-color { duration: 120ms; }
+    accessible-role: text-input;
+    accessible-enabled: enabled;
+    accessible-label: placeholder;
+    accessible-placeholder-text: placeholder;
+    accessible-value: root.input-type == InputType.password ? "" : root.text;
+    accessible-action-set-value(value) => { if root.enabled { root.text = value; root.edited(); } }
+    forward-focus: editor;
+    public function focus-editor() { editor.focus(); }
+    HorizontalLayout {
+        padding-left: 11px; padding-right: root.trailing-icon == "" ? 10px : 3px;
+        spacing: 8px;
+        if root.leading-icon != "": Rectangle {
+            width: 17px;
+            BeamIcon { name: root.leading-icon; width: 17px; height: 17px; x: 0px; y: (parent.height - self.height) / 2; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            Text {
+                x: 0px; width: parent.width;
+                text: root.placeholder;
+                visible: root.text == "";
+                color: Theme.muted;
+                overflow: elide;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+            }
+            editor := TextInput {
+                width: parent.width; height: parent.height;
+                enabled: root.enabled;
+                color: Theme.text;
+                single-line: true;
+                vertical-alignment: center;
+                input-type: root.input-type;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: white;
+            }
+        }
+        if root.trailing-icon != "": Rectangle {
+            width: 30px;
+            BeamSecondaryButton {
+                x: 0px; y: (parent.height - self.height) / 2;
+                width: 30px; height: 30px;
+                icon: root.trailing-icon;
+                hint: root.trailing-label;
+                control-height: 30px;
+                quiet: true;
+                enabled: root.enabled;
+                clicked => { root.trailing-clicked(); }
+            }
+        }
+    }
+}
+
+export component BeamSlider inherits Rectangle {
+    in property <string> label;
+    in property <int> minimum;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    in property <bool> enabled: true;
+    in-out property <int> value: minimum;
+    private property <float> fraction: clamp((value - minimum) / max(1, maximum - minimum), 0, 1);
+    height: 28px;
+    opacity: enabled ? 1 : 0.55;
+    accessible-role: slider;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-value: value;
+    accessible-value-minimum: minimum;
+    accessible-value-maximum: maximum;
+    accessible-value-step: step;
+    accessible-action-increment => { root.set-value(root.value + root.step); }
+    accessible-action-decrement => { root.set-value(root.value - root.step); }
+    accessible-action-set-value(number) => { if number.is-float() { root.set-value(number.to-float()); } }
+    forward-focus: keys;
+    function set-value(number: float) {
+        if root.enabled {
+            root.value = clamp(root.minimum + round((number - root.minimum) / root.step) * root.step, root.minimum, root.maximum);
+        }
+    }
+    function seek(position: length) {
+        root.set-value(root.minimum + (root.maximum - root.minimum) * clamp((position - 8px) / max(1px, root.width - 16px), 0, 1));
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow || event.text == Key.RightArrow {
+                root.set-value(root.value + (event.text == Key.LeftArrow ? -root.step : root.step));
+                return accept;
+            }
+            return reject;
+        }
+    }
+    rail := Rectangle {
+        x: 8px; width: root.width - 16px; height: 4px; y: (root.height - self.height) / 2;
+        border-radius: 2px; background: Theme.switch-off;
+        Rectangle { x: 0; width: parent.width * root.fraction; height: 100%; background: Theme.accent; border-radius: 2px; }
+    }
+    Rectangle {
+        x: rail.width * root.fraction; width: 16px; height: 16px; y: (root.height - self.height) / 2;
+        border-radius: 8px; background: Theme.accent;
+        border-width: keys.has-focus ? 2px : 0px; border-color: Theme.text;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                keys.focus();
+                root.seek(self.mouse-x);
+            }
+        }
+        moved => { if self.pressed { root.seek(self.mouse-x); } }
+    }
+}
+
+export component BeamMenuSurface inherits BeamCard {
+    drop-shadow-color: #00000066;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-blur: 9px;
+    @children
+}
+
+export global BeamMenus {
+    in-out property <bool> open: false;
+    in-out property <int> owner: 0;
+    in-out property <int> counter: 0;
+    in-out property <int> selection: -1;
+    in-out property <int> selected-owner: 0;
+    in-out property <[string]> labels: [];
+    in-out property <[string]> icons: [];
+    in-out property <length> right: 0px;
+    in-out property <length> top: 0px;
+    in-out property <length> bottom: 0px;
+    in-out property <length> width: 0px;
+    in-out property <int> checked: -1;
+    in-out property <int> disabled: -1;
+    in-out property <int> highlighted: -1;
+    in-out property <bool> prefer-above: false;
+
+    public function allocate() -> int { counter += 1; return counter; }
+    public function show(id: int, labels: [string], icons: [string], right: length,
+        top: length, bottom: length, width: length, checked: int, disabled: int, above: bool) {
+        self.owner = id;
+        self.labels = labels;
+        self.icons = icons;
+        self.right = right;
+        self.top = top;
+        self.bottom = bottom;
+        self.width = width;
+        self.checked = checked;
+        self.disabled = disabled;
+        self.prefer-above = above;
+        self.highlighted = checked >= 0 ? checked : 0;
+        self.selection = -1;
+        self.selected-owner = 0;
+        self.open = true;
+    }
+    public function close() { self.open = false; }
+    public function choose(index: int) {
+        if index >= 0 && index < self.labels.length && index != self.disabled {
+            self.selected-owner = self.owner;
+            self.selection = index;
+            self.close();
+        }
+    }
+}
+
+export global BeamHints {
+    in-out property <int> owner: 0;
+    in-out property <string> label: "";
+    in-out property <length> left;
+    in-out property <length> top;
+    in-out property <length> bottom;
+}
+
+export component BeamHintLayer inherits Rectangle {
+    visible: BeamHints.label != "" && !BeamMenus.open;
+    BeamCard {
+        x: clamp(BeamHints.left, 8px, root.width - self.width - 8px);
+        y: BeamHints.bottom + self.height + 8px <= root.height
+            ? BeamHints.bottom + 5px : max(8px, BeamHints.top - self.height - 5px);
+        width: min(root.width - 16px, label.preferred-width + 16px);
+        height: 28px;
+        label := Text {
+            text: BeamHints.label; color: Theme.text; font-size: 12px;
+            horizontal-alignment: center; vertical-alignment: center;
+        }
+    }
+}
+
+export component BeamMenuLayer inherits FocusScope {
+    visible: BeamMenus.open;
+    enabled: BeamMenus.open;
+    private property <bool> shown: BeamMenus.open;
+    changed shown => { if self.shown { root.focus(); } }
+    key-pressed(event) => {
+        if event.text == Key.Escape { BeamMenus.close(); return accept; }
+        if event.text == Key.DownArrow || event.text == Key.UpArrow {
+            let step = event.text == Key.DownArrow ? 1 : -1;
+            let index = clamp(BeamMenus.highlighted + step, 0, BeamMenus.labels.length - 1);
+            BeamMenus.highlighted = index == BeamMenus.disabled
+                ? clamp(index + step, 0, BeamMenus.labels.length - 1) : index;
+            return accept;
+        }
+        if event.text == Key.Return || event.text == " " {
+            BeamMenus.choose(BeamMenus.highlighted);
+            return accept;
+        }
+        return reject;
+    }
+    TouchArea { clicked => { BeamMenus.close(); } }
+    BeamMenuSurface {
+        width: min(root.width - 16px, BeamMenus.width);
+        height: min(250px, BeamMenus.labels.length * 34px + 12px);
+        x: clamp(BeamMenus.right - self.width, 8px, root.width - self.width - 8px);
+        y: BeamMenus.prefer-above || BeamMenus.bottom + self.height + 8px > root.height
+            ? max(8px, BeamMenus.top - self.height - 4px) : BeamMenus.bottom + 4px;
+        TouchArea {}
+        ScrollView {
+            x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px;
+            vertical-scrollbar-policy: always-off;
+            horizontal-scrollbar-policy: always-off;
+            viewport-width: self.width;
+            VerticalLayout {
+                width: parent.width;
+                for choice[index] in BeamMenus.labels: BeamSecondaryButton {
+                    text: choice;
+                    icon: index < BeamMenus.icons.length ? BeamMenus.icons[index] : index == BeamMenus.checked ? "check" : "";
+                    enabled: index != BeamMenus.disabled;
+                    active: index == BeamMenus.highlighted;
+                    stretch-label: true;
+                    quiet: true;
+                    control-height: 34px;
+                    clicked => { BeamMenus.choose(index); }
+                }
+            }
+        }
+    }
+}
+
+export component BeamDropdown inherits Rectangle {
+    in property <[string]> choices;
+    in property <string> label;
+    in property <string> display-text;
+    in property <bool> enabled: true;
+    in property <length> popup-width: self.width;
+    in property <bool> open-above: false;
+    in property <bool> update-index: true;
+    in-out property <int> current-index: 0;
+    private property <int> menu-id: 0;
+    private property <bool> expanded: BeamMenus.open && BeamMenus.owner == menu-id;
+    private property <int> action: BeamMenus.selected-owner == menu-id ? BeamMenus.selection : -1;
+    callback picked(int);
+    init => { root.menu-id = BeamMenus.allocate(); }
+    changed action => {
+        if self.action >= 0 {
+            if self.update-index { self.current-index = self.action; }
+            self.picked(self.action);
+        }
+    }
+    min-height: 36px;
+    max-height: 36px;
+    min-width: trigger.min-width;
+    accessible-role: combobox;
+    accessible-label: label;
+    accessible-value: display-text != "" ? display-text : current-index >= 0 && current-index < choices.length ? choices[current-index] : "";
+    accessible-enabled: enabled;
+    accessible-expanded: expanded;
+    accessible-action-default => { if root.enabled { invoke.start(); } }
+    accessible-action-expand => { if root.enabled && !root.expanded { invoke.start(); } }
+    invoke := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => { self.stop(); root.show-choices(); }
+    }
+    forward-focus: trigger;
+    function show-choices() {
+        BeamMenus.show(root.menu-id, root.choices, [], root.absolute-position.x + root.width,
+            root.absolute-position.y, root.absolute-position.y + root.height, root.popup-width,
+            root.current-index, -1, root.open-above);
+    }
+    trigger := BeamSecondaryButton {
+        text: root.display-text != "" ? root.display-text : root.current-index >= 0 && root.current-index < root.choices.length ? root.choices[root.current-index] : "";
+        hint: root.label;
+        trailing-icon: "chevron";
+        stretch-label: true;
+        enabled: root.enabled;
+        active: root.expanded;
+        clicked => { root.show-choices(); }
+    }
+}
+
+export component BeamToast inherits Rectangle {
+    in property <length> available-width;
+    in property <string> message;
+    in property <bool> warning;
+    in property <bool> showing;
+    width: min(root.available-width - 24px, max(172px, label.preferred-width + 54px), 510px);
+    height: 36px;
+    x: (root.available-width - self.width) / 2;
+    y: root.showing ? 20px : 13px;
+    opacity: root.showing ? 1 : 0;
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: root.warning ? #b77c33 : #3764a0;
+    background: #0f1729f4;
+    animate opacity, y { duration: 180ms; easing: ease-out; }
+    BeamIcon {
+        x: 13px; y: 9px; width: 18px; height: 18px;
+        name: root.warning ? "network" : "check";
+        colorize: root.warning ? #f59e0b : #7db4ff;
+    }
+    label := Text {
+        x: 39px;
+        width: parent.width - 50px;
+        height: parent.height;
+        text: root.message;
+        color: #f1f5f9;
+        font-size: 13px;
+        font-weight: 550;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}

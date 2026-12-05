@@ -2,6 +2,9 @@
  * @file src/beam/users.cpp
  * @brief Definitions for Beam user accounts.
  */
+#ifdef BEAM_RUST_HOST
+#include "src/beam/users_rust.h"
+#else
 // standard includes
 #include <algorithm>
 #include <chrono>
@@ -104,6 +107,7 @@ namespace beam::users {
           {"displays", user.displays},
           {"enabled", user.enabled},
           {"silent", user.silent},
+          {"pairing_revision", user.pairing_revision},
         });
       }
       nlohmann::json root {
@@ -177,6 +181,7 @@ namespace beam::users {
           user.displays = node.value("displays", std::vector<std::string> {});
           user.enabled = node.value("enabled", true);
           user.silent = node.value("silent", false);
+          user.pairing_revision = node.value("pairing_revision", ""s);
           if (valid_name(user.name) && !user.salt.empty() && !user.key.empty()) {
             store.push_back(std::move(user));
           }
@@ -200,6 +205,12 @@ namespace beam::users {
       return std::nullopt;
     }
     return *it;
+  }
+
+  bool accepts_pairing(std::string_view name, std::string_view revision) {
+    std::lock_guard lock {store_mutex};
+    const auto it = std::ranges::find(store, name, &user_t::name);
+    return it != store.end() && it->enabled && it->pairing_revision == revision;
   }
 
   std::vector<user_t> list() {
@@ -233,6 +244,9 @@ namespace beam::users {
     stored.gamepad = user.gamepad;
     stored.drawing = user.drawing;
     stored.displays = user.displays;
+    if (!password.empty() || !user.enabled || stored.enabled != user.enabled) {
+      stored.pairing_revision = random_hex(16);
+    }
     stored.enabled = user.enabled;
     stored.silent = user.silent;
     if (!password.empty()) {
@@ -244,23 +258,27 @@ namespace beam::users {
       }
     }
 
+    auto prior = store;
     if (existing == store.end()) {
       store.push_back(std::move(stored));
     } else {
       *existing = std::move(stored);
     }
-    return write_store() ? ""s : "Не удалось сохранить файл пользователей"s;
+    if (write_store()) return {};
+    store = std::move(prior);
+    return "Не удалось сохранить файл пользователей"s;
   }
 
   bool remove(std::string_view name) {
     std::lock_guard lock {store_mutex};
+    auto prior = store;
     const auto removed = std::erase_if(store, [&](const user_t &user) {
       return user.name == name;
     });
-    if (removed) {
-      write_store();
-    }
-    return removed > 0;
+    if (!removed) return false;
+    if (write_store()) return true;
+    store = std::move(prior);
+    return false;
   }
 
   std::string derive_key(std::string_view password, std::string_view salt_hex, int iterations) {
@@ -333,3 +351,4 @@ namespace beam::users {
   }
 
 }  // namespace beam::users
+#endif

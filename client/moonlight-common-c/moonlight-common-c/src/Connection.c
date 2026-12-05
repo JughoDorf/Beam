@@ -1,10 +1,15 @@
 #include "Limelight-internal.h"
+#if defined(__ANDROID__) && defined(BEAM_RUST_CONNECTION)
+#include <openssl/crypto.h>
+#endif
 
+#ifndef BEAM_RUST_CONNECTION
 static int stage = STAGE_NONE;
 static ConnListenerConnectionTerminated originalTerminationCallback;
 static bool alreadyTerminated;
 static PLT_THREAD terminationCallbackThread;
 static int terminationCallbackErrorCode;
+#endif
 
 // Common globals
 char* RemoteAddrString;
@@ -17,7 +22,9 @@ CONNECTION_LISTENER_CALLBACKS ListenerCallbacks;
 DECODER_RENDERER_CALLBACKS VideoCallbacks;
 AUDIO_RENDERER_CALLBACKS AudioCallbacks;
 int NegotiatedVideoFormat;
+#ifndef BEAM_RUST_CONNECTION
 volatile bool ConnectionInterrupted;
+#endif
 bool HighQualitySurroundSupported;
 bool HighQualitySurroundEnabled;
 OPUS_MULTISTREAM_CONFIGURATION NormalQualityOpusConfig;
@@ -58,6 +65,21 @@ const char* LiGetStageName(int stage) {
     return stageNames[stage];
 }
 
+static void clearConnection(void) {
+    free(RemoteAddrString);
+    RemoteAddrString = NULL;
+#ifdef BEAM_RUST_CONNECTION
+#if defined(__ANDROID__)
+    OPENSSL_cleanse(StreamConfig.remoteInputAesKey, sizeof(StreamConfig.remoteInputAesKey));
+    OPENSSL_cleanse(StreamConfig.remoteInputAesIv, sizeof(StreamConfig.remoteInputAesIv));
+#else
+    SecureZeroMemory(StreamConfig.remoteInputAesKey, sizeof(StreamConfig.remoteInputAesKey));
+    SecureZeroMemory(StreamConfig.remoteInputAesIv, sizeof(StreamConfig.remoteInputAesIv));
+#endif
+#endif
+}
+
+#ifndef BEAM_RUST_CONNECTION
 // Interrupt a pending connection attempt. This interruption happens asynchronously
 // so it is not safe to start another connection before LiStartConnection() returns.
 void LiInterruptConnection(void) {
@@ -137,10 +159,7 @@ void LiStopConnection(void) {
     }
     LC_ASSERT(stage == STAGE_NONE);
     
-    if (RemoteAddrString != NULL) {
-        free(RemoteAddrString);
-        RemoteAddrString = NULL;
-    }
+    clearConnection();
 }
 
 static void terminationCallbackThreadFunc(void* context)
@@ -179,6 +198,8 @@ static void ClInternalConnectionTerminated(int errorCode)
     PltDetachThread(&terminationCallbackThread);
 }
 
+#endif
+
 static bool parseRtspPortNumberFromUrl(const char* rtspSessionUrl, uint16_t* port)
 {
     // If the session URL is not present, we will just use the well known port
@@ -205,39 +226,33 @@ static bool parseRtspPortNumberFromUrl(const char* rtspSessionUrl, uint16_t* por
     return true;
 }
 
-// Starts the connection to the streaming machine
-int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig, PCONNECTION_LISTENER_CALLBACKS clCallbacks,
-    PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
-    void* audioContext, int arFlags) {
-    int err;
-
+// Configure the shared native protocol state and callbacks.
+static int prepareConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig,
+    PCONNECTION_LISTENER_CALLBACKS clCallbacks, PDECODER_RENDERER_CALLBACKS drCallbacks,
+    PAUDIO_RENDERER_CALLBACKS arCallbacks) {
     if (drCallbacks != NULL && (drCallbacks->capabilities & CAPABILITY_PULL_RENDERER) && drCallbacks->submitDecodeUnit) {
         Limelog("CAPABILITY_PULL_RENDERER cannot be set with a submitDecodeUnit callback\n");
         LC_ASSERT(false);
-        err = -1;
-        goto Cleanup;
+        return -1;
     }
 
     if (drCallbacks != NULL && (drCallbacks->capabilities & CAPABILITY_PULL_RENDERER) && (drCallbacks->capabilities & CAPABILITY_DIRECT_SUBMIT)) {
         Limelog("CAPABILITY_PULL_RENDERER and CAPABILITY_DIRECT_SUBMIT cannot be set together\n");
         LC_ASSERT(false);
-        err = -1;
-        goto Cleanup;
+        return -1;
     }
 
     if (serverInfo->serverCodecModeSupport == 0) {
         Limelog("serverCodecModeSupport field in SERVER_INFORMATION must be set!\n");
         LC_ASSERT(false);
-        err = -1;
-        goto Cleanup;
+        return -1;
     }
 
     // Extract the appversion from the supplied string
     if (extractVersionQuadFromString(serverInfo->serverInfoAppVersion,
                                      AppVersionQuad) < 0) {
         Limelog("Invalid appversion string: %s\n", serverInfo->serverInfoAppVersion);
-        err = -1;
-        goto Cleanup;
+        return -1;
     }
 
     // Replace missing callbacks with placeholders
@@ -254,14 +269,19 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
     // after LiStopConnection() is called.
     //
     // Initialize ListenerCallbacks before anything that could call Limelog().
-    originalTerminationCallback = clCallbacks->connectionTerminated;
     memcpy(&ListenerCallbacks, clCallbacks, sizeof(ListenerCallbacks));
+#ifndef BEAM_RUST_CONNECTION
+    originalTerminationCallback = clCallbacks->connectionTerminated;
     ListenerCallbacks.connectionTerminated = ClInternalConnectionTerminated;
+#endif
 
     memset(&LocalAddr, 0, sizeof(LocalAddr));
     NegotiatedVideoFormat = 0;
     memcpy(&StreamConfig, streamConfig, sizeof(StreamConfig));
     RemoteAddrString = strdup(serverInfo->address);
+    if (RemoteAddrString == NULL) {
+        return -1;
+    }
 
     // The values in RTSP SETUP will be used to populate these.
     VideoPortNumber = 0;
@@ -279,15 +299,16 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
         Limelog("RTSP port: %u\n", RtspPortNumber);
     }
 
+#ifndef BEAM_RUST_CONNECTION
     alreadyTerminated = false;
     ConnectionInterrupted = false;
+#endif
     
     // Validate the audio configuration
     if (MAGIC_BYTE_FROM_AUDIO_CONFIG(StreamConfig.audioConfiguration) != 0xCA ||
             CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(StreamConfig.audioConfiguration) > AUDIO_CONFIGURATION_MAX_CHANNEL_COUNT) {
         Limelog("Invalid audio configuration specified\n");
-        err = -1;
-        goto Cleanup;
+        return -1;
     }
 
     // FEC only works in 16 byte chunks, so we must round down
@@ -296,8 +317,7 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
 
     if (StreamConfig.packetSize == 0) {
         Limelog("Invalid packet size specified\n");
-        err = -1;
-        goto Cleanup;
+        return -1;
     }
 
     // Height must not be odd or NVENC will fail to initialize
@@ -329,6 +349,89 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
         VideoCallbacks.capabilities &= ~CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC;
     }
     
+    return 0;
+}
+
+static int resolveLocalAddress(void) {
+    SOCKADDR_LEN localAddrLen;
+    int err = getLocalAddressByUdpConnect(&RemoteAddr, AddrLen, RtspPortNumber, &LocalAddr, &localAddrLen);
+    if (err == 0) {
+        LC_ASSERT(localAddrLen == AddrLen);
+    }
+    return err;
+}
+
+static void configureRoute(void) {
+    // If STREAM_CFG_AUTO was requested, determine the streamingRemotely value
+    // now that we have resolved the target address and impose the video packet
+    // size cap if required.
+    if (StreamConfig.streamingRemotely == STREAM_CFG_AUTO) {
+        bool isNat64 = isNat64SynthesizedAddress(&RemoteAddr);
+
+        // It's possible to have a NAT64 prefix on a ULA or other private range,
+        // so we must exclude NAT64 addresses from our local address checks.
+        if (!isNat64 && isPrivateNetworkAddress(&RemoteAddr)) {
+            StreamConfig.streamingRemotely = STREAM_CFG_LOCAL;
+        }
+        else {
+            StreamConfig.streamingRemotely = STREAM_CFG_REMOTE;
+
+            if (RemoteAddr.ss_family == AF_INET || isNat64) {
+                // Cap packet size at 1024 for remote IPv4 streaming to avoid fragmentation.
+                Limelog("Packet size capped at 1024 bytes for remote IPv4 streaming\n");
+                StreamConfig.packetSize = 1024;
+            }
+            else {
+                // IPv6 guarantees a minimum MTU of 1280 before fragmentation, so use a higher
+                // packet size cap for remote IPv6 streaming (when not using NAT64 which isn't
+                // end-to-end IPv6 traffic).
+                Limelog("Packet size capped at 1184 bytes for remote IPv6 streaming\n");
+                StreamConfig.packetSize = 1184;
+            }
+        }
+    }
+}
+
+#ifdef BEAM_RUST_CONNECTION
+int beam_connection_prepare(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig,
+    PCONNECTION_LISTENER_CALLBACKS clCallbacks, PDECODER_RENDERER_CALLBACKS drCallbacks,
+    PAUDIO_RENDERER_CALLBACKS arCallbacks) {
+    return prepareConnection(serverInfo, streamConfig, clCallbacks, drCallbacks, arCallbacks);
+}
+
+int beam_connection_resolve(int testPort) {
+    return resolveHostName(RemoteAddrString, AF_UNSPEC, testPort, &RemoteAddr, &AddrLen);
+}
+
+int beam_connection_configure_route(void) {
+    int err = resolveLocalAddress();
+    if (err == 0) {
+        configureRoute();
+    }
+    return err;
+}
+
+int beam_connection_rtsp(const char* url, int codecModes) {
+    SERVER_INFORMATION host = {0};
+    host.address = RemoteAddrString;
+    host.rtspSessionUrl = url;
+    host.serverCodecModeSupport = codecModes;
+    return performRtspHandshake(&host);
+}
+
+void beam_connection_clear(void) {
+    clearConnection();
+}
+#else
+// Starts the connection to the streaming machine.
+int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION streamConfig, PCONNECTION_LISTENER_CALLBACKS clCallbacks,
+    PDECODER_RENDERER_CALLBACKS drCallbacks, PAUDIO_RENDERER_CALLBACKS arCallbacks, void* renderContext, int drFlags,
+    void* audioContext, int arFlags) {
+    int err = prepareConnection(serverInfo, streamConfig, clCallbacks, drCallbacks, arCallbacks);
+    if (err != 0) {
+        goto Cleanup;
+    }
+
     Limelog("Initializing platform...");
     ListenerCallbacks.stageStarting(STAGE_PLATFORM_INIT);
     err = initializePlatform();
@@ -378,16 +481,11 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
         goto Cleanup;
     }
 
-    // Resolve LocalAddr by RemoteAddr.
-    {
-        SOCKADDR_LEN localAddrLen;
-        err = getLocalAddressByUdpConnect(&RemoteAddr, AddrLen, RtspPortNumber, &LocalAddr, &localAddrLen);
-        if (err != 0) {
-            Limelog("failed to resolve local addr: %d\n", err);
-            ListenerCallbacks.stageFailed(STAGE_NAME_RESOLUTION, err);
-            goto Cleanup;
-        }
-        LC_ASSERT(localAddrLen == AddrLen);
+    err = resolveLocalAddress();
+    if (err != 0) {
+        Limelog("failed to resolve local addr: %d\n", err);
+        ListenerCallbacks.stageFailed(STAGE_NAME_RESOLUTION, err);
+        goto Cleanup;
     }
 
     stage++;
@@ -395,34 +493,7 @@ int LiStartConnection(PSERVER_INFORMATION serverInfo, PSTREAM_CONFIGURATION stre
     ListenerCallbacks.stageComplete(STAGE_NAME_RESOLUTION);
     Limelog("done\n");
 
-    // If STREAM_CFG_AUTO was requested, determine the streamingRemotely value
-    // now that we have resolved the target address and impose the video packet
-    // size cap if required.
-    if (StreamConfig.streamingRemotely == STREAM_CFG_AUTO) {
-        bool isNat64 = isNat64SynthesizedAddress(&RemoteAddr);
-
-        // It's possible to have a NAT64 prefix on a ULA or other private range,
-        // so we must exclude NAT64 addresses from our local address checks.
-        if (!isNat64 && isPrivateNetworkAddress(&RemoteAddr)) {
-            StreamConfig.streamingRemotely = STREAM_CFG_LOCAL;
-        }
-        else {
-            StreamConfig.streamingRemotely = STREAM_CFG_REMOTE;
-
-            if (RemoteAddr.ss_family == AF_INET || isNat64) {
-                // Cap packet size at 1024 for remote IPv4 streaming to avoid fragmentation.
-                Limelog("Packet size capped at 1024 bytes for remote IPv4 streaming\n");
-                StreamConfig.packetSize = 1024;
-            }
-            else {
-                // IPv6 guarantees a minimum MTU of 1280 before fragmentation, so use a higher
-                // packet size cap for remote IPv6 streaming (when not using NAT64 which isn't
-                // end-to-end IPv6 traffic).
-                Limelog("Packet size capped at 1184 bytes for remote IPv6 streaming\n");
-                StreamConfig.packetSize = 1184;
-            }
-        }
-    }
+    configureRoute();
 
     Limelog("Initializing audio stream...");
     ListenerCallbacks.stageStarting(STAGE_AUDIO_STREAM_INIT);
@@ -546,6 +617,8 @@ Cleanup:
     }
     return err;
 }
+
+#endif
 
 const char* LiGetLaunchUrlQueryParameters(void) {
     // v0 = Video encryption and control stream encryption v2

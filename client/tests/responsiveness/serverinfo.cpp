@@ -21,8 +21,8 @@ extern "C" const char* LiGetLaunchUrlQueryParameters() { return ""; }
 static const QStringList fields = {
     "hostname", "uniqueid", "mac", "ServerCodecModeSupport", "MaxLumaPixelsHEVC", "LocalIP",
     "HttpsPort", "ExternalPort", "ExternalIP", "state", "PairStatus", "currentgame", "appversion",
-    "GfeVersion", "gputype", "BeamServer", "BeamUser", "BeamControl", "BeamIndependentDisplays",
-    "BeamPreviewSupported", "BeamActiveSessions", "BeamGamepad", "BeamDrawingSupported", "BeamDrawing", "BeamDrawingSeconds"
+    "GfeVersion", "gputype", "BeamServer", "BeamVersion", "BeamUser", "BeamControl", "BeamIndependentDisplays",
+    "BeamPreviewSupported", "BeamActiveSessions", "BeamGamepad", "BeamDrawingSupported", "BeamDrawing", "BeamDrawingProtocol"
 };
 static QString fixture(int modes=40) {
     QString xml = "<root status_code=\"200\"><hostname>Игровой &amp; рабочий ПК</hostname><uniqueid>fixture-uuid</uniqueid>"
@@ -33,10 +33,10 @@ static QString fixture(int modes=40) {
         "<appversion>7.1.431.0</appversion><GfeVersion>3.23.0.74</GfeVersion><gputype>Test GPU</gputype>"
         "<SupportedDisplayMode>";
     for (int i=0;i<modes;++i) xml += QString("<DisplayMode><Width>%1</Width><Height>1080</Height><RefreshRate>120</RefreshRate></DisplayMode>").arg(1920+i);
-    return xml + "</SupportedDisplayMode><BeamServer>1</BeamServer><BeamUser>viewer</BeamUser>"
+    return xml + "</SupportedDisplayMode><BeamServer>1</BeamServer><BeamVersion>2.5.0</BeamVersion><BeamUser>viewer</BeamUser>"
         "<BeamControl>0</BeamControl><BeamIndependentDisplays>1</BeamIndependentDisplays>"
         "<BeamPreviewSupported>1</BeamPreviewSupported><BeamActiveSessions>2</BeamActiveSessions>"
-        "<BeamGamepad>0</BeamGamepad><BeamDrawingSupported>1</BeamDrawingSupported><BeamDrawing>1</BeamDrawing><BeamDrawingSeconds>7</BeamDrawingSeconds></root>";
+        "<BeamGamepad>0</BeamGamepad><BeamDrawingSupported>1</BeamDrawingSupported><BeamDrawing>1</BeamDrawing><BeamDrawingProtocol>2</BeamDrawingProtocol></root>";
 }
 static qint64 run(const QString& xml, bool optimized, int iterations, quint64& checksum) {
     QElapsedTimer timer; timer.start();
@@ -67,7 +67,16 @@ int main(int argc,char** argv) {
     assert(host.name=="Игровой & рабочий ПК" && host.uuid=="fixture-uuid" && host.macAddress.toHex()=="020102030405");
     assert(host.beamUser=="viewer" && !host.beamControl && host.beamActiveSessions==2 && host.beamPreviewSupported);
     assert(host.beamIndependentDisplays && host.pairState==NvComputer::PS_PAIRED && host.currentGameId==42);
-    assert(!host.beamGamepad && host.beamDrawing && host.beamDrawingSeconds==7);
+    assert(!host.beamGamepad && host.beamDrawing);
+    assert(host.beamVersion == "2.5.0");
+    auto legacy = xml;
+    legacy.replace("<BeamDrawingProtocol>2</BeamDrawingProtocol>", "<BeamDrawingSeconds>5</BeamDrawingSeconds>");
+    NvComputer legacyHost(http, legacy);
+    assert(!legacyHost.beamDrawing);
+    auto denied = xml;
+    denied.replace("<BeamDrawing>1</BeamDrawing>", "<BeamDrawing>0</BeamDrawing>");
+    NvComputer deniedHost(http, denied);
+    assert(!deniedHost.beamDrawing);
     assert(host.displayModes.size()==40 && host.displayModes.first().width==1920 && host.displayModes.last().width==1959);
     NvComputer defaults(http,"<root><LocalIP>127.0.0.1</LocalIP><state>SUNSHINE_SERVER_FREE</state><currentgame>99</currentgame></root>");
     assert(defaults.name=="UNKNOWN" && defaults.localAddress.isNull() && defaults.activeHttpsPort==DEFAULT_HTTPS_PORT);

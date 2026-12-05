@@ -1,14 +1,34 @@
 /** @file Read-only WASAPI routing inspection, also available on Windows 10. */
 #pragma once
+#include "src/beam/audio_route.h"
+#ifdef BEAM_RUST_HOST
+#include "audio_apps_rust.h"
+#else
 #include "process_loopback.h"
 #include "process_snapshot.h"
-#include "src/beam/audio_route.h"
 #include <audiopolicy.h>
 #include <propsys.h>
+#endif
 
 namespace beam::routed_audio {
-  using Microsoft::WRL::ComPtr;
   struct device { std::string id, name; bool is_default; };
+
+#ifdef BEAM_RUST_HOST
+  inline std::vector<device> devices() {
+    std::vector<device> result;
+    beam_audio_list_devices([](void *context, const char *id, std::size_t id_size,
+        const char *name, std::size_t name_size, bool is_default) noexcept {
+      auto &devices = *static_cast<std::vector<device> *>(context);
+      devices.push_back({std::string(id, id_size), std::string(name, name_size), is_default});
+    }, &result);
+    return result;
+  }
+
+  inline audio_route::status inspect(const std::string &app, const std::string &capture_id) {
+    return static_cast<audio_route::status>(beam_audio_route_inspect(audio_text(app), audio_text(capture_id)));
+  }
+#else
+  using Microsoft::WRL::ComPtr;
 
   class com_scope {
   public:
@@ -92,4 +112,5 @@ namespace beam::routed_audio {
     process_snapshot::reader reader;
     return inspect(app, capture_id, reader);
   }
+#endif
 }

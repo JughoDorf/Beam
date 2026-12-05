@@ -9,10 +9,18 @@ const props = defineProps([
 ])
 
 const config = ref(props.config)
+
 </script>
 
 <template>
   <div class="config-page">
+    <div class="form-check form-switch mb-3">
+      <input id="beam_auto_tune" class="form-check-input" type="checkbox"
+             :checked="['enabled', 'true', '1', true].includes(config.beam_auto_tune)"
+             @change="config.beam_auto_tune = $event.target.checked ? 'enabled' : 'disabled'">
+      <label class="form-check-label" for="beam_auto_tune">Ограничивать FPS при кодировании на CPU по возможностям процессора</label>
+    </div>
+
     <!-- FEC Percentage -->
     <div class="mb-3">
       <label for="fec_percentage" class="form-label">{{ $t('config.fec_percentage') }}</label>
@@ -138,6 +146,4 @@ const config = ref(props.config)
   </div>
 </template>
 
-<style scoped>
 
-</style>

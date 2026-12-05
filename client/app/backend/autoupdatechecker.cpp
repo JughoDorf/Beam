@@ -1,6 +1,7 @@
 #include "autoupdatechecker.h"
 #include "../beamversion.h"
 #include "../path.h"
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -10,10 +11,24 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <functional>
+#ifdef Q_OS_WIN32
+#include <qt_windows.h>
+#include <shellapi.h>
+#endif
 
 AutoUpdateChecker::AutoUpdateChecker(QObject* parent) : QObject(parent) {}
 AutoUpdateChecker::~AutoUpdateChecker() { clearTransfer(); }
 QNetworkAccessManager* AutoUpdateChecker::createNetworkManager() { return new QNetworkAccessManager(this); }
+QString AutoUpdateChecker::installedServerVersion() const {
+#ifdef Q_OS_WIN32
+    QSettings entry(QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\BeamServer"),
+                    QSettings::Registry64Format);
+    const auto location = entry.value("InstallLocation").toString();
+    if (!location.isEmpty() && QFileInfo(QDir(location).filePath("beam-server.exe")).isFile())
+        return entry.value("DisplayVersion", "unknown").toString();
+#endif
+    return {};
+}
 bool AutoUpdateChecker::supported() const {
 #ifdef Q_OS_WIN32
     return true;
@@ -23,8 +38,13 @@ bool AutoUpdateChecker::supported() const {
 }
 bool AutoUpdateChecker::automatic() const { return QSettings().value("beamupdates/automatic", true).toBool(); }
 bool AutoUpdateChecker::includePreview() const { return QSettings().value("beamupdates/preview", false).toBool(); }
+bool AutoUpdateChecker::automaticInstall() const { return QSettings().value("beamupdates/automaticInstall", false).toBool(); }
 void AutoUpdateChecker::message(const QString& text) { m_Status = text; emit stateChanged(); }
 void AutoUpdateChecker::setAutomatic(bool value) { QSettings().setValue("beamupdates/automatic", value); emit stateChanged(); }
+void AutoUpdateChecker::setAutomaticInstall(bool value) {
+    QSettings().setValue("beamupdates/automaticInstall", value);
+    emit stateChanged();
+}
 void AutoUpdateChecker::setIncludePreview(bool value) {
     if (busy()) return;
     QSettings().setValue("beamupdates/preview", value);
@@ -68,9 +88,12 @@ void AutoUpdateChecker::check(bool manual) {
                              m_Feed.size() <= 512 * 1024 && QJsonDocument::fromJson(m_Feed).isObject();
         clearTransfer();
         if (!success) { m_Feed.clear(); message(manual ? tr("Не удалось проверить обновления. Попробуйте позже.") : QString()); return; }
-        m_Release = beamFindClientUpdate(m_Feed, BEAM_VERSION_STR, includePreview());
+        m_Release = beamFindClientUpdate(m_Feed, BEAM_VERSION_STR, includePreview(), installedServerVersion());
         QSettings().setValue("beamupdates/checked", QDateTime::currentSecsSinceEpoch()); m_Feed.clear();
-        message(available() ? tr("Доступен Beam Client %1").arg(newVersion()) : manual ? tr("Новых обновлений в выбранном канале нет") : QString());
+        message(available() ? (m_Release.combined ? tr("Доступно обновление сервера и клиента Beam %1")
+                                                 : tr("Доступен Beam Client %1")).arg(newVersion())
+                            : manual ? tr("Подходящих обновлений в выбранном канале нет") : QString());
+        if (m_Release.combined && automaticInstall()) download();
     });
 }
 void AutoUpdateChecker::download() {
@@ -117,17 +140,45 @@ void AutoUpdateChecker::download() {
             const QString path = m_File->fileName();
             if (!m_File->commit()) { clearTransfer(); message(tr("Не удалось сохранить обновление")); return; }
             clearTransfer(); m_DownloadPath = path;
-            message(tr("Обновление скачано и проверено. Закройте Beam перед запуском установщика."));
+            message(tr("Обновление скачано и проверено."));
+            if (m_Release.combined && automaticInstall()) installDownloaded();
         });
     };
     (*issue)(m_Release.url);
-    if (busy()) { QTimer::singleShot(10 * 60 * 1000, m_Nam, [this] { if (busy()) cancel(); }); message(tr("Скачиваем Beam Client %1…").arg(newVersion())); }
+    if (busy()) {
+        QTimer::singleShot(10 * 60 * 1000, m_Nam, [this] { if (busy()) cancel(); });
+        message((m_Release.combined ? tr("Скачиваем комплект Beam %1…") : tr("Скачиваем Beam Client %1…")).arg(newVersion()));
+    }
 }
-void AutoUpdateChecker::showInstaller() {
-    if (m_SessionActive || !ready()) return;
+bool AutoUpdateChecker::verifyDownloaded() {
+    if (m_SessionActive || busy() || !ready()) return false;
     QFile file(m_DownloadPath); QCryptographicHash hash(QCryptographicHash::Sha256);
     if (!file.open(QIODevice::ReadOnly) || file.size() != m_Release.bytes || !hash.addData(&file) || hash.result().toHex() != m_Release.sha256) {
-        m_DownloadPath.clear(); message(tr("Скачанный файл изменился. Загрузите обновление повторно.")); return;
+        m_DownloadPath.clear(); message(tr("Скачанный файл изменился. Загрузите обновление повторно.")); return false;
     }
-    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_DownloadPath).absolutePath()));
+    return true;
+}
+void AutoUpdateChecker::showInstaller() {
+    if (verifyDownloaded()) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(m_DownloadPath).absolutePath()));
+}
+bool AutoUpdateChecker::launchInstaller(const QString& path) {
+#ifdef Q_OS_WIN32
+    const auto native = QDir::toNativeSeparators(path);
+    const auto result = ShellExecuteW(nullptr, L"open", reinterpret_cast<const wchar_t*>(native.utf16()),
+                                      nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(result) > 32;
+#else
+    Q_UNUSED(path)
+    return false;
+#endif
+}
+void AutoUpdateChecker::installDownloaded() {
+    if (!verifyDownloaded()) return;
+    if (!launchInstaller(m_DownloadPath)) {
+        message(tr("Windows не запустила установщик. Повторите запуск из настроек обновления."));
+        return;
+    }
+    m_DownloadPath.clear();
+    message(tr("Установщик запущен. Beam закрывается для обновления."));
+    QCoreApplication::quit();
 }

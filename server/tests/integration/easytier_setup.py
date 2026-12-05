@@ -5,15 +5,30 @@ replaced by tests/windows/easytier_setup_host.cc, and fixture credentials.
 Never run this fixture helper inside an installed Beam module.
 """
 from pathlib import Path
+import hashlib
 import json, os, time
 import moonlight_accounts as fixture
 root = Path(os.environ['BEAM_TEST_ROOT']).resolve()
 assert root.is_relative_to(Path('C:/Temp')) and root.name.startswith('beam2-')
 directory = root/'server/config/beam-easytier'
 assert not (directory/'profile').exists()
+directory.mkdir(exist_ok=True)
+reserved_id = directory/'reserved-id'
+reserved_id.write_bytes(b'482913557')
 process = None
 
 def state(): return fixture.api('beam/easytier')['easytier']
+
+def verify_identity(digits):
+    profile = dict(line.split('=', 1) for line in (directory/'profile').read_text(encoding='ascii').splitlines())
+    network = hashlib.sha256(b'beam-id-network-v1:' + digits).digest()
+    secret = hashlib.sha256(b'beam-id-secret-v1:' + digits).hexdigest()
+    return (
+        profile['id'] == digits.decode('ascii') and
+        profile['network'] == 'beam-' + network[:16].hex() and
+        profile['secret'] == secret and
+        profile['subnet'] == f'10.{160 + network[16] % 80}.{network[17]}.0'
+    )
 def wait(predicate, limit=8):
     end = time.monotonic() + limit
     while time.monotonic() < end:
@@ -25,6 +40,12 @@ def wait(predicate, limit=8):
 try:
     process = fixture.start()
     original = (root/'server/config/sunshine.conf').read_bytes()
+    fixture.check(state()['id'] == '482 913 557:47000' and reserved_id.read_bytes() == b'482913557',
+                  'An existing reserved ID is visible and survives server startup')
+    reserved_id.write_bytes(b'482913557\n')
+    fixture.check(fixture.web('/api/beam/easytier')[0] == 400 and reserved_id.read_bytes() == b'482913557\n',
+                  'A malformed reserved ID reports an error and stays intact')
+    reserved_id.write_bytes(b'482913557')
     begin = time.monotonic(); result = fixture.api('beam/easytier', {'operation': 'setup'})['easytier']
     fixture.check(time.monotonic()-begin < 1 and result['setup']['busy'] and result['setup']['phase'] == 'checking',
                   'One click starts a server-owned job without waiting for the probe')
@@ -41,6 +62,8 @@ try:
                   complete['settings']['peers'] == expected_peers,
                   'Server ranks reachable unique nodes, preserves the ID rendezvous pool and completes the whole job')
     saved = (directory/'profile').read_bytes()
+    fixture.check(complete['id'] == '482 913 557:47000' and verify_identity(b'482913557') and not reserved_id.exists(),
+                  'Setup uses the reserved ID and the existing network derivation')
     fixture.check('secret' not in json.dumps(complete), 'Job status does not expose its network key')
     fixture.check(complete['external_ips'] == ['8.8.8.8', '2001:4860:4860::8888'] and
                   'private-fixture' not in json.dumps(complete),
@@ -71,6 +94,10 @@ try:
     fixture.api('beam/easytier', {'operation': 'start'}); resumed = wait(lambda value: value.get('ready'))
     fixture.check(not resumed['setup']['error'], 'A successful retry clears the previous setup error')
     fixture.api('beam/easytier', {'operation': 'stop'}); wait(lambda value: not value['running'])
+    changed = fixture.api('beam/easytier', {'operation': 'id'})['easytier']
+    digits = changed['id'].split(':')[0].replace(' ', '').encode('ascii')
+    fixture.check(len(digits) == 9 and digits != b'482913557' and verify_identity(digits) and not changed['running'],
+                  'Explicit ID rotation chooses a different compatible identity while the network is stopped')
     fixture.check((root/'server/config/sunshine.conf').read_bytes() == original, 'One-click setup leaves Beam streaming configuration untouched')
     fixture.api('beam/easytier', {'operation': 'setup'})
     begin = time.monotonic(); fixture.POOL.submit(fixture.web, '/api/quit', {}); process.wait(8); process = None

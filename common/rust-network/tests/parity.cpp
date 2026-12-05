@@ -18,6 +18,7 @@ struct Feedback {
     sample_t sample;
     uint64_t now_ms;
     bool allow_recovery;
+    bool encoder_overshooting;
 };
 
 std::vector<Feedback> feedback_trace(int fps, uint32_t seed) {
@@ -33,7 +34,7 @@ std::vector<Feedback> feedback_trace(int fps, uint32_t seed) {
         const int decode = phase == 7 ? 1000000 : 600;
         const int interval = phase == 2 || phase == 3 ? 1000 : intervals[random() % intervals.size()];
         now += interval;
-        trace.push_back({{rtt, fps - lost, lost, decode, random() % 5 == 0}, now, phase != 3});
+        trace.push_back({{rtt, fps - lost, lost, decode, random() % 5 == 0}, now, phase != 3, phase == 6});
     }
     return trace;
 }
@@ -95,12 +96,27 @@ void benchmark(std::string_view name, size_t events, Work work) {
 } // namespace
 
 int main(int argc, char** argv) {
-    size_t feedback_count = 0, frame_count = 0;
+    cpp_controller_t cpp_start(4000, 30, true, 1000);
+    rust_controller_t rust_start(4000, 30, true, 1000);
+    if (cpp_start.current() != 1000 || rust_start.current() != 1000) return EXIT_FAILURE;
+    for (uint64_t now = 0; now <= 90000; now += 1000) {
+        const auto expected = cpp_start.feedback({30, 30, 0, 3000, false}, now, false);
+        const auto actual = rust_start.feedback({30, 30, 0, 3000, false}, now, false);
+        if (expected.budget_kbps != actual.budget_kbps || expected.limit_fps != actual.limit_fps) {
+            std::cerr << "Initial budget recovery mismatch at " << now << " ms\n";
+            return EXIT_FAILURE;
+        }
+    }
+    if (rust_start.current() != 4000) return EXIT_FAILURE;
+
+    size_t feedback_count = 0, frame_count = 0, limited_count = 0;
     for (int fps : {1, 5, 15, 20, 30, 60, 120, 240, 360}) {
         for (int budget : {500, 1500, 2000, 28000, 80000, 1000000, 2000000}) {
             for (bool guard : {false, true}) {
                 cpp_controller_t cpp(budget, fps, guard);
                 rust_controller_t rust(budget, fps, guard);
+                cpp_controller_t cpp_stream(budget, fps, guard);
+                rust_controller_t rust_stream(budget, fps, guard);
                 if (cpp.ceiling() != rust.ceiling() || cpp.floor() != rust.floor()) return EXIT_FAILURE;
                 for (const auto& event : feedback_trace(fps, budget)) {
                     const auto expected = cpp.update(event.sample, event.now_ms, event.allow_recovery);
@@ -110,9 +126,59 @@ int main(int argc, char** argv) {
                                   << fps << " FPS, budget " << budget << ": " << expected << " vs " << actual << '\n';
                         return EXIT_FAILURE;
                     }
+                    const auto expected_stream = cpp_stream.feedback(event.sample, event.now_ms, event.encoder_overshooting);
+                    const auto actual_stream = rust_stream.feedback(event.sample, event.now_ms, event.encoder_overshooting);
+                    if (actual_stream.budget_kbps != expected_stream.budget_kbps || actual_stream.limit_fps != expected_stream.limit_fps) {
+                        std::cerr << "Stream policy mismatch at " << event.now_ms << " ms, " << fps << " FPS, budget " << budget
+                                  << ": bitrate " << expected_stream.budget_kbps << " vs " << actual_stream.budget_kbps
+                                  << ", cadence " << expected_stream.limit_fps << " vs " << actual_stream.limit_fps << '\n';
+                        return EXIT_FAILURE;
+                    }
+                    limited_count += actual_stream.limit_fps > 0;
                     ++feedback_count;
                 }
             }
+        }
+    }
+    if (limited_count == 0) {
+        std::cerr << "Feedback trace never reached the emergency cadence path\n";
+        return EXIT_FAILURE;
+    }
+    std::mt19937 timer_random(1000);
+    beam::network::cpp_frame_admission_t cpp_admission;
+    beam::network::frame_admission_t rust_admission;
+    beam::network::cpp_keyframe_recovery_t cpp_recovery;
+    beam::network::keyframe_recovery_t rust_recovery;
+    constexpr std::array rates {0, 15, 30, 60, 120, 1000, 1200};
+    constexpr unsigned deadlines = 100'000;
+    uint64_t now_ns = 0;
+    for (unsigned i = 0; i < deadlines; ++i) {
+        const int fps = rates[(i / 500) % rates.size()];
+        now_ns += timer_random() % 20'000'000;
+        const auto wait_ns = cpp_admission.wait_ns(now_ns, fps);
+        const bool allowed = wait_ns == 0;
+        if (rust_admission.wait_ns(now_ns, fps) != wait_ns || rust_admission.wait_ns(now_ns, fps) != wait_ns) {
+            std::cerr << "Frame admission mismatch at " << now_ns << " ns, " << fps << " FPS\n";
+            return EXIT_FAILURE;
+        }
+        if (allowed && i % 19 != 0) {
+            cpp_admission.sent(now_ns);
+            rust_admission.sent(now_ns);
+        }
+        const auto now = beam::network::keyframe_recovery_t::clock::time_point(
+            std::chrono::nanoseconds(static_cast<int64_t>(now_ns) - 20'000'000));
+        if (i % 7 == 0) {
+            cpp_recovery.request();
+            rust_recovery.request();
+        }
+        const bool keyframe = cpp_recovery.ready(now);
+        if (rust_recovery.pending() != cpp_recovery.pending() || rust_recovery.ready(now) != keyframe) {
+            std::cerr << "Keyframe recovery mismatch at " << now_ns << " ns\n";
+            return EXIT_FAILURE;
+        }
+        if (keyframe && i % 19 != 0) {
+            cpp_recovery.submitted(now);
+            rust_recovery.submitted(now);
         }
     }
     for (uint32_t seed = 1; seed <= 32; ++seed) {
@@ -128,7 +194,9 @@ int main(int argc, char** argv) {
             ++frame_count;
         }
     }
-    std::cout << "PASS: " << feedback_count << " feedback reports and " << frame_count << " frame events matched\n";
+    std::cout << "PASS: " << feedback_count << " bitrate and combined feedback reports (" << limited_count
+              << " cadence limits), " << deadlines << " frame admission and keyframe steps, and "
+              << frame_count << " receive-side events matched\n";
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
         const auto frames = frame_trace(1000);
         const auto reports = feedback_trace(120, 1000);

@@ -4,50 +4,62 @@
 <body id="app" v-cloak>
   <Navbar></Navbar>
   <main class="container pb-5">
-    <section class="beam-hero beam-hero-layout" aria-labelledby="server-title">
+    <section class="beam-hero beam-dashboard-hero" aria-labelledby="server-title">
       <div class="beam-hero-brand">
         <img src="/images/beam.ico" width="58" height="58" alt="">
-        <div><div class="beam-kicker">Beam Server · {{ version || '…' }}</div><h1 id="server-title">Ваш сервер Beam</h1>
-          <div class="beam-status"><span class="beam-status-dot"></span>Веб-панель доступна</div></div>
+        <div>
+          <h1 id="server-title">Ваш сервер Beam</h1>
+          <span v-if="version" class="beam-dashboard-version">Версия {{ version }}</span>
+        </div>
       </div>
-      <div class="beam-page-actions">
-        <a class="btn btn-primary" href="./internet"><globe :size="17" aria-hidden="true"></globe>Подключение через интернет</a>
-        <a class="btn btn-outline-secondary" href="./troubleshooting"><activity :size="17" aria-hidden="true"></activity>Диагностика</a>
-      </div>
+      <section class="beam-dashboard-connect" aria-labelledby="beam-connect-title">
+        <div class="beam-dashboard-connect-heading">
+          <globe :size="18" aria-hidden="true"></globe>
+          <h2 id="beam-connect-title">Beam Connect</h2>
+        </div>
+        <div v-if="beamConnect?.id" class="beam-dashboard-id">
+          <div class="beam-dashboard-id-value">
+            <span>Beam ID</span>
+            <strong class="font-monospace user-select-all" data-beam-id>{{ beamConnect.id }}</strong>
+          </div>
+          <button type="button" class="btn btn-outline-secondary btn-sm" @click="copyBeamId">{{ idCopied ? 'Скопировано' : 'Копировать' }}</button>
+        </div>
+        <p class="beam-dashboard-connect-status" :class="{ 'text-success': beamConnect?.running && beamConnect.ready }" role="status">{{ beamConnectStatus }}</p>
+        <p v-if="idCopyError" class="beam-dashboard-connect-status" role="status">Выделите ID и скопируйте вручную.</p>
+        <a class="btn btn-primary" href="./internet">Подключение через интернет</a>
+      </section>
     </section>
-    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
-    <div v-if="fatalLogs.length" class="alert alert-danger">
-      <h2 class="h5">Сервер обнаружил ошибки при запуске</h2>
+    <p v-if="unavailable.length" class="alert alert-warning mt-3 mb-0" role="status">
+      Не удалось загрузить {{ unavailable.join(', ') }}.
+    </p>
+    <div v-if="fatalLogs.length" class="alert alert-danger mt-3">
+      <h2 class="h5">Ошибки в журнале сервера</h2>
       <ul><li v-for="line in fatalLogs" :key="line">{{ line }}</li></ul>
       <a class="btn btn-outline-danger btn-sm" href="./troubleshooting#logs">Открыть журнал</a>
     </div>
     <dl class="beam-overview" aria-label="Состояние сервера">
       <div><dt>Подключённые мониторы</dt><dd>{{ screensSummary }}</dd></div>
       <div><dt>Учётные записи</dt><dd>{{ userCount }}</dd></div>
-      <div><dt>Виртуальный экран</dt><dd>{{ !version ? '…' : virtualReady ? 'Готов' : 'Требует настройки' }}</dd></div>
+      <div><dt>Виртуальный экран</dt><dd>{{ virtualSummary }}</dd></div>
     </dl>
-    <div class="row g-3 mb-4">
-      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
-        <div class="beam-feature-icon mb-3"><monitor :size="24" aria-hidden="true"></monitor></div><h2 class="h4">Экраны</h2>
-        <p>Расположение экранов, состояние драйвера и настройки виртуального сеанса.</p>
-        <a class="btn btn-primary mt-auto" href="./screens">Открыть экраны</a>
-      </section></div>
-      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
-        <div class="beam-feature-icon mb-3"><users :size="24" aria-hidden="true"></users></div><h2 class="h4">Пользователи</h2>
-        <p>Пароли, права просмотра и управления, разрешённые экраны, PIN и уведомления.</p>
-        <a class="btn btn-primary mt-auto" href="./users">Открыть пользователей</a>
-      </section></div>
-      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
-        <div class="beam-feature-icon mb-3"><globe :size="24" aria-hidden="true"></globe></div><h2 class="h4">Beam Connect</h2>
-        <p>Подключение по Beam ID из другой сети и прямой доступ через роутер.</p>
-        <a class="btn btn-outline-primary mt-auto" href="./internet">Настроить подключение</a>
-      </section></div>
-      <div class="col-md-6 col-xl-3"><section class="card card-body h-100 beam-launch-card">
-        <div class="beam-feature-icon mb-3"><sliders-horizontal :size="24" aria-hidden="true"></sliders-horizontal></div><h2 class="h4">Настройки</h2>
-        <p>Параметры качества потока и доступа к серверу для вашей сети и компьютера.</p>
-        <a class="btn btn-primary mt-auto" href="./config">Открыть настройки</a>
-      </section></div>
-    </div>
+    <nav class="beam-dashboard-shortcuts mb-4" aria-label="Разделы сервера">
+      <a class="beam-dashboard-shortcut" href="./screens">
+        <div class="beam-feature-icon"><monitor :size="21" aria-hidden="true"></monitor></div>
+        <div><h2>Экраны</h2><p>Мониторы и виртуальный экран</p></div>
+      </a>
+      <a class="beam-dashboard-shortcut" href="./users">
+        <div class="beam-feature-icon"><users :size="21" aria-hidden="true"></users></div>
+        <div><h2>Пользователи</h2><p>Доступ, сопряжение и уведомления</p></div>
+      </a>
+      <a class="beam-dashboard-shortcut" href="./config">
+        <div class="beam-feature-icon"><sliders-horizontal :size="21" aria-hidden="true"></sliders-horizontal></div>
+        <div><h2>Настройки</h2><p>Видео, звук и сеть</p></div>
+      </a>
+      <a class="beam-dashboard-shortcut" href="./troubleshooting">
+        <div class="beam-feature-icon"><activity :size="21" aria-hidden="true"></activity></div>
+        <div><h2>Диагностика</h2><p>Журнал и проверка сервера</p></div>
+      </a>
+    </nav>
     <section class="card card-body mb-4">
       <h2 class="h4">Как подключиться</h2>
       <ol class="beam-help-steps">
@@ -58,7 +70,7 @@
       <p class="mt-3 mb-0">Для клиента Moonlight используйте <a href="./users#pin">сопряжение по PIN</a>.</p>
     </section>
     <footer class="beam-footer">
-      <a href="./troubleshooting">Диагностика</a><a href="./assets/licenses/Beam-GPL.txt" target="_blank">Лицензия</a>
+      <a href="./assets/licenses/Beam-GPL.txt" target="_blank">Лицензия</a>
       <a href="./assets/licenses/THIRD-PARTY-NOTICES.txt" target="_blank">Сведения об авторах и компонентах</a>
     </footer>
   </main>
@@ -68,30 +80,80 @@ import { createApp } from 'vue'
 import { initApp } from './init'
 import Navbar from './Navbar.vue'
 import { Monitor, Users, SlidersHorizontal, Globe, Activity } from '@lucide/vue'
+
+async function dashboardRequest(path) {
+  const response = await fetch('./api/' + path, { credentials: 'same-origin', cache: 'no-store' })
+  if (!response.ok) throw new Error('Dashboard request failed')
+  return response
+}
+
 const app = createApp({
   components: { Navbar, Monitor, Users, SlidersHorizontal, Globe, Activity },
-  data: () => ({ version: '', screenCount: '…', userCount: '…', virtualReady: false, fatalLogs: [], error: '' }),
+  data: () => ({
+    version: '', screenCount: '…', userCount: '…', virtualReady: null,
+    fatalLogs: [], unavailable: [], beamConnect: null, beamConnectFailed: false,
+    idCopied: false, idCopyError: false
+  }),
   computed: {
+    beamConnectStatus() {
+      const state = this.beamConnect
+      if (!state) return this.beamConnectFailed ? 'Статус недоступен' : 'Проверяем подключение…'
+      if (!state.installed) return 'Установите модуль Beam Connect'
+      if (!state.id_supported) return 'Обновите модуль Beam Connect'
+      if (state.running && state.ready) return 'Подключение по ID готово'
+      if (state.setup?.busy || state.running) return 'Подключение настраивается…'
+      return 'Включите сеть Beam Connect'
+    },
     // Beam: "1 физический экран", "2 физических экрана", "5 физических экранов"
     screensSummary() {
       const n = this.screenCount
-      if (typeof n !== 'number') return 'Физические экраны…'
+      if (typeof n !== 'number') return n
       const tail = n % 100 >= 11 && n % 100 <= 14 ? 2 : n % 10 === 1 ? 0 : n % 10 >= 2 && n % 10 <= 4 ? 1 : 2
       return n + ' ' + ['физический экран', 'физических экрана', 'физических экранов'][tail]
+    },
+    virtualSummary() {
+      if (this.virtualReady === null) return this.screenCount === '—' ? '—' : '…'
+      return this.virtualReady ? 'Готов' : 'Требует настройки'
     }
   },
-  async created() {
-    try {
-      const [config, screens, users] = await Promise.all(['config', 'beam/screens', 'beam/users'].map(async path => {
-        const response = await fetch('./api/' + path, { credentials: 'include' })
-        if (!response.ok) throw new Error('Не удалось загрузить состояние сервера')
-        return response.json()
-      }))
-      this.version = config.version; this.screenCount = screens.displays.length
-      this.virtualReady = screens.virtual.ready; this.userCount = users.users.length
-      const logs = await fetch('./api/logs', { credentials: 'include' })
-      if (logs.ok) this.fatalLogs = (await logs.text()).split('\n').filter(line => line.includes('Fatal:')).slice(-8)
-    } catch (e) { this.error = e.message }
+  methods: {
+    async loadMetric(path, apply, onError) {
+      try {
+        apply(await (await dashboardRequest(path)).json())
+      } catch {
+        onError()
+      }
+    },
+    async loadRecentErrors() {
+      try {
+        const logs = await (await dashboardRequest('logs?tail=1')).text()
+        this.fatalLogs = logs.split('\n').filter(line => line.includes('Fatal:')).slice(-8)
+      } catch { /* Diagnostics may reload the journal independently. */ }
+    },
+    async copyBeamId() {
+      try {
+        await navigator.clipboard.writeText(this.beamConnect.id)
+        this.idCopied = true; this.idCopyError = false
+      } catch { this.idCopyError = true }
+    }
+  },
+  created() {
+    this.loadMetric('config', config => { this.version = config.version },
+      () => this.unavailable.push('версию сервера'))
+    this.loadMetric('beam/screens', screens => {
+      this.screenCount = screens.displays.length
+      this.virtualReady = screens.virtual.ready
+    }, () => {
+      this.screenCount = '—'
+      this.unavailable.push('состояние экранов')
+    })
+    this.loadMetric('beam/users', users => { this.userCount = users.users.length }, () => {
+      this.userCount = '—'
+      this.unavailable.push('число учётных записей')
+    })
+    this.loadMetric('beam/easytier', data => { this.beamConnect = data.easytier || {} },
+      () => { this.beamConnectFailed = true })
+    this.loadRecentErrors()
   }
 })
 initApp(app)

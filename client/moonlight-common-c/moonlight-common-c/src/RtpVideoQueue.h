@@ -20,6 +20,9 @@ typedef struct _RTPV_QUEUE_LIST {
 } RTPV_QUEUE_LIST, *PRTPV_QUEUE_LIST;
 
 typedef struct _RTP_VIDEO_QUEUE {
+#ifdef BEAM_RUST_VIDEO_QUEUE
+    struct BeamVideoQueue* reorder;
+#else
     RTPV_QUEUE_LIST pendingFecBlockList;
     RTPV_QUEUE_LIST completedFecBlockList;
 
@@ -46,6 +49,7 @@ typedef struct _RTP_VIDEO_QUEUE {
 
     uint64_t lastOosFramePresentationTimestamp;
     bool receivedOosData;
+#endif
 
     RTP_VIDEO_STATS stats; // the above values are short-lived, this tracks stats for the life of the queue
 } RTP_VIDEO_QUEUE, *PRTP_VIDEO_QUEUE;
@@ -55,6 +59,10 @@ typedef struct _RTP_VIDEO_QUEUE {
 
 void RtpvInitializeQueue(PRTP_VIDEO_QUEUE queue);
 void RtpvCleanupQueue(PRTP_VIDEO_QUEUE queue);
+#ifdef BEAM_RUST_VIDEO_QUEUE
+int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length);
+#else
 int RtpvAddPacket(PRTP_VIDEO_QUEUE queue, PRTP_PACKET packet, int length, PRTPV_QUEUE_ENTRY packetEntry);
+#endif
 uint32_t RtpvGetCurrentFrameNumber(PRTP_VIDEO_QUEUE queue);
 void RtpvSubmitQueuedPackets(PRTP_VIDEO_QUEUE queue);

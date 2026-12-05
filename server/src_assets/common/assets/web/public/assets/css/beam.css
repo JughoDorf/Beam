@@ -203,7 +203,6 @@ body > .container, body > main.container { max-width: 1320px; padding-inline: 1.
 .table td { font-size: .9rem; }
 .alert { border-radius: 11px; }
 .beam-hero { padding: 1.75rem; margin-top: 1.75rem; border-radius: 18px; box-shadow: none; }
-.beam-hero-layout { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1.5rem; }
 .beam-hero-brand { display: flex; align-items: center; gap: 1rem; min-width: 0; }
 .beam-hero h1 { font-size: clamp(1.8rem, 1.5rem + 1vw, 2.4rem); margin-bottom: .25rem; }
 .beam-kicker { color: var(--color-text-muted); font-size: .75rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
@@ -212,11 +211,58 @@ body > .container, body > main.container { max-width: 1320px; padding-inline: 1.
 .beam-overview > div { padding: 1rem 1.25rem; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }
 .beam-overview dt { color: var(--color-text-muted); font-size: .8rem; font-weight: 500; margin-bottom: .25rem; }
 .beam-overview dd { color: var(--color-text-base); font-size: 1rem; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
-.beam-launch-card { transition: border-color .15s ease, transform .15s ease; }
-.beam-launch-card:hover, .beam-launch-card:focus-within { border-color: var(--color-primary) !important; transform: translateY(-2px); }
-.beam-launch-card h2 { margin-bottom: .5rem; }
-.beam-launch-card p { font-size: .88rem; color: var(--color-text-muted); }
-.beam-launch-card .btn { margin-top: auto; }
+.beam-dashboard-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, .8fr);
+  align-items: center;
+  gap: clamp(1.25rem, 4vw, 3.25rem);
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+}
+.beam-dashboard-version { color: var(--color-text-muted); font-size: .83rem; }
+.beam-dashboard-connect {
+  display: grid;
+  justify-items: start;
+  gap: .7rem;
+  min-width: 0;
+  padding: 1.15rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-subtle);
+}
+.beam-dashboard-connect-heading { display: flex; align-items: center; gap: .55rem; color: var(--color-primary); }
+.beam-dashboard-connect-heading h2 { margin: 0; color: var(--color-text-base); font-size: 1.05rem; font-weight: 700; }
+.beam-dashboard-id {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  column-gap: 1rem;
+  row-gap: .55rem;
+  width: 100%;
+}
+.beam-dashboard-id-value { min-width: 0; line-height: 1.2; }
+.beam-dashboard-id-value span { display: block; margin-bottom: .25rem; color: var(--color-text-muted); font-size: .74rem; }
+.beam-dashboard-id strong { color: var(--color-text-base); font-size: clamp(1.14rem, 2vw, 1.52rem); overflow-wrap: anywhere; }
+.beam-dashboard-connect-status { margin: 0; color: var(--color-text-muted); font-size: .84rem; }
+.beam-dashboard-shortcuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
+.beam-dashboard-shortcut {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  min-height: 80px;
+  padding: .8rem 1rem;
+  color: var(--color-text-base);
+  text-decoration: none;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.beam-dashboard-shortcut .beam-feature-icon { flex: 0 0 42px; width: 42px; height: 42px; }
+.beam-dashboard-shortcut h2 { margin: 0 0 .15rem; font-size: 1rem; font-weight: 700; }
+.beam-dashboard-shortcut p { margin: 0; font-size: .79rem; line-height: 1.3; color: var(--color-text-muted); }
+.beam-dashboard-shortcut:hover { color: var(--color-text-base); border-color: var(--color-primary); background: var(--color-surface-raised); }
+.beam-dashboard-shortcut:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
 .beam-feature-icon { display: grid; place-items: center; width: 44px; height: 44px; padding: .65rem; border-radius: 12px; }
 .beam-help-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; padding: 0; margin: 1.2rem 0; list-style: none; counter-reset: beam-step; }
 .beam-help-steps li { counter-increment: beam-step; color: var(--color-text-muted); font-size: .9rem; }
@@ -227,6 +273,7 @@ body > .container, body > main.container { max-width: 1320px; padding-inline: 1.
 .beam-footer a:hover { color: var(--color-primary); }
 .btn:focus-visible, .nav-link:focus-visible, .dropdown-item:focus-visible, summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
 @media (max-width: 1199px) {
+  .beam-dashboard-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .beam-nav-container { min-height: 64px; }
   .header .navbar-collapse { padding-block: .5rem; max-height: calc(100dvh - 64px); overflow-y: auto; }
   .header .navbar-nav { gap: .2rem; }
@@ -241,6 +288,7 @@ body > .container, body > main.container { max-width: 1320px; padding-inline: 1.
   .beam-hero-brand img { width: 44px; height: 44px; }
   .beam-hero .beam-page-actions { width: 100%; }
   .beam-hero .beam-page-actions > .btn { flex: 1; }
+  .beam-dashboard-hero { grid-template-columns: minmax(0, 1fr); }
   .beam-overview { gap: .5rem; }
   .beam-overview > div { padding: .8rem; }
   .beam-overview dd { font-size: .88rem; }
@@ -250,6 +298,7 @@ body > .container, body > main.container { max-width: 1320px; padding-inline: 1.
   .beam-stack td:first-child { overflow-wrap: anywhere; }
 }
 @media (max-width: 479px) {
+  .beam-dashboard-shortcuts { grid-template-columns: minmax(0, 1fr); }
   .beam-hero .beam-page-actions { flex-direction: column; }
   .beam-overview { grid-template-columns: 1fr; }
   .beam-overview > div { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
@@ -257,8 +306,7 @@ body > .container, body > main.container { max-width: 1320px; padding-inline: 1.
   .beam-overview dd { text-align: right; }
 }
 @media (prefers-reduced-motion: reduce) {
-  body, .card, .btn, .beam-launch-card, .form-control, .form-select, .nav-link { transition: none !important; }
-  .beam-launch-card:hover, .beam-launch-card:focus-within { transform: none; }
+  body, .card, .btn, .beam-dashboard-shortcut, .form-control, .form-select, .nav-link { transition: none !important; }
 }
 
 /* Neo-Swiss shares the desktop palette. Only this style loads the local font. */
@@ -331,9 +379,7 @@ body > .container, body > main.container { max-width: 1320px; padding-inline: 1.
 [data-theme^="swiss-"] .beam-overview > div { border: 0; border-radius: 0; background: var(--color-surface); }
 [data-theme^="swiss-"] .beam-overview > div + div { border-left: 1px solid var(--color-border); }
 [data-theme^="swiss-"] .beam-overview dt { font-size: .72rem; letter-spacing: .07em; text-transform: uppercase; }
-[data-theme^="swiss-"] .beam-launch-card { border-radius: 4px; box-shadow: none !important; transition: border-color .15s ease; }
-[data-theme^="swiss-"] .beam-launch-card:hover,
-[data-theme^="swiss-"] .beam-launch-card:focus-within { transform: none; border-top-color: var(--color-accent) !important; }
+[data-theme^="swiss-"] .beam-dashboard-shortcut:hover { border-top-color: var(--color-accent); }
 [data-theme^="swiss-"] .beam-feature-icon { border-radius: 3px; background: var(--color-primary-light); }
 [data-theme^="swiss-"] .btn { font-weight: 550; border-radius: 3px; }
 [data-theme^="swiss-"] .btn-success { --beam-btn-bg: var(--color-success); --beam-btn-hover-bg: var(--color-success-hover); --beam-btn-text: var(--color-on-success); }

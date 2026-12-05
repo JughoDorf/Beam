@@ -40,6 +40,7 @@ namespace beam::users {
     std::vector<std::string> displays;  ///< Allowed display device IDs; empty means all displays.
     bool enabled = true;  ///< Disabled users cannot log in or stream.
     bool silent = false;  ///< Silent mode: no session notifications on the server for this user.
+    std::string pairing_revision;  ///< Changes when existing devices must authenticate again.
   };
 
   /**
@@ -54,6 +55,7 @@ namespace beam::users {
    * @return A copy of the account, or nothing when it does not exist.
    */
   std::optional<user_t> find(std::string_view name);
+  bool accepts_pairing(std::string_view name, std::string_view revision);
 
   /**
    * @brief List all accounts.

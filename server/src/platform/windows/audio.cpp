@@ -21,6 +21,9 @@
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/wasapi_capture_rust.h"
+#endif
 
 // Must be the last included file
 // clang-format off
@@ -277,6 +280,7 @@ namespace platf::audio {
     },
   };
 
+#ifndef BEAM_RUST_HOST
   audio_client_t make_audio_client(device_t &device, const format_t &format) {
     audio_client_t audio_client;
     auto status = device->Activate(
@@ -335,6 +339,7 @@ namespace platf::audio {
 
     return audio_client;
   }
+#endif
 
   device_t default_device(device_enum_t &device_enum) {
     device_t device;
@@ -428,6 +433,23 @@ namespace platf::audio {
   class mic_wasapi_t: public mic_t {
   public:
     capture_e sample(std::vector<float> &sample_out) override {
+#ifdef BEAM_RUST_HOST
+      if (default_device_changed()) {
+        return capture_e::reinit;
+      }
+      beam_wasapi_sample_report report {};
+      const auto result = static_cast<capture_e>(beam_wasapi_sample(rust_capture.get(), sample_out.data(), sample_out.size(), &report));
+      if (report.discontinuities) {
+        BOOST_LOG(debug) << "Audio capture signaled buffer discontinuity";
+      }
+      if (report.discarded_frames) {
+        BOOST_LOG(warning) << "Audio capture buffer overflow (" << report.discarded_frames << " frames)";
+      }
+      if (result == capture_e::error) {
+        BOOST_LOG(error) << "Couldn't capture audio [0x"sv << util::hex(report.code).to_string_view() << ']';
+      }
+      return result;
+#else
       auto sample_size = sample_out.size();
 
       // Refill the sample buffer if needed
@@ -446,15 +468,18 @@ namespace platf::audio {
       sample_buf_pos -= sample_size;
 
       return capture_e::ok;
+#endif
     }
 
     int init(std::uint32_t sample_rate, std::uint32_t frame_size, std::uint32_t channels_out) {
+#ifndef BEAM_RUST_HOST
       audio_event.reset(CreateEventA(nullptr, FALSE, FALSE, nullptr));
       if (!audio_event) {
         BOOST_LOG(error) << "Couldn't create Event handle"sv;
 
         return -1;
       }
+#endif
 
       HRESULT status;
 
@@ -492,6 +517,19 @@ namespace platf::audio {
         }
 
         BOOST_LOG(debug) << "Trying audio format ["sv << format.name << ']';
+#ifdef BEAM_RUST_HOST
+        auto waveform = create_waveformat(sample_format_e::f32, format.channel_count, format.capture_waveformat_channel_mask);
+        beam_wasapi_open_report report {};
+        rust_capture.reset(beam_wasapi_open(device.get(), &waveform, frame_size, &report));
+        if (!rust_capture) {
+          BOOST_LOG(error) << "Couldn't initialize audio client for ["sv << format.name << "]: [0x"sv << util::hex(report.code).to_string_view() << ']';
+          continue;
+        }
+        BOOST_LOG(info) << "Audio mixer format is "sv << report.mix_bits << "-bit, "sv << report.mix_rate << " Hz, "sv
+                        << (report.mix_rate != SAMPLE_RATE ? "will be resampled to 48000 by Windows"sv : "no resampling needed"sv);
+        BOOST_LOG(info) << "Audio capture format is "sv << logging::bracket(waveformat_to_pretty_string(waveform));
+        break;
+#else
         audio_client = make_audio_client(device, format);
 
         if (audio_client) {
@@ -499,8 +537,15 @@ namespace platf::audio {
           channels = channels_out;
           break;
         }
+#endif
       }
 
+#ifdef BEAM_RUST_HOST
+      if (!rust_capture) {
+        BOOST_LOG(error) << "Couldn't find supported format for audio"sv;
+        return -1;
+      }
+#else
       if (!audio_client) {
         BOOST_LOG(error) << "Couldn't find supported format for audio"sv;
         return -1;
@@ -535,6 +580,7 @@ namespace platf::audio {
 
         return -1;
       }
+#endif
 
       {
         DWORD task_index = 0;
@@ -544,13 +590,20 @@ namespace platf::audio {
         }
       }
 
+#ifdef BEAM_RUST_HOST
+      status = beam_wasapi_start(rust_capture.get());
+#else
       status = audio_client->Start();
+#endif
       if (FAILED(status)) {
         BOOST_LOG(error) << "Couldn't start recording [0x"sv << util::hex(status).to_string_view() << ']';
 
         return -1;
       }
 
+#ifdef BEAM_RUST_HOST
+      BOOST_LOG(debug) << "Beam Rust WASAPI capture active"sv;
+#endif
       return 0;
     }
 
@@ -559,9 +612,13 @@ namespace platf::audio {
         device_enum->UnregisterEndpointNotificationCallback(&endpt_notification);
       }
 
+#ifdef BEAM_RUST_HOST
+      rust_capture.reset();
+#else
       if (audio_client) {
         audio_client->Stop();
       }
+#endif
 
       if (mmcss_task_handle) {
         AvRevertMmThreadCharacteristics(mmcss_task_handle);
@@ -569,6 +626,17 @@ namespace platf::audio {
     }
 
   private:
+    bool default_device_changed() {
+      if (!endpt_notification.check_default_render_device_changed()) {
+        return false;
+      }
+      if (default_endpt_changed_cb) {
+        (*default_endpt_changed_cb)();
+      }
+      return true;
+    }
+
+#ifndef BEAM_RUST_HOST
     capture_e _fill_buffer() {
       HRESULT status;
 
@@ -583,14 +651,7 @@ namespace platf::audio {
         std::uint32_t audio_sample_size;
       } block_aligned;
 
-      // Check if the default audio device has changed
-      if (endpt_notification.check_default_render_device_changed()) {
-        // Invoke the audio_control_t's callback if it wants one
-        if (default_endpt_changed_cb) {
-          (*default_endpt_changed_cb)();
-        }
-
-        // Reinitialize to pick up the new default device
+      if (default_device_changed()) {
         return capture_e::reinit;
       }
 
@@ -662,23 +723,28 @@ namespace platf::audio {
 
       return capture_e::ok;
     }
+#endif
 
   public:
-    handle_t audio_event;
-
     device_enum_t device_enum;
     device_t device;
-    audio_client_t audio_client;
-    audio_capture_t audio_capture;
 
     audio_notification_t endpt_notification;
     std::optional<std::function<void()>> default_endpt_changed_cb;
 
+  private:
+#ifdef BEAM_RUST_HOST
+    std::unique_ptr<void, decltype(&beam_wasapi_close)> rust_capture {nullptr, beam_wasapi_close};
+#else
+    handle_t audio_event;
+    audio_client_t audio_client;
+    audio_capture_t audio_capture;
     REFERENCE_TIME default_latency_ms;
 
     util::buffer_t<float> sample_buf;
     float *sample_buf_pos;
     int channels;
+#endif
 
     HANDLE mmcss_task_handle = nullptr;
   };

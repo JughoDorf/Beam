@@ -11,6 +11,8 @@
 
 #include <bitset>
 
+namespace beam { class media_queue; }
+
 namespace audio {
   enum stream_config_e : int {
     STEREO,  ///< Stereo
@@ -77,7 +79,11 @@ namespace audio {
   using packet_t = std::pair<void *, buffer_t>;
   using audio_ctx_ref_t = safe::shared_t<audio_ctx_t>::ptr_t;
 
+#ifdef BEAM_RUST_HOST
+  void capture(safe::mail_t mail, config_t config, void *channel_data, beam::media_queue &packets);
+#else
   void capture(safe::mail_t mail, config_t config, void *channel_data);
+#endif
 
   /**
    * @brief Get the reference to the audio context.

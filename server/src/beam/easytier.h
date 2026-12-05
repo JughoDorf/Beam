@@ -13,6 +13,9 @@
 #include <boost/asio/ip/address.hpp>
 #ifdef _WIN32
 #include "../../../common/easytier/nodes_launch_windows.h"
+  #ifdef BEAM_RUST_HOST
+    #include "beam_connect_id_rust.h"
+  #endif
 #endif
 
 namespace beam::easytier {
@@ -24,6 +27,56 @@ inline bool setup_cancelled = false;
 inline std::filesystem::path state_directory() {
   return std::filesystem::u8path(config::sunshine.config_file).parent_path() / "beam-easytier";
 }
+#ifdef _WIN32
+inline std::string read_reserved_id(const fs::path &directory) {
+#ifdef BEAM_RUST_HOST
+  return beam::connect_id::stored(directory, false);
+#else
+  const auto stored = read(directory / "reserved-id", 16);
+  if (stored.empty() && !fs::exists(directory / "reserved-id")) return {};
+  std::string digits;
+  int port = 0;
+  if (!parse_id(stored, digits, port) || stored != digits) throw std::runtime_error("Invalid reserved Beam ID");
+  return digits;
+#endif
+}
+
+inline std::string reserve_id(const fs::path &directory) {
+  if (auto id = read_reserved_id(directory); !id.empty()) return id;
+  private_directory(directory);
+#ifdef BEAM_RUST_HOST
+  return beam::connect_id::stored(directory, true);
+#else
+  const auto id = random_id();
+  const auto candidate = directory / ("reserved-id-" + std::to_string(GetCurrentProcessId()) + '-' + id);
+  write(candidate, id);
+  if (MoveFileExW(candidate.c_str(), (directory / "reserved-id").c_str(), MOVEFILE_WRITE_THROUGH)) return id;
+  std::error_code ignored;
+  fs::remove(candidate, ignored);
+  if (auto saved = read_reserved_id(directory); !saved.empty()) return saved;
+  throw std::runtime_error("Cannot reserve Beam ID");
+#endif
+}
+
+inline void derive_profile_identity(Profile &profile) {
+#ifdef BEAM_RUST_HOST
+  const auto identity = beam::connect_id::derive(profile.id);
+  profile.network.assign(identity.network.data(), identity.network.size());
+  profile.secret.assign(identity.secret.data(), identity.secret.size());
+  profile.subnet = boost::asio::ip::address_v4(identity.subnet).to_string();
+#else
+  derive_identity(profile);
+#endif
+}
+
+inline std::string new_profile_id() {
+#ifdef BEAM_RUST_HOST
+  return beam::connect_id::random();
+#else
+  return random_id();
+#endif
+}
+#endif
 /**
  * @brief Marks the network of a started profile for stream encryption when anyone with its ID may join.
  * @param p The started profile; invitation-only networks clear the mark.
@@ -56,6 +109,8 @@ inline nlohmann::json snapshot() {
     result["address"] = address(p);
     // The Beam ID is an address to share, not a key: it is shown like the invitation.
     if (!p.id.empty()) result["id"] = format_id(p.id, p.port);
+  } else if (auto id = read_reserved_id(directory); !id.empty()) {
+    result["id"] = format_id(id, config::sunshine.port);
   }
   const auto value = nlohmann::json::parse(read(directory / "status.json"), nullptr, false);
   if (!value.is_discarded() && result["running"].get<bool>()) {
@@ -99,12 +154,13 @@ inline nlohmann::json configure(const nlohmann::json &input) {
   else {
     // A new network is found by its Beam ID; the invitation carries the same derived values.
     require_id_module();
-    p.id = random_id(); derive_identity(p);
+    p.id = reserve_id(state_directory()); derive_profile_identity(p);
   }
   p.peers = input.at("peers").get<std::string>(); p.listen = input.at("listen").get<int>();
   p.direct_only = input.at("direct_only").get<bool>(); p.port = config::sunshine.port;
   validate(p); private_directory(state_directory()); write(state_directory() / "profile", serialize(p));
   std::error_code ignored; fs::remove(state_directory() / "status.json", ignored);
+  fs::remove(state_directory() / "reserved-id", ignored);
   if (!setup_progress.busy()) setup_progress = {};
   return snapshot();
 #else
@@ -123,7 +179,9 @@ inline nlohmann::json assign_id() {
   if (!fs::is_regular_file(state_directory() / "profile")) throw std::invalid_argument("Сначала создайте сеть");
   require_id_module();
   auto p = parse(read(state_directory() / "profile", 4096));
-  p.id = random_id(); derive_identity(p); p.port = config::sunshine.port;
+  const auto previous = p.id;
+  do { p.id = new_profile_id(); } while (p.id == previous);
+  derive_profile_identity(p); p.port = config::sunshine.port;
   validate(p); private_directory(state_directory()); write(state_directory() / "profile", serialize(p));
   std::error_code ignored; fs::remove(state_directory() / "status.json", ignored);
   if (!setup_progress.busy()) setup_progress = {};
@@ -263,6 +321,9 @@ inline void automatic_setup() {
 struct Lifetime {
   Lifetime() {
 #ifdef _WIN32
+    try {
+      if (!fs::exists(state_directory() / "profile")) reserve_id(state_directory());
+    } catch (...) { BOOST_LOG(warning) << "Beam Connect: could not reserve an ID"; }
     if (fs::is_regular_file(state_directory() / "enabled")) {
       try { start(); } catch (...) { BOOST_LOG(warning) << "Beam Connect: startup failed; use the Internet panel to check the optional module"; }
     }

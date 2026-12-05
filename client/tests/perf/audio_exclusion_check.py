@@ -175,7 +175,7 @@ class Check:
         steady = self.tone(440, 9)
         time.sleep(1)
         other = self.tone(1320, 4, exe=self.fake('Beam.exe'))
-        _, paused = self.wait_log('excluded', r'several Beam\.exe instances play audio; audio paused', start, 6)
+        _, paused = self.wait_log('excluded', r'(?:several Beam\.exe instances play audio|no single Beam\.exe process tree could be selected); audio paused', start, 6)
         other.wait(10)
         _, resumed = self.wait_log('excluded', r'Beam\.exe process tree excluded in \d+ ms', start + (paused.end() if paused else 0), 6)
         blocks = self.levels(meter)

@@ -1,0 +1,6 @@
+[env]
+# Windows viewer reuses the OpenSSL import libraries distributed with Beam.
+OPENSSL_INCLUDE_DIR = { value = "client/libs/windows/include/x64", relative = true }
+OPENSSL_LIB_DIR = { value = "client/libs/windows/lib/x64", relative = true }
+OPENSSL_LIBS = "libcrypto:libssl"
+OPENSSL_STATIC = "0"

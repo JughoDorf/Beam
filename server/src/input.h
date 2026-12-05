@@ -6,6 +6,7 @@
 
 // standard includes
 #include <functional>
+#include <span>
 
 // local includes
 #include "platform/common.h"
@@ -18,7 +19,12 @@ namespace input {
   void print(void *input);
   void reset(std::shared_ptr<input_t> &input);
   void reset_gamepads(std::shared_ptr<input_t> &input);
+  std::uint32_t queue_delay(const input_t &input, std::uint64_t &samples, bool &capped);
+#ifdef BEAM_RUST_HOST
+  bool passthrough(std::shared_ptr<input_t> &input, std::span<const std::uint8_t> data, const crypto::PERM &permission);
+#else
   void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM& permission);
+#endif
 
   [[nodiscard]] std::unique_ptr<platf::deinit_t> init();
 

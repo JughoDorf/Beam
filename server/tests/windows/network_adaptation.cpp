@@ -40,15 +40,19 @@ static void latched_warning_cases() {
   require(corroborated.current()<14000,"a warning with fresh losses still triggers backoff");
 }
 static void recovery_cases() {
+  const auto drive_to_normal_floor = [](controller_t &controller) {
+    for (uint64_t time = 0; time <= 2000; time += 1000) controller.update({1,0,60,0,true}, time);
+    for (uint64_t time = 3000; time <= 7000; time += 1000) controller.update({1,54,6,1000,false}, time);
+  };
   controller_t restored(14000,60);
-  for(uint64_t t=0;t<=7000;t+=1000)restored.update({1,0,60,0,true},t);
+  drive_to_normal_floor(restored);
   require(restored.current()==2000,"restoration test starts at the existing congestion floor");
   for(uint64_t t=8000;t<=68000;t+=1000)restored.update(good(1),t);
   require(restored.current()==14000,"healthy restored link regains 14 Mbps within 60 seconds");
 
-  const auto at_probe = [] {
+  const auto at_probe = [&] {
     controller_t c(14000,60);
-    for(uint64_t t=0;t<=7000;t+=1000)c.update({1,0,60,0,true},t);
+    drive_to_normal_floor(c);
     for(uint64_t t=8000;t<=22000;t+=1000)c.update(good(1),t);
     require(c.current()==2500,"first upward probe follows 15 seconds of active health");
     return c;
@@ -131,15 +135,59 @@ static void cadence_cases() {
   for(uint64_t t=56000;t<180000;t+=1000)probe.update(30,0,true,t);
   require(probe.limit()==0,"sustained health restores the original admission path");
 
+  cadence_controller_t encoder_recovered(60), encoder_busy(60);
+  for (uint64_t t = 0; t <= 1000; t += 1000) {
+    encoder_recovered.update(40,20,false,t,true);
+    encoder_busy.update(40,20,false,t,true);
+  }
+  require(encoder_recovered.limit()==30 && encoder_busy.limit()==30,
+          "above-floor FPS limit requires measured encoder overshoot and losses");
+  for (uint64_t t = 2000; t < 9000; t += 1000) {
+    encoder_recovered.update(30,0,false,t);
+    encoder_busy.update(30,0,false,t,true);
+    require(encoder_recovered.limit()==30,"early probe needs eight clean seconds");
+  }
+  encoder_recovered.update(30,0,false,9000);
+  encoder_busy.update(30,0,false,9000,true);
+  require(encoder_recovered.limit()==36 && encoder_busy.limit()==30,
+          "early FPS recovery waits for encoder overshoot to end");
+  encoder_recovered.update(27,9,false,10000);
+  require(encoder_recovered.limit()==30,"early probe rolls back immediately on heavy loss");
+
   beam::network::state_t state(14000,60,20,192,"cadence-test");state.backend=1;
-  for(uint64_t t=0;t<=6000;t+=1000)state.feedback({1,0,60,0,true},t);
-  require(state.frame_limit_fps>0 && state.budget_kbps==2000,"cadence waits until bitrate has reached its floor");
-  for(uint64_t t=7000;t<180000;t+=1000) {
-    const int before=state.frame_limit_fps;
+  for(uint64_t t=0;t<=10000;t+=1000)state.feedback({1,0,60,0,true},t);
+  const int emergency_budget = state.budget_kbps;
+  require(state.frame_limit_fps > 0 && emergency_budget == 1400,
+          "persistent blackout reduces rate and admits fewer raw frames");
+  for(uint64_t t=11000;t<180000;t+=1000) {
+    const int before_fps = state.frame_limit_fps ? state.frame_limit_fps.load() : 60;
+    const int before_budget = state.budget_kbps;
     state.feedback(good(),t);
-    if(before>0)require(state.budget_kbps==2000,"FPS and bitrate do not probe upward simultaneously");
+    const int after_fps = state.frame_limit_fps ? state.frame_limit_fps.load() : 60;
+    require(after_fps <= before_fps || state.budget_kbps <= before_budget,
+            "FPS and bitrate do not probe upward simultaneously");
   }
   require(state.frame_limit_fps==0 && state.budget_kbps>2000,"both controls recover in sequence");
+
+  beam::network::state_t uneven(14000,60,20,192,"cadence-recovery-test");
+  uneven.backend = 1;
+  for (uint64_t t = 0; t <= 15000; t += 1000) {
+    uneven.feedback({1,0,60,0,true}, t);
+  }
+  const int reduced_budget = uneven.budget_kbps;
+  require(reduced_budget == 1000 && uneven.frame_limit_fps == 10, "test requires a deep cut");
+  bool restored_bitrate_at_capped_fps = false;
+  for (uint64_t t = 16000; t < 180000; t += 1000) {
+    const int before_fps = uneven.frame_limit_fps ? uneven.frame_limit_fps.load() : 60;
+    const int before_budget = uneven.budget_kbps;
+    const int lost = before_fps > 30 && (t / 1000) % 3 == 0 ? 1 : 0;
+    uneven.feedback({1,before_fps-lost,lost,1000,false}, t);
+    const int after_fps = uneven.frame_limit_fps ? uneven.frame_limit_fps.load() : 60;
+    require(after_fps <= before_fps || uneven.budget_kbps <= before_budget,
+            "a capped session can only try one upward step per report");
+    restored_bitrate_at_capped_fps |= after_fps <= 30 && uneven.budget_kbps >= 2000;
+  }
+  require(restored_bitrate_at_capped_fps, "bitrate recovers while higher FPS probes cannot settle");
 
   beam::network::frame_admission_t gate;
   for(uint64_t n=0;n<1000;n++)require(gate.ready(n,0),"disabled cadence always admits without a clock dependency");
@@ -158,11 +206,36 @@ static void cadence_cases() {
   require(gate.ready(20000000000ull,60),"a changed limit starts from the current frame");
   gate.sent(20000000000ull);
   require(gate.ready(20000000000ull,0) && gate.ready(20000000000ull,15),"disable and re-enable clear obsolete deadlines");
+  beam::network::frame_admission_t deadline;
+  require(deadline.ready(100000000,20),"first capped frame can be submitted immediately");
+  deadline.sent(100000000);
+  require(deadline.wait_ns(100000000,20)==37500000 &&
+          deadline.wait_ns(137499999,20)==1 &&
+          deadline.wait_ns(137500000,20)==0,"an empty queue can wait until the first admissible instant");
+}
+static void keyframe_recovery_cases() {
+  using beam::network::keyframe_recovery_t;
+  using namespace std::chrono_literals;
+  keyframe_recovery_t recovery;
+  const keyframe_recovery_t::clock::time_point start{};
+  require(!recovery.ready(start), "ordinary frames need no recovery");
+  recovery.request();
+  require(recovery.ready(start), "first request is immediate");
+  require(recovery.ready(start + 16ms), "discarding a captured frame keeps the request pending");
+  recovery.submitted(start + 16ms);
+  for (auto t = 32ms; t < 166ms; t += 16ms) {
+    recovery.request();
+    require(!recovery.ready(start + t), "repeated requests do not start a keyframe burst");
+  }
+  require(recovery.ready(start + 166ms), "deferred recovery survives without another request");
+  recovery.submitted(start + 166ms);
+  require(!recovery.ready(start + 400ms), "duplicate requests were coalesced into one keyframe");
 }
 int main() {
   latched_warning_cases();
   recovery_cases();
   cadence_cases();
+  keyframe_recovery_cases();
   controller_t stable(50000, 60), geographic(50000, 60), jitter(50000, 60), idle(50000, 60), cpu(50000, 60);
   for (uint64_t t = 0; t < 300000; t += 1000) {
     require(stable.update(good(), t) == 50000, "healthy link keeps requested image quality");

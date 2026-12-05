@@ -1,0 +1,338 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Options } from "models.slint";
+import { BeamCard, BeamDropdown, BeamPrimaryButton, BeamSecondaryButton, BeamSlider, BeamToggle } from "components.slint";
+
+struct Section { title: string, detail: string, icon: string }
+
+component SettingGroup inherits BeamCard {
+    in property <string> title;
+    in property <string> detail;
+    vertical-stretch: 0;
+    VerticalLayout {
+        alignment: start;
+        padding: 16px;
+        spacing: 12px;
+        Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 650; wrap: word-wrap; }
+        if root.detail != "": Text { text: root.detail; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+        @children
+    }
+}
+
+component DropdownField inherits VerticalLayout {
+    in property <string> label <=> field.label;
+    in property <string> display-text <=> field.display-text;
+    in property <[string]> choices <=> field.choices;
+    in property <bool> enabled <=> field.enabled;
+    in property <bool> update-index <=> field.update-index;
+    in-out property <int> current-index <=> field.current-index;
+    callback picked <=> field.picked;
+    spacing: 6px;
+    vertical-stretch: 0;
+    alignment: start;
+    Text { text: root.label; color: Theme.muted; font-size: 13px; font-weight: 550; }
+    field := BeamDropdown {}
+}
+component SliderField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> suffix;
+    in property <int> minimum;
+    in property <int> maximum;
+    in property <int> step: 1;
+    in property <bool> enabled: true;
+    in-out property <int> value <=> slider.value;
+    spacing: 2px;
+    vertical-stretch: 0;
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: root.label; color: Theme.text; font-weight: 550; horizontal-stretch: 1; wrap: word-wrap; }
+        Text { text: root.value + root.suffix; color: Theme.selected-text; }
+    }
+    slider := BeamSlider {
+        label: root.label;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        enabled: root.enabled;
+    }
+}
+
+export component SettingsPage inherits FocusScope {
+    in-out property <Options> options;
+    in property <string> version;
+    in property <string> error;
+    in property <bool> busy;
+    in property <int> initial-page: 0;
+    in property <string> update-status;
+    in property <bool> checking-updates;
+    in property <bool> update-available;
+    in property <bool> installing-update;
+    callback cancel;
+    callback save(Options);
+    callback edit-profile(bool);
+    callback check-updates;
+    callback install-update;
+    private property <int> page: initial-page;
+    private property <bool> shown: false;
+    private property <[Section]> sections: [
+        {title: "Видео", detail: "Разрешение, частота кадров и качество изображения", icon: "monitor"},
+        {title: "Звук", detail: "Воспроизведение звука удалённого компьютера", icon: "sound"},
+        {title: "Управление", detail: "Клавиатура и мышь во время сеанса", icon: "game"},
+        {title: "Сеанс", detail: "Режим окна и работа с несколькими экранами", icon: "session"},
+        {title: "Оверлей", detail: "Плавающая кнопка Beam поверх сеанса", icon: "overlay"},
+        {title: "Рисование", detail: "Ctrl и левая кнопка мыши в сеансе с разрешением на рисование", icon: "draw"},
+        {title: "Сеть и интернет", detail: "Обнаружение компьютеров и адаптация потока", icon: "network"},
+        {title: "Приложение", detail: "Оформление и обновления Beam", icon: "app"},
+    ];
+    init => { root.shown = true; root.focus(); }
+    key-pressed(event) => {
+        if event.text == Key.Escape && !root.busy { root.cancel(); return accept; }
+        return reject;
+    }
+    VerticalLayout {
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: 160ms; easing: ease-out; }
+        Rectangle {
+            height: 60px; background: Theme.toolbar;
+            Rectangle { x: 0; y: parent.height - 1px; width: 100%; height: 1px; background: Theme.divider; }
+            BeamSecondaryButton {
+                x: 18px; y: (parent.height - self.height) / 2; width: 36px;
+                icon: "back"; hint: "Назад"; quiet: true; enabled: !root.busy;
+                clicked => { root.cancel(); }
+            }
+            Text {
+                text: "Настройки"; color: Theme.text; font-size: 20px; font-weight: 700;
+                horizontal-alignment: center; vertical-alignment: center;
+            }
+            Text {
+                x: parent.width - self.preferred-width - 21px; width: self.preferred-width;
+                text: root.version; color: Theme.muted; font-size: 13px; vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            Rectangle {
+                width: root.width < 630px ? 156px : 196px;
+                background: Theme.toolbar;
+                Rectangle { x: parent.width - 1px; y: 0; width: 1px; height: 100%; background: Theme.divider; }
+                ScrollView {
+                    vertical-scrollbar-policy: always-off; horizontal-scrollbar-policy: always-off; viewport-width: self.width;
+                    VerticalLayout {
+                        width: parent.width;
+                        padding: 12px;
+                        spacing: 5px;
+                        alignment: start;
+                        VerticalLayout {
+                            spacing: 5px;
+                            vertical-stretch: 0;
+                            alignment: start;
+                            Text { text: "Профиль"; color: Theme.muted; font-size: 12px; }
+                            BeamSecondaryButton {
+                                text: "Полный захват"; icon: "game"; active: root.options.full-capture;
+                                enabled: !root.busy; stretch-label: true;
+                                clicked => { root.edit-profile(true); }
+                            }
+                            BeamSecondaryButton {
+                                text: "Рабочий"; icon: "monitor"; active: !root.options.full-capture;
+                                enabled: !root.busy; stretch-label: true;
+                                clicked => { root.edit-profile(false); }
+                            }
+                            Rectangle { height: 7px; }
+                        }                        for section[index] in root.sections: BeamSecondaryButton {
+                            text: section.title;
+                            icon: section.icon;
+                            active: index == root.page;
+                            quiet: true;
+                            stretch-label: true;
+                            clicked => { root.page = index; content.viewport-y = 0px; }
+                        }
+                    }
+                }
+            }
+            content := ScrollView {
+                horizontal-stretch: 1;
+                vertical-scrollbar-policy: always-off; horizontal-scrollbar-policy: always-off; viewport-width: self.width;
+                VerticalLayout {
+                    width: parent.width;
+                    padding: root.width < 630px ? 15px : 22px;
+                    spacing: 12px;
+                    alignment: start;
+                    VerticalLayout {
+                        vertical-stretch: 0;
+                        alignment: start;
+                        spacing: 6px;
+                        padding-bottom: 4px;
+                        Text { text: root.sections[root.page].title; color: Theme.text; font-size: 24px; font-weight: 700; }
+                        Text { text: root.sections[root.page].detail; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                    }
+                    if root.page == 0: SettingGroup {
+                        title: "Параметры изображения";
+                        HorizontalLayout {
+                            spacing: 12px;
+                            DropdownField {
+                                label: "Разрешение";
+                                display-text: root.options.width + " × " + root.options.height;
+                                choices: ["640 × 360", "960 × 540", "1280 × 720", "1920 × 1080"];
+                                current-index: root.options.width == 640 && root.options.height == 360 ? 0
+                                    : root.options.width == 960 && root.options.height == 540 ? 1
+                                    : root.options.width == 1280 && root.options.height == 720 ? 2
+                                    : root.options.width == 1920 && root.options.height == 1080 ? 3 : -1;
+                                enabled: !root.busy;
+                                update-index: false;
+                                picked(index) => {
+                                    root.options.width = [640, 960, 1280, 1920][index];
+                                    root.options.height = [360, 540, 720, 1080][index];
+                                }
+                            }
+                            DropdownField {
+                                label: "Частота кадров";
+                                display-text: root.options.fps + " FPS";
+                                choices: ["24 FPS", "30 FPS", "60 FPS", "90 FPS", "120 FPS"];
+                                current-index: root.options.fps == 24 ? 0 : root.options.fps == 30 ? 1
+                                    : root.options.fps == 60 ? 2 : root.options.fps == 90 ? 3
+                                    : root.options.fps == 120 ? 4 : -1;
+                                enabled: !root.busy;
+                                update-index: false;
+                                picked(index) => { root.options.fps = [24, 30, 60, 90, 120][index]; }
+                            }
+                        }
+                    }
+                    if root.page == 0: SettingGroup {
+                        title: "Качество видео";
+                        BeamToggle {
+                            text: "Задать битрейт вручную";
+                            description: "Использовать выбранный битрейт при запуске сеанса.";
+                            checked <=> root.options.manual-bitrate; enabled: !root.busy;
+                        }
+                        if root.options.manual-bitrate: SliderField {
+                            label: "Битрейт видео"; suffix: " кбит/с";
+                            minimum: 1000; maximum: 50000; step: 500;
+                            value <=> root.options.bitrate-kbps; enabled: !root.busy;
+                        }
+                        BeamToggle {
+                            text: "Программное декодирование";
+                            description: "Использовать процессор вместо аппаратного декодера.";
+                            checked <=> root.options.software-decoding; enabled: !root.busy;
+                        }
+                    }                    if root.page == 1: SettingGroup {
+                        title: "Звук сеанса";
+                        BeamToggle { text: "Воспроизводить звук при подключении"; checked <=> root.options.audio; enabled: !root.busy; }
+                        DropdownField {
+                            label: "Формат звука";
+                            choices: ["Стерео", "Объёмный 5.1", "Объёмный 7.1"];
+                            current-index <=> root.options.audio-layout;
+                            enabled: !root.busy;
+                        }
+                    }
+                    if root.page == 2: SettingGroup {
+                        title: "Удалённый ввод";
+                        BeamToggle {
+                            text: "Перехватывать системные клавиши (Win, Alt+Tab)";
+                            checked <=> root.options.system-keys; enabled: !root.busy;
+                        }
+                        BeamToggle {
+                            text: "Только просмотр при подключении";
+                            description: "Доступ к удалённому управлению также зависит от прав учётной записи.";
+                            checked <=> root.options.view-only; enabled: !root.busy;
+                        }
+                        BeamToggle {
+                            text: "Синхронизация буфера обмена";
+                            description: "Копировать текст между компьютерами в сеансе с правом управления.";
+                            checked <=> root.options.clipboard; enabled: !root.busy;
+                        }
+                    }
+                    if root.page == 3: SettingGroup {
+                        title: "Отображение";
+                        BeamToggle { text: "Запускать сеанс на весь экран"; checked <=> root.options.fullscreen; enabled: !root.busy; }
+                        BeamToggle { text: "Растягивать изображение"; checked <=> root.options.stretch; enabled: !root.busy; }
+                    }
+                    if root.page == 3: SettingGroup {
+                        title: "Дополнительный монитор";
+                        BeamToggle { text: "Включать BeamPiP при подключении"; checked <=> root.options.pip; enabled: !root.busy; }
+                    }
+                    if root.page == 4: SettingGroup {
+                        title: "Кнопка Beam";
+                        BeamToggle { text: "Показывать кнопку Beam"; checked <=> root.options.classic-visible; enabled: !root.busy; }
+                        BeamToggle {
+                            text: "Показывать уведомления о режимах";
+                            checked <=> root.options.mode-toasts; enabled: !root.busy;
+                        }
+                        SliderField { label: "Размер"; suffix: " %"; value <=> root.options.overlay-scale; minimum: 75; maximum: 125; enabled: !root.busy; }
+                        SliderField { label: "Непрозрачность"; suffix: " %"; value <=> root.options.overlay-opacity; minimum: 45; maximum: 100; enabled: !root.busy; }
+                        HorizontalLayout {
+                            alignment: start;
+                            BeamSecondaryButton {
+                                text: root.options.reset-overlay ? "Положение будет сброшено" : "Сбросить положение";
+                                enabled: !root.busy && !root.options.reset-overlay;
+                                clicked => { root.options.reset-overlay = true; }
+                            }
+                        }
+                    }
+                    if root.page == 5: SettingGroup {
+                        title: "Кисть";
+                        DropdownField {
+                            label: "Цвет кисти";
+                            choices: ["Жёлтый", "Красный", "Синий", "Зелёный"];
+                            current-index <=> root.options.brush-color; enabled: !root.busy;
+                        }
+                        SliderField { label: "Толщина"; suffix: " px"; value <=> root.options.brush-width; minimum: 1; maximum: 12; enabled: !root.busy; }
+                        SliderField { label: "Непрозрачность"; suffix: " %"; value <=> root.options.brush-opacity; minimum: 20; maximum: 100; enabled: !root.busy; }
+                        SliderField { label: "Время до исчезновения"; suffix: " с"; value <=> root.options.brush-lifetime; minimum: 1; maximum: 60; enabled: !root.busy; }
+                        BeamToggle { text: "Использовать ластик"; checked <=> root.options.eraser; enabled: !root.busy; }
+                    }
+                    if root.page == 6: SettingGroup {
+                        title: "Подключение";
+                        BeamToggle {
+                            text: "Адаптировать качество к сети";
+                            description: "Подстраивать битрейт при изменении задержки и потерь.";
+                            checked <=> root.options.adaptive-network; enabled: !root.busy;
+                        }
+                        BeamToggle {
+                            text: "Искать компьютеры в локальной сети";
+                            checked <=> root.options.auto-discovery; enabled: !root.busy;
+                        }
+                    }
+                    if root.page == 7: SettingGroup {
+                        title: "Версия Beam · " + root.version;
+                        BeamToggle {
+                            text: "Проверять обновления при запуске";
+                            checked <=> root.options.update-autocheck; enabled: !root.busy;
+                        }
+                        BeamToggle {
+                            text: "Устанавливать обновление клиента и сервера автоматически";
+                            checked <=> root.options.update-autoinstall;
+                            enabled: !root.busy && root.options.update-autocheck;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            BeamSecondaryButton {
+                                text: root.checking-updates ? "Проверяем…" : "Проверить обновления";
+                                icon: "refresh"; enabled: !root.busy && !root.checking-updates && !root.installing-update;
+                                clicked => { root.check-updates(); }
+                            }
+                            if root.update-available || root.installing-update: BeamPrimaryButton {
+                                text: root.installing-update ? "Загрузка…" : "Установить обновление";
+                                enabled: !root.busy && !root.installing-update;
+                                clicked => { root.install-update(); }
+                            }
+                        }
+                        if root.update-status != "": Text { text: root.update-status; color: Theme.muted; wrap: word-wrap; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+        Rectangle {
+            min-height: footer.min-height;
+            background: Theme.toolbar;
+            Rectangle { x: 0; y: 0; width: 100%; height: 1px; background: Theme.divider; }
+            footer := HorizontalLayout {
+                padding-left: 18px; padding-right: 18px; padding-top: 10px; padding-bottom: 10px;
+                spacing: 8px;
+                Text { text: root.error; color: Theme.error; wrap: word-wrap; horizontal-stretch: 1; vertical-alignment: center; }
+                BeamSecondaryButton { text: "Отмена"; enabled: !root.busy; clicked => { root.cancel(); } }
+                BeamPrimaryButton { text: root.busy ? "Применяем…" : "Применить"; enabled: !root.busy; clicked => { root.save(root.options); } }
+            }
+        }
+    }
+}

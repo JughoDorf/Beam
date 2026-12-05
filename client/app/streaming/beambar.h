@@ -72,7 +72,6 @@ public:
         ActionDrawingMenu = -22,
         ActionDrawingToggle = -23,
         ActionDrawingClear = -24,
-        ActionDrawingInfo = -25,
         ActionDrawingYellow = -26,
         ActionDrawingRed = -27,
         ActionDrawingBlue = -28,

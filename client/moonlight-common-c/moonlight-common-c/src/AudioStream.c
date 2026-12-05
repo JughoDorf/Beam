@@ -64,6 +64,7 @@ static void AudioPingThreadProc(void* context) {
     }
 }
 
+
 // Initialize the audio stream and start
 int initializeAudioStream(void) {
     LbqInitializeLinkedBlockingQueue(&packetQueue, 30);
@@ -72,14 +73,15 @@ int initializeAudioStream(void) {
     receivedDataFromPeer = false;
     pingThreadStarted = false;
     firstReceiveTime = 0;
-    audioDecryptionCtx = PltCreateCryptoContext();
 #ifdef LC_DEBUG
     opusHeaderByte = INVALID_OPUS_HEADER;
 #endif
 
     // Copy and byte-swap the AV RI key ID used for the audio encryption IV
-    memcpy(&avRiKeyId, StreamConfig.remoteInputAesIv, sizeof(avRiKeyId));
-    avRiKeyId = BE32(avRiKeyId);
+    uint32_t keyId;
+    memcpy(&keyId, StreamConfig.remoteInputAesIv, sizeof(keyId));
+    audioDecryptionCtx = PltCreateCryptoContext();
+    avRiKeyId = BE32(keyId);
 
     return 0;
 }
@@ -178,13 +180,13 @@ static void decodeInputData(PQUEUED_AUDIO_PACKET packet) {
     if (AudioEncryptionEnabled) {
         // We must have room for the AES padding which may be written to the buffer
         unsigned char decryptedOpusData[ROUND_TO_PKCS7_PADDED_LEN(MAX_PACKET_SIZE)];
-        unsigned char iv[16] = { 0 };
-        int dataLength = packet->header.size - sizeof(*rtp);
+        int dataLength = packet->header.size - (int)sizeof(*rtp);
 
         LC_ASSERT(dataLength <= MAX_PACKET_SIZE);
 
         // The IV is the avkeyid (equivalent to the rikeyid) +
         // the RTP sequence number, in big endian.
+        unsigned char iv[16] = { 0 };
         uint32_t ivSeq = BE32(avRiKeyId + rtp->sequenceNumber);
 
         memcpy(iv, &ivSeq, sizeof(ivSeq));
@@ -449,7 +451,7 @@ int startAudioStream(void* audioContext, int arFlags) {
     err = PltCreateThread("AudioRecv", AudioReceiveThreadProc, NULL, &receiveThread);
     if (err != 0) {
         AudioCallbacks.stop();
-        closeSocket(rtpSocket);
+        // destroyAudioStream stops the ping worker before closing the socket.
         AudioCallbacks.cleanup();
         return err;
     }
@@ -460,7 +462,6 @@ int startAudioStream(void* audioContext, int arFlags) {
             AudioCallbacks.stop();
             PltInterruptThread(&receiveThread);
             PltJoinThread(&receiveThread);
-            closeSocket(rtpSocket);
             AudioCallbacks.cleanup();
             return err;
         }

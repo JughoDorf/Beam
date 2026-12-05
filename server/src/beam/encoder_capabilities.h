@@ -9,6 +9,8 @@
 #include <cstdint>
 
 namespace beam::encoder_capabilities {
+  enum class backend_e : std::uint8_t { unknown, software, nvenc, quicksync, amf, hardware };
+
   /**
    * @brief Capabilities advertised by the last completed encoder probe.
    *
@@ -21,6 +23,7 @@ namespace beam::encoder_capabilities {
     bool ref_frames_invalidation {};
     std::array<bool, 3> yuv444_for_codec {true, true, true};
     bool independent_displays {};
+    backend_e backend = backend_e::unknown;
 
     bool operator==(const snapshot_t &) const = default;
   };
@@ -83,13 +86,14 @@ namespace beam::encoder_capabilities {
              (std::uint32_t(value.yuv444_for_codec[0]) << 5) |
              (std::uint32_t(value.yuv444_for_codec[1]) << 6) |
              (std::uint32_t(value.yuv444_for_codec[2]) << 7) |
-             (std::uint32_t(value.independent_displays) << 8);
+             (std::uint32_t(value.independent_displays) << 8) |
+             (std::uint32_t(value.backend) << 9);
     }
 
     static constexpr snapshot_t unpack(std::uint32_t bits) {
       return {int(bits & 3u), int((bits >> 2) & 3u), bool(bits & (1u << 4)),
               {bool(bits & (1u << 5)), bool(bits & (1u << 6)), bool(bits & (1u << 7))},
-              bool(bits & (1u << 8))};
+              bool(bits & (1u << 8)), static_cast<backend_e>((bits >> 9) & 7u)};
     }
 
     std::atomic<std::uint32_t> bits_;

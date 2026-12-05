@@ -1,6 +1,6 @@
 #pragma once
 
-#include <functional>
+#include <memory>
 #include <vector>
 
 #ifndef FILE_DEVICE_UNKNOWN
@@ -20,21 +20,18 @@ namespace VDISPLAY {
 		WATCHDOG_FAILED      = -3
 	};
 
-	extern HANDLE SUDOVDA_DRIVER_HANDLE;
-
-	LONG getDeviceSettings(const wchar_t* deviceName, DEVMODEW& devMode);
-	LONG changeDisplaySettings(const wchar_t* deviceName, int width, int height, int refresh_rate);
-	LONG changeDisplaySettings2(const wchar_t* deviceName, int width, int height, int refresh_rate, bool bApplyIsolated=false);	
-	std::wstring getPrimaryDisplay();
-	bool setPrimaryDisplay(const wchar_t* primaryDeviceName);
-	bool getDisplayHDRByName(const wchar_t* displayName);
-	bool setDisplayHDRByName(const wchar_t* displayName, bool enableAdvancedColor);
-
-	void closeVDisplayDevice();
-	DRIVER_STATUS openVDisplayDevice();
-	bool startPingThread(std::function<void()> failCb);
+	DRIVER_STATUS driverStatus();
+	DRIVER_STATUS ensureDriver();
+	void shutdownDriver();
 	bool setRenderAdapterByName(const std::wstring& adapterName);
-	std::wstring createVirtualDisplay(
+	struct monitor_t;
+	struct release_monitor_t {
+		void operator()(monitor_t*) const noexcept;
+	};
+	using monitor_ptr = std::unique_ptr<monitor_t, release_monitor_t>;
+	const std::wstring& displayName(const monitor_t& monitor);
+	LONG configureMonitor(const monitor_t& monitor, uint32_t width, uint32_t height, uint32_t refresh_millihz, bool isolated);
+	monitor_ptr createVirtualDisplay(
 		const char* s_client_uid,
 		const char* s_client_name,
 		uint32_t width,
@@ -42,7 +39,4 @@ namespace VDISPLAY {
 		uint32_t fps,
 		const GUID& guid
 	);
-	bool removeVirtualDisplay(const GUID& guid);
-
-	std::vector<std::wstring> matchDisplay(std::wstring sMatch);
 }

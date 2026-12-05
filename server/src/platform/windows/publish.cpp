@@ -10,6 +10,7 @@
 // clang-format on
 #include <WinDNS.h>
 #include <winerror.h>
+#include <cstdint>
 
 // local includes
 #include "misc.h"
@@ -20,6 +21,58 @@
 #include "src/platform/common.h"
 #include "src/thread_safe.h"
 
+#ifdef BEAM_RUST_HOST
+extern "C" {
+  void *beam_mdns_register(wchar_t *name, wchar_t *hostname, std::uint16_t port, std::uint32_t *error);
+  std::uint32_t beam_mdns_deregister(void *registration);
+}
+
+namespace platf::publish {
+  class registration_t : public platf::deinit_t {
+  public:
+    registration_t() {
+      static_assert(sizeof(wchar_t) == sizeof(char16_t), "Windows mDNS names are UTF-16");
+      const auto hostname = platf::get_host_name();
+      auto name = from_utf8(net::mdns_instance_name(hostname) + "." SERVICE_TYPE ".local");
+      auto host = from_utf8(hostname + ".local");
+      const auto port = net::map_port(nvhttp::PORT_HTTP);
+      std::uint32_t dns_status = 0;
+      registration = beam_mdns_register(name.data(), host.data(), port, &dns_status);
+      if (registration) {
+        BOOST_LOG(info) << "Registered Beam mDNS service " << SERVICE_TYPE << " on HTTP port " << port;
+      } else {
+        BOOST_LOG(error) << "Unable to register Beam mDNS service, DNS status " << dns_status;
+      }
+    }
+
+    ~registration_t() override {
+      if (!registration) {
+        return;
+      }
+      if (const auto dns_status = beam_mdns_deregister(registration)) {
+        BOOST_LOG(error) << "Unable to unregister Beam mDNS service, DNS status " << dns_status;
+      } else {
+        BOOST_LOG(info) << "Unregistered Beam mDNS service";
+      }
+    }
+
+    bool active() const {
+      return registration != nullptr;
+    }
+
+  private:
+    void *registration = nullptr;
+  };
+
+  std::unique_ptr<platf::deinit_t> start() {
+    auto registration = std::make_unique<registration_t>();
+    if (!registration->active()) {
+      return nullptr;
+    }
+    return registration;
+  }
+}  // namespace platf::publish
+#else
 #define _FN(x, ret, args) \
   typedef ret(*x##_fn) args; \
   static x##_fn x
@@ -225,3 +278,4 @@ namespace platf::publish {
     return std::make_unique<mdns_registration_t>();
   }
 }  // namespace platf::publish
+#endif

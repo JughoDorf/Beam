@@ -74,7 +74,6 @@ private:
     } m_Overlays[OverlayMax];
     std::atomic<Uint64> m_BeamPosition {0};
     IOverlayRenderer* m_Renderer;
-    QByteArray m_FontData;
     QByteArray m_UiFontData;
 };
 

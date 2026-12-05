@@ -11,6 +11,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -24,7 +25,6 @@
 #include <boost/filesystem.hpp>
 #include <nlohmann/json.hpp>
 #include <Simple-Web-Server/crypto.hpp>
-#include <Simple-Web-Server/server_https.hpp>
 
 // local includes
 #include "config.h"
@@ -34,6 +34,11 @@
 #include "file_handler.h"
 #include "globals.h"
 #include "httpcommon.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/app_config_rust.h"
+  #include "src/beam/http_listener.h"
+  #include "src/beam/web_session_rust.h"
+#endif
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
@@ -48,6 +53,12 @@
 #include "src/beam/easytier.h"
 #include "src/beam/audio_exclusion.h"
 #include "src/beam/log_tail.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/auto_tune.h"
+  #include "src/beam/auto_config.h"
+  #include "video.h"
+#endif
+#include "src/beam/version.h"
 
 #ifdef _WIN32
   #include "platform/windows/utils.h"
@@ -60,10 +71,16 @@ using namespace std::literals;
 namespace confighttp {
   namespace fs = std::filesystem;
 
+#ifdef BEAM_RUST_HOST
+  using https_server_t = beam::web::HttpsServer<>;
+  using https_socket_t = beam::web::HttpsSocket;
+#else
   using https_server_t = SimpleWeb::Server<SimpleWeb::HTTPS>;
+  using https_socket_t = SimpleWeb::HTTPS;
+#endif
   using args_t = SimpleWeb::CaseInsensitiveMultimap;
-  using resp_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTPS>::Response>;
-  using req_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTPS>::Request>;
+  using resp_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<https_socket_t>::Response>;
+  using req_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<https_socket_t>::Request>;
 
   // Keep the base enum for client operations.
   enum class op_e {
@@ -71,9 +88,20 @@ namespace confighttp {
     REMOVE  ///< Remove client
   };
 
-  // SESSION COOKIE
+#ifndef BEAM_RUST_HOST
   std::string sessionCookie;
   static std::chrono::time_point<std::chrono::steady_clock> cookie_creation_time;
+#endif
+
+  bool password_matches(const std::string &password) {
+#ifdef BEAM_RUST_HOST
+    return beam_web_password_matches(password.data(), password.size(),
+      config::sunshine.salt.data(), config::sunshine.salt.size(),
+      config::sunshine.password.data(), config::sunshine.password.size());
+#else
+    return util::hex(crypto::hash(password + config::sunshine.salt)).to_string() == config::sunshine.password;
+#endif
+  }
 
   /**
    * @brief Log the request details.
@@ -92,17 +120,16 @@ namespace confighttp {
     BOOST_LOG(debug) << " [--] "sv;
   }
 
-  /**
-   * @brief Send a response.
-   * @param response The HTTP response object.
-   * @param output_tree The JSON tree to send.
-   */
-  void send_response(resp_https_t response, const nlohmann::json &output_tree) {
+  void send_json(resp_https_t response, SimpleWeb::string_view json) {
     SimpleWeb::CaseInsensitiveMultimap headers;
     headers.emplace("Content-Type", "application/json");
     headers.emplace("X-Frame-Options", "DENY");
     headers.emplace("Content-Security-Policy", "frame-ancestors 'none';");
-    response->write(output_tree.dump(), headers);
+    response->write(json, headers);
+  }
+
+  void send_response(resp_https_t response, const nlohmann::json &output_tree) {
+    send_json(response, output_tree.dump());
   }
 
   /**
@@ -143,6 +170,7 @@ namespace confighttp {
     response->write(SimpleWeb::StatusCode::redirection_temporary_redirect, headers);
   }
 
+#ifndef BEAM_RUST_HOST
   /**
    * @brief Retrieve the value of a key from a cookie string.
    * @param cookieString The cookie header string.
@@ -160,6 +188,7 @@ namespace confighttp {
       return cookieString.substr(startPos);
     return cookieString.substr(startPos, endPos - startPos);
   }
+#endif
 
   /**
    * @brief Check if the IP origin is allowed.
@@ -205,6 +234,14 @@ namespace confighttp {
         send_unauthorized(response, request);
       }
     });
+#ifdef BEAM_RUST_HOST
+    const auto cookies = request->header.find("cookie");
+    if (cookies == request->header.end() || !beam_web_session_matches(
+        cookies->second.data(), cookies->second.size(),
+        config::sunshine.salt.data(), config::sunshine.salt.size())) {
+      return false;
+    }
+#else
     if (sessionCookie.empty())
       return false;
     // Check for expiry
@@ -219,6 +256,7 @@ namespace confighttp {
     if (authCookie.empty() ||
         util::hex(crypto::hash(authCookie + config::sunshine.salt)).to_string() != sessionCookie)
       return false;
+#endif
     fg.disable();
     return true;
   }
@@ -583,6 +621,14 @@ namespace confighttp {
     print_req(request);
 
     try {
+  #ifdef BEAM_RUST_HOST
+      const nlohmann::json metadata {
+        {"current_app", proc::proc.get_running_app_uuid()},
+        {"host_uuid", http::unique_id},
+        {"host_name", config::nvhttp.sunshine_name}
+      };
+      send_json(response, beam::app_config::run(config::stream.file_apps, beam::app_config::Operation::read, metadata.dump()));
+  #else
       std::string content = file_handler::read_file(config::stream.file_apps.c_str());
       nlohmann::json file_tree = nlohmann::json::parse(content);
 
@@ -591,11 +637,35 @@ namespace confighttp {
       file_tree["host_name"] = config::nvhttp.sunshine_name;
 
       send_response(response, file_tree);
+  #endif
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "GetApps: "sv << e.what();
       bad_request(response, request, e.what());
     }
   }
+
+#ifdef BEAM_RUST_HOST
+  void mutate_apps(resp_https_t response, req_https_t request, beam::app_config::Operation operation, std::string_view name) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
+      return;
+    }
+    print_req(request);
+
+    try {
+      std::stringstream body;
+      body << request->content.rdbuf();
+      // Rebuild the live catalogue before allowing another web edit to apply.
+      static std::mutex catalogue_mutex;
+      const std::lock_guard lock(catalogue_mutex);
+      beam::app_config::run(config::stream.file_apps, operation, body.str());
+      proc::refresh(config::stream.file_apps);
+      send_response(response, {{"status", true}});
+    } catch (const std::exception &error) {
+      BOOST_LOG(warning) << name << ": " << error.what();
+      bad_request(response, request, error.what());
+    }
+  }
+#endif
 
   /**
    * @brief Save an application. To save a new application the UUID must be empty.
@@ -631,6 +701,9 @@ namespace confighttp {
    * @api_examples{/api/apps| POST| {"name":"Hello, World!","uuid": "aaaa-bbbb"}}
    */
   void saveApp(resp_https_t response, req_https_t request) {
+#ifdef BEAM_RUST_HOST
+    mutate_apps(response, request, beam::app_config::Operation::save, "SaveApp");
+#else
     if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
       return;
     }
@@ -667,6 +740,7 @@ namespace confighttp {
       BOOST_LOG(warning) << "SaveApp: "sv << e.what();
       bad_request(response, request, e.what());
     }
+#endif
   }
 
   /**
@@ -697,6 +771,9 @@ namespace confighttp {
    * @api_examples{/api/apps/reorder| POST| {"order": ["aaaa-bbbb", "cccc-dddd"]}}
    */
   void reorderApps(resp_https_t response, req_https_t request) {
+#ifdef BEAM_RUST_HOST
+    mutate_apps(response, request, beam::app_config::Operation::reorder, "ReorderApps");
+#else
     if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
       return;
     }
@@ -801,6 +878,7 @@ namespace confighttp {
       BOOST_LOG(warning) << "ReorderApps: "sv << e.what();
       bad_request(response, request, e.what());
     }
+#endif
   }
 
   /**
@@ -811,6 +889,9 @@ namespace confighttp {
    * @api_examples{/api/apps/delete | POST| { uuid: 'aaaa-bbbb' }}
    */
   void deleteApp(resp_https_t response, req_https_t request) {
+#ifdef BEAM_RUST_HOST
+    mutate_apps(response, request, beam::app_config::Operation::remove, "DeleteApp");
+#else
     if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) {
       return;
     }
@@ -857,6 +938,7 @@ namespace confighttp {
       BOOST_LOG(warning) << "DeleteApp: "sv << e.what();
       bad_request(response, request, e.what());
     }
+#endif
   }
 
   /**
@@ -901,6 +983,82 @@ namespace confighttp {
    * @endcode
    */
 
+#ifdef BEAM_RUST_HOST
+  /** @brief Recommend startup settings using the last successful encoder probe. */
+  void getBeamAutoTune(resp_https_t response, req_https_t request) {
+    if (!authenticate(response, request)) return;
+    const auto caps = video::encoder_capabilities();
+    using beam::encoder_capabilities::backend_e;
+    const char *encoder = nullptr;
+    switch (caps.backend) {
+      case backend_e::software: encoder = "software"; break;
+      case backend_e::nvenc: encoder = "nvenc"; break;
+      case backend_e::quicksync: encoder = "quicksync"; break;
+      case backend_e::amf: encoder = "amf"; break;
+      case backend_e::hardware: encoder = "hardware"; break;
+      case backend_e::unknown: break;
+    }
+    nlohmann::json codecs = nlohmann::json::array();
+    if (encoder != nullptr) {
+      codecs.push_back("H.264");
+      if (caps.hevc_mode >= 2) codecs.push_back("HEVC");
+      if (caps.av1_mode >= 2) codecs.push_back("AV1");
+    }
+    const auto software = caps.backend == backend_e::software;
+    const auto profiles = beam_auto_tune_profiles(software, config::video.max_bitrate);
+    const auto can_limit_fps = config::video.limit_framerate && config::video.minimum_fps_target == 0.0;
+    const auto profile_json = [](const beam::auto_tune::profile_t &profile) -> nlohmann::json {
+      return {
+        {"width", profile.width}, {"height", profile.height},
+        {"fps", profile.fps}, {"bitrate_mbps", std::max(1, profile.budget_kbps / 1000)},
+      };
+    };
+    send_response(response, {
+      {"status", true},
+      {"platform", SUNSHINE_PLATFORM},
+      {"logical_processors", profiles.cpu.logical},
+      {"physical_cores", profiles.cpu.physical ? nlohmann::json(profiles.cpu.physical) : nlohmann::json(nullptr)},
+      {"encoder", encoder ? nlohmann::json(encoder) : nlohmann::json(nullptr)},
+      {"codec_modes", std::move(codecs)},
+      {"active", config::video.beam_auto_tune && software && can_limit_fps},
+      {"cpu_limit_available", can_limit_fps},
+      {"software_fps_720p", profiles.software_fps_720p},
+      {"software_fps_1080p", profiles.software_fps_1080p},
+      {"bitrate_limit_kbps", std::max(0, config::video.max_bitrate)},
+      {"auto_config", beam::auto_config::details()},
+      {"profiles", encoder ? nlohmann::json{
+          {"balanced", profile_json(profiles.balanced)}, {"weak_link", profile_json(profiles.weak_link)}
+        } : nlohmann::json(nullptr)},
+    });
+  }
+
+  void runBeamAutoTune(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) return;
+    try {
+      auto result = beam::auto_config::prepare();
+      result["status"] = result.at("state") == "pending";
+      send_response(response, result);
+    } catch (const std::exception &error) {
+      BOOST_LOG(warning) << "Beam Auto-Config: " << error.what();
+      send_response(response, {{"status", false}, {"state", "rolled_back"},
+        {"message", "Не удалось подготовить профиль. Действующие настройки сохранены."}});
+    }
+  }
+  void restartBeamAutoTune(resp_https_t response, req_https_t request) {
+    if (!validateContentType(response, request, "application/json") || !authenticate(response, request)) return;
+    try {
+      if (beam::auto_config::ready_to_restart()) {
+        send_response(response, {{"status", true}});
+        platf::restart();
+        return;
+      }
+    } catch (const std::exception &error) {
+      BOOST_LOG(warning) << "Beam Auto-Config restart: " << error.what();
+    }
+    send_response(response, {{"status", false}, {"message", "Перезапуск отложен. Проверьте активные сеансы и ручные настройки."}});
+  }
+#endif
+
   /**
    * @brief Show the Beam display inventory and virtual display settings.
    * @details Enumeration never changes the host display topology.
@@ -923,7 +1081,7 @@ namespace confighttp {
     }
     int driver_status = -1;
 #ifdef _WIN32
-    driver_status = static_cast<int>(proc::vDisplayDriverStatus);
+    driver_status = static_cast<int>(VDISPLAY::ensureDriver());
 #endif
     const std::map<int, std::string> status_names {
       {0, "Готов"}, {1, "Проверяется"}, {-1, "Не установлен или отключён"},
@@ -935,7 +1093,7 @@ namespace confighttp {
       {"status_text", status_name == status_names.end() ? "Не готов" : status_name->second},
       {"active", proc::proc.virtual_display},
     };
-    output_tree["active_display"] = proc::proc.display_name;
+    output_tree["active_display"] = proc::capture_display_name();
     const auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
     const auto setting = [&](const std::string &key, const std::string &fallback) {
       const auto found = vars.find(key);
@@ -1356,22 +1514,13 @@ namespace confighttp {
         return;
       }
 
-      const auto error = beam::users::save(user, old_name, password);
-      const bool password_changed = !password.empty();
+      const auto error = nvhttp::beam_save_user(user, old_name, password);
       std::fill(password.begin(), password.end(), '\0');
       if (!error.empty()) {
         output_tree["status"] = false;
         output_tree["error"] = error;
         send_response(response, output_tree);
         return;
-      }
-
-      if (!old_name.empty()) {
-        if (password_changed || !user.enabled) {
-          nvhttp::beam_logout_user(user.name);
-        } else {
-          nvhttp::beam_apply_user(user.name);
-        }
       }
 
       BOOST_LOG(info) << "Beam: user ["sv << user.name << "] saved"sv;
@@ -1402,9 +1551,9 @@ namespace confighttp {
       const std::string name = input_tree.value("name", "");
 
       nlohmann::json output_tree;
-      output_tree["status"] = beam::users::remove(name);
-      nvhttp::beam_logout_user(name);
-      BOOST_LOG(info) << "Beam: user ["sv << name << "] deleted"sv;
+      const bool removed = nvhttp::beam_remove_user(name);
+      output_tree["status"] = removed;
+      if (removed) BOOST_LOG(info) << "Beam: user ["sv << name << "] deleted"sv;
       send_response(response, output_tree);
     } catch (std::exception &e) {
       BOOST_LOG(warning) << "DeleteBeamUser: "sv << e.what();
@@ -1500,10 +1649,10 @@ namespace confighttp {
 
     print_req(request);
 
-    nvhttp::erase_all_clients();
-    proc::proc.terminate();
+    const bool saved = nvhttp::erase_all_clients();
+    if (saved) proc::proc.terminate();
     nlohmann::json output_tree;
-    output_tree["status"] = true;
+    output_tree["status"] = saved;
     send_response(response, output_tree);
   }
 
@@ -1522,12 +1671,12 @@ namespace confighttp {
     nlohmann::json output_tree;
     output_tree["status"] = true;
     output_tree["platform"] = SUNSHINE_PLATFORM;
-    output_tree["version"] = PROJECT_VERSION;
+    output_tree["version"] = beam::product_version();
     output_tree["locale"] = config::sunshine.locale;
     output_tree["origin_web_ui_allowed"] = config::nvhttp.origin_web_ui_allowed;
     output_tree["port"] = config::sunshine.port;
 #ifdef _WIN32
-    output_tree["vdisplayStatus"] = (int)proc::vDisplayDriverStatus;
+    output_tree["vdisplayStatus"] = (int)VDISPLAY::driverStatus();
 #endif
     auto vars = config::parse_config(file_handler::read_file(config::sunshine.config_file.c_str()));
     for (auto &[name, value] : vars) {
@@ -1614,7 +1763,12 @@ namespace confighttp {
         // we should migrate the config file to straight json and get rid of all this nonsense
         config_stream << k << " = " << (v.is_string() ? v.get<std::string>() : v.dump()) << std::endl;
       }
-      file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str());
+#ifdef BEAM_RUST_HOST
+      std::lock_guard lock(beam::auto_config::config_mutex());
+#endif
+      if (file_handler::write_file(config::sunshine.config_file.c_str(), config_stream.str()) != 0) {
+        throw std::runtime_error("Не удалось сохранить конфигурацию");
+      }
       output_tree["status"] = true;
       send_response(response, output_tree);
     } catch (std::exception &e) {
@@ -1759,16 +1913,22 @@ namespace confighttp {
       if (newUsername.empty()) {
         errors.push_back("Invalid Username");
       } else {
-        auto hash = util::hex(crypto::hash(password + config::sunshine.salt)).to_string();
         if (config::sunshine.username.empty() ||
-            (boost::iequals(username, config::sunshine.username) && hash == config::sunshine.password)) {
+            (boost::iequals(username, config::sunshine.username) && password_matches(password))) {
           if (newPassword.empty() || newPassword != confirmPassword)
             errors.push_back("Password Mismatch");
           else {
-            http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword);
-            http::reload_user_creds(config::sunshine.credentials_file);
-            sessionCookie.clear(); // force re-login
-            output_tree["status"] = true;
+            if (http::save_user_creds(config::sunshine.credentials_file, newUsername, newPassword) == 0 &&
+                http::reload_user_creds(config::sunshine.credentials_file) == 0) {
+#ifdef BEAM_RUST_HOST
+              beam_web_session_clear();
+#else
+              sessionCookie.clear();
+#endif
+              output_tree["status"] = true;
+            } else {
+              errors.push_back("Could not save web credentials");
+            }
           }
         } else {
           errors.push_back("Invalid Current Credentials");
@@ -2009,12 +2169,18 @@ namespace confighttp {
       nlohmann::json input_tree = nlohmann::json::parse(ss.str());
       std::string username = input_tree.value("username", "");
       std::string password = input_tree.value("password", "");
-      std::string hash = util::hex(crypto::hash(password + config::sunshine.salt)).to_string();
-      if (!boost::iequals(username, config::sunshine.username) || hash != config::sunshine.password)
+      if (!boost::iequals(username, config::sunshine.username) || !password_matches(password))
         return;
+#ifdef BEAM_RUST_HOST
+      std::string sessionCookieRaw(64, '\0');
+      if (!beam_web_session_issue(config::sunshine.salt.data(), config::sunshine.salt.size(), sessionCookieRaw.data())) {
+        throw std::runtime_error("Could not create an administrator session");
+      }
+#else
       std::string sessionCookieRaw = crypto::rand_alphabet(64);
       sessionCookie = util::hex(crypto::hash(sessionCookieRaw + config::sunshine.salt)).to_string();
       cookie_creation_time = std::chrono::steady_clock::now();
+#endif
       const SimpleWeb::CaseInsensitiveMultimap headers {
         { "Set-Cookie", "auth=" + sessionCookieRaw + "; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000; Path=/" }
       };
@@ -2032,64 +2198,69 @@ namespace confighttp {
   /**
    * @brief Start the HTTPS server.
    */
-  void start() {
+  bool start() {
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
     auto port_https = net::map_port(PORT_HTTPS);
     auto address_family = net::af_from_enum_string(config::sunshine.address_family);
     https_server_t server { config::nvhttp.cert, config::nvhttp.pkey };
-    server.default_resource["DELETE"] = [](resp_https_t response, req_https_t request) {
+    beam::http::fallback(server, "DELETE", [](resp_https_t response, req_https_t request) {
       bad_request(response, request);
-    };
-    server.default_resource["PATCH"] = [](resp_https_t response, req_https_t request) {
+    });
+    beam::http::fallback(server, "PATCH", [](resp_https_t response, req_https_t request) {
       bad_request(response, request);
-    };
-    server.default_resource["POST"] = [](resp_https_t response, req_https_t request) {
+    });
+    beam::http::fallback(server, "POST", [](resp_https_t response, req_https_t request) {
       bad_request(response, request);
-    };
-    server.default_resource["PUT"] = [](resp_https_t response, req_https_t request) {
+    });
+    beam::http::fallback(server, "PUT", [](resp_https_t response, req_https_t request) {
       bad_request(response, request);
-    };
-    server.default_resource["GET"] = not_found;
-    server.resource["^/$"]["GET"] = getIndexPage;
-    server.resource["^/pin/?$"]["GET"] = getPinPage;
-    server.resource["^/apps/?$"]["GET"] = getAppsPage;
-    server.resource["^/config/?$"]["GET"] = getConfigPage;
-    server.resource["^/password/?$"]["GET"] = getPasswordPage;
-    server.resource["^/users/?$"]["GET"] = getUsersPage;
-    server.resource["^/screens/?$"]["GET"] = getScreensPage;
-    server.resource["^/internet/?$"]["GET"] = getInternetPage;
-    server.resource["^/api/beam/internet$"]["GET"] = getBeamInternet;
-    server.resource["^/api/beam/internet$"]["POST"] = saveBeamInternet;
-    server.resource["^/api/beam/internet/router$"]["POST"] = probeBeamInternet;
-    server.resource["^/api/beam/easytier$"]["GET"] = getBeamEasyTier;
-    server.resource["^/api/beam/easytier$"]["POST"] = controlBeamEasyTier;
-    server.resource["^/api/beam/screens$"]["GET"] = getBeamScreens;
-    server.resource["^/api/beam/screens$"]["POST"] = saveBeamScreens;
-    server.resource["^/api/beam/moonlight$"]["GET"] = getBeamMoonlight;
-    server.resource["^/api/beam/moonlight$"]["POST"] = saveBeamMoonlight;
-    server.resource["^/api/beam/moonlight/pin$"]["POST"] = saveBeamMoonlightPin;
-    server.resource["^/api/beam/moonlight/pin$"]["DELETE"] = refuseBeamMoonlightPin;
-    server.resource["^/api/beam/moonlight/client$"]["POST"] = assignBeamMoonlightClient;
-    server.resource["^/api/beam/notifications$"]["GET"] = getBeamNotifications;
-    server.resource["^/api/beam/notifications$"]["POST"] = saveBeamNotifications;
-    server.resource["^/api/beam/users$"]["GET"] = getBeamUsers;
-    server.resource["^/api/beam/users$"]["POST"] = saveBeamUser;
-    server.resource["^/api/beam/users/delete$"]["POST"] = deleteBeamUser;
-    server.resource["^/welcome/?$"]["GET"] = getWelcomePage;
-    server.resource["^/login/?$"]["GET"] = getLoginPage;
-    server.resource["^/troubleshooting/?$"]["GET"] = getTroubleshootingPage;
-    server.resource["^/api/login"]["POST"] = login;
-    server.resource["^/api/pin$"]["POST"] = savePin;
-    server.resource["^/api/apps$"]["GET"] = getApps;
-    server.resource["^/api/apps$"]["POST"] = saveApp;
-    server.resource["^/api/apps/reorder$"]["POST"] = reorderApps;
-    server.resource["^/api/apps/delete$"]["POST"] = deleteApp;
-    server.resource["^/api/apps/launch$"]["POST"] = launchApp;
-    server.resource["^/api/apps/close$"]["POST"] = closeApp;
-    server.resource["^/api/logs$"]["GET"] = getLogs;
-    server.resource["^/api/config$"]["GET"] = getConfig;
+    });
+    beam::http::fallback(server, "GET", not_found);
+    beam::http::route(server, "GET", "/", getIndexPage);
+    beam::http::route(server, "GET", "/pin", getPinPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/apps", getAppsPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/config", getConfigPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/password", getPasswordPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/users", getUsersPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/screens", getScreensPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/internet", getInternetPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/api/beam/internet", getBeamInternet);
+    beam::http::route(server, "POST", "/api/beam/internet", saveBeamInternet);
+    beam::http::route(server, "POST", "/api/beam/internet/router", probeBeamInternet);
+    beam::http::route(server, "GET", "/api/beam/easytier", getBeamEasyTier);
+    beam::http::route(server, "POST", "/api/beam/easytier", controlBeamEasyTier);
+#ifdef BEAM_RUST_HOST
+    beam::http::route(server, "GET", "/api/beam/auto-tune", getBeamAutoTune);
+    beam::http::route(server, "POST", "/api/beam/auto-tune", runBeamAutoTune);
+    beam::http::route(server, "POST", "/api/beam/auto-tune/restart", restartBeamAutoTune);
+#endif
+    beam::http::route(server, "GET", "/api/beam/screens", getBeamScreens);
+    beam::http::route(server, "POST", "/api/beam/screens", saveBeamScreens);
+    beam::http::route(server, "GET", "/api/beam/moonlight", getBeamMoonlight);
+    beam::http::route(server, "POST", "/api/beam/moonlight", saveBeamMoonlight);
+    beam::http::route(server, "POST", "/api/beam/moonlight/pin", saveBeamMoonlightPin);
+    beam::http::route(server, "DELETE", "/api/beam/moonlight/pin", refuseBeamMoonlightPin);
+    beam::http::route(server, "POST", "/api/beam/moonlight/client", assignBeamMoonlightClient);
+    beam::http::route(server, "GET", "/api/beam/notifications", getBeamNotifications);
+    beam::http::route(server, "POST", "/api/beam/notifications", saveBeamNotifications);
+    beam::http::route(server, "GET", "/api/beam/users", getBeamUsers);
+    beam::http::route(server, "POST", "/api/beam/users", saveBeamUser);
+    beam::http::route(server, "POST", "/api/beam/users/delete", deleteBeamUser);
+    beam::http::route(server, "GET", "/welcome", getWelcomePage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/login", getLoginPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "GET", "/troubleshooting", getTroubleshootingPage, beam::http::RouteKind::optional_slash);
+    beam::http::route(server, "POST", "/api/login", login);
+    beam::http::route(server, "POST", "/api/pin", savePin);
+    beam::http::route(server, "GET", "/api/apps", getApps);
+    beam::http::route(server, "POST", "/api/apps", saveApp);
+    beam::http::route(server, "POST", "/api/apps/reorder", reorderApps);
+    beam::http::route(server, "POST", "/api/apps/delete", deleteApp);
+    beam::http::route(server, "POST", "/api/apps/launch", launchApp);
+    beam::http::route(server, "POST", "/api/apps/close", closeApp);
+    beam::http::route(server, "GET", "/api/logs", getLogs);
+    beam::http::route(server, "GET", "/api/config", getConfig);
     // Beam: executable names for the audio exclusion picker; "audio" lists those playing sound now.
-    server.resource["^/api/audio-applications$"]["GET"] = [](resp_https_t response, req_https_t request) {
+    beam::http::route(server, "GET", "/api/audio-applications", [](resp_https_t response, req_https_t request) {
       if (!authenticate(response, request)) return;
 #ifdef _WIN32
       const bool supported = platf::process_audio::supported();
@@ -2101,34 +2272,36 @@ namespace confighttp {
       int route_status = static_cast<int>(beam::audio_route::status::unavailable);
       if (app != query.end() && device != query.end())
         route_status = static_cast<int>(beam::routed_audio::inspect(app->second, device->second));
+      const auto applications = platf::process_audio::applications();
       send_response(response, {{"status", true}, {"supported", supported},
         {"routing_supported", true}, {"devices", devices}, {"route_status", route_status},
-        {"applications", platf::process_audio::applications()},
-        {"audio", platf::process_audio::audible_applications()}});
+        {"applications", applications.running},
+        {"audio", applications.audible}});
 #else
       send_response(response, {{"status", true}, {"supported", false}, {"applications", nlohmann::json::array()},
         {"audio", nlohmann::json::array()}});
 #endif
-    };
-    server.resource["^/api/config$"]["POST"] = saveConfig;
-    server.resource["^/api/configLocale$"]["GET"] = getLocale;
-    server.resource["^/api/restart$"]["POST"] = restart;
-    server.resource["^/api/quit$"]["POST"] = quit;
-    server.resource["^/api/reset-display-device-persistence$"]["POST"] = resetDisplayDevicePersistence;
-    server.resource["^/api/password$"]["POST"] = savePassword;
-    server.resource["^/api/clients/unpair-all$"]["POST"] = unpairAll;
-    server.resource["^/api/clients/list$"]["GET"] = getClients;
-    server.resource["^/api/clients/update$"]["POST"] = updateClient;
-    server.resource["^/api/clients/unpair$"]["POST"] = unpair;
-    server.resource["^/api/clients/disconnect$"]["POST"] = disconnect;
-    server.resource["^/api/covers/upload$"]["POST"] = uploadCover;
-    server.resource["^/images/beam.ico$"]["GET"] = getFaviconImage;
-    server.resource["^/images/logo-beam-45.png$"]["GET"] = getBeamLogoImage;
-    server.resource["^/assets\\/.+$"]["GET"] = getNodeModules;
+    });
+    beam::http::route(server, "POST", "/api/config", saveConfig);
+    beam::http::route(server, "GET", "/api/configLocale", getLocale);
+    beam::http::route(server, "POST", "/api/restart", restart);
+    beam::http::route(server, "POST", "/api/quit", quit);
+    beam::http::route(server, "POST", "/api/reset-display-device-persistence", resetDisplayDevicePersistence);
+    beam::http::route(server, "POST", "/api/password", savePassword);
+    beam::http::route(server, "POST", "/api/clients/unpair-all", unpairAll);
+    beam::http::route(server, "GET", "/api/clients/list", getClients);
+    beam::http::route(server, "POST", "/api/clients/update", updateClient);
+    beam::http::route(server, "POST", "/api/clients/unpair", unpair);
+    beam::http::route(server, "POST", "/api/clients/disconnect", disconnect);
+    beam::http::route(server, "POST", "/api/covers/upload", uploadCover);
+    beam::http::route(server, "GET", "/images/beam.ico", getFaviconImage);
+    beam::http::route(server, "GET", "/images/logo-beam-45.png", getBeamLogoImage);
+    beam::http::route(server, "GET", "/assets/", getNodeModules, beam::http::RouteKind::directory);
     server.config.reuse_address = true;
     server.config.address = net::af_to_any_address_string(address_family);
     server.config.port = port_https;
 
+    bool listener_failed = false;
     auto accept_and_run = [&](auto *server) {
       try {
         server->start([port_https](unsigned short port) {
@@ -2139,6 +2312,7 @@ namespace confighttp {
         if (shutdown_event->peek())
           return;
         BOOST_LOG(fatal) << "Couldn't start Configuration HTTPS server on port ["sv << port_https << "]: "sv << err.what();
+        listener_failed = true;
         shutdown_event->raise(true);
         return;
       }
@@ -2151,5 +2325,6 @@ namespace confighttp {
     server.stop();
 
     tcp.join();
+    return !listener_failed;
   }
 }  // namespace confighttp

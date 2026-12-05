@@ -1,0 +1,15 @@
+[package]
+name = "beam-rust-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+beam-protocol.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server"] }
+hyper-util.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tokio-rustls.workspace = true

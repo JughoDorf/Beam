@@ -42,10 +42,28 @@ static void noisy_probe_timeout() {
   for(uint64_t t=17000;t<=26000;t+=1000)c.update(35,1,false,t);
   require(c.limit()==30,"a probe cannot remain unconfirmed indefinitely amid light ongoing loss");
 }
+
+static void recovery_under_the_normal_cadence_floor() {
+  beam::network::controller_t controller(4000, 30, true, 1000);
+  for (uint64_t t : {0, 1000}) controller.feedback({1, 0, 30, 0, false}, t, false);
+  auto target = controller.feedback({1, 10, 5, 0, false}, 2000, false);
+  require(target.budget_kbps == 1000 && target.limit_fps == 15,
+          "a single lossy report must preserve the normal cadence floor");
+  target = controller.feedback({1, 10, 5, 0, false}, 3000, false);
+  require(target.budget_kbps == 1000 && target.limit_fps == 10,
+          "two lossy reports at the minimum rate enable the emergency 10 FPS fallback");
+  for (uint64_t t = 4000; t <= 90000; t += 1000) {
+    const int fps = target.limit_fps > 0 ? target.limit_fps : 30;
+    target = controller.feedback({1, fps, 0, 4000, false}, t, false);
+  }
+  require(target.limit_fps == 0 && target.budget_kbps > 1000,
+          "normal cadence and upward bitrate probes resume once delivery is healthy");
+}
 int main() {
   unsigned failed=0;
   const std::pair<const char*,void(*)()> cases[]={{"sparse_loss",sparse_loss},{"rare_loss",rare_loss},
-    {"probe_health",probe_health},{"noisy_probe_timeout",noisy_probe_timeout}};
+    {"probe_health",probe_health},{"noisy_probe_timeout",noisy_probe_timeout},
+    {"recovery_under_the_normal_cadence_floor",recovery_under_the_normal_cadence_floor}};
   for(const auto& test:cases) {
     try { test.second();std::printf("PASS: %s\n",test.first); }
     catch(const std::exception& e) { ++failed;std::printf("FAIL: %s: %s\n",test.first,e.what()); }

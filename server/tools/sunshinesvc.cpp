@@ -7,6 +7,7 @@
 #include <string>
 #include <Windows.h>
 #include <WtsApi32.h>
+#include <sas.h>
 
 // PROC_THREAD_ATTRIBUTE_JOB_LIST is currently missing from MinGW headers
 #ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST
@@ -22,6 +23,15 @@ HANDLE session_change_event;
 
 DWORD WINAPI HandlerEx(DWORD dwControl, DWORD dwEventType, LPVOID lpEventData, LPVOID lpContext) {
   switch (dwControl) {
+    case 128: {
+      auto module = LoadLibraryExW(L"sas.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+      if (!module) return GetLastError();
+      auto send = reinterpret_cast<decltype(&SendSAS)>(GetProcAddress(module, "SendSAS"));
+      auto status = send ? NO_ERROR : GetLastError();
+      if (send) send(FALSE);
+      FreeLibrary(module);
+      return status;
+    }
     case SERVICE_CONTROL_INTERROGATE:
       return NO_ERROR;
 

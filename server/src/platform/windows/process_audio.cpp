@@ -1,9 +1,11 @@
 /** @file Opt-in exclusion of one application's process tree from host audio. */
 #include "process_audio.h"
 #include "process_loopback.h"
-#include "process_snapshot.h"
 #include "routed_audio.h"
+#ifndef BEAM_RUST_HOST
+#include "process_snapshot.h"
 #include <audiopolicy.h>
+#endif
 #include <avrt.h>
 #include <algorithm>
 #include <atomic>
@@ -21,6 +23,24 @@ namespace platf::process_audio {
     using clock = std::chrono::steady_clock;
     using beam::audio_exclusion::choice;
 
+#ifdef BEAM_RUST_HOST
+    class watcher {
+    public:
+      explicit watcher(std::string executable) :
+          watch(beam_audio_watch_start(audio_text(executable)), beam_audio_watch_close) {}
+
+      bool changed(std::uint32_t &seen, choice &out) {
+        if (watch) return beam_audio_watch_read(watch.get(), &seen, &out);
+        if (seen != 0) return false;
+        seen = 1;
+        out = {0, 0, true};
+        return true;
+      }
+
+    private:
+      std::unique_ptr<beam_audio_watch, decltype(&beam_audio_watch_close)> watch;
+    };
+#else
     /** IDs of processes that own an audio session on any active playback device. */
     std::vector<std::uint32_t> audible_processes() {
       std::vector<std::uint32_t> result;
@@ -118,6 +138,7 @@ namespace platf::process_audio {
       choice current;
       std::atomic<unsigned> generation {1};
     };
+#endif
 
     class selected_mic final : public mic_t {
     public:
@@ -165,8 +186,8 @@ namespace platf::process_audio {
         target = next;
         retry = false;
         if (target.blocked) {
-          BOOST_LOG(warning) << "Beam audio exclusion: several " << executable
-            << " instances play audio; audio paused rather than capturing an excluded application";
+          BOOST_LOG(warning) << "Beam audio exclusion: no single " << executable
+            << " process tree could be selected; audio paused";
         } else if (target.id) {
           const auto hr = filtered.start(target.id, channels, rate, true, target.created);
           if (FAILED(hr)) {
@@ -194,7 +215,7 @@ namespace platf::process_audio {
       beam::process_loopback::capture filtered;
       std::unique_ptr<mic_t> normal;
       watcher follow;
-      unsigned seen = 0;  ///< Generation 0 never exists, so the first sample applies the first choice.
+      std::uint32_t seen = 0;  ///< Generation 0 never exists, so the first sample applies the first choice.
       choice target;
       bool retry = false;
       clock::time_point retry_at {};
@@ -205,6 +226,10 @@ namespace platf::process_audio {
     class routed_mic final : public mic_t {
     public:
       routed_mic(std::string executable, std::string device, std::unique_ptr<mic_t> original) :
+#ifdef BEAM_RUST_HOST
+          normal(std::move(original)),
+          monitor(beam_audio_route_start(audio_text(executable), audio_text(device)), beam_audio_route_close) {}
+#else
           normal(std::move(original)), stop_event(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
         if (!stop_event) return; // Remain silent if a monitoring thread cannot be stopped safely.
         thread = std::thread([this, executable = std::move(executable), device = std::move(device)] {
@@ -219,10 +244,16 @@ namespace platf::process_audio {
         if (thread.joinable()) thread.join();
         if (stop_event) CloseHandle(stop_event);
       }
+#endif
       capture_e sample(std::vector<float> &out) override {
         // Drain the original capture even while blocked: never replay an old buffered sound.
         const auto result = normal->sample(out);
+#ifdef BEAM_RUST_HOST
+        const auto current = monitor ? static_cast<beam::audio_route::status>(beam_audio_route_read(monitor.get())) :
+          beam::audio_route::status::unavailable;
+#else
         const auto current = state.load(std::memory_order_acquire);
+#endif
         if (!logged || current != last_logged) {
           BOOST_LOG(info) << "Beam routed audio: " << static_cast<int>(current)
             << " (0=ready, 1=wrong default device, 2=excluded app on capture device, 3=inspection unavailable)";
@@ -234,9 +265,13 @@ namespace platf::process_audio {
       }
     private:
       std::unique_ptr<mic_t> normal;
+#ifdef BEAM_RUST_HOST
+      std::unique_ptr<beam_audio_route_watch, decltype(&beam_audio_route_close)> monitor;
+#else
       HANDLE stop_event;
       std::thread thread;
       std::atomic<beam::audio_route::status> state {beam::audio_route::status::unavailable};
+#endif
       beam::audio_route::status last_logged {};
       bool logged = false;
     };
@@ -255,25 +290,28 @@ namespace platf::process_audio {
     return std::make_unique<routed_mic>(executable, capture_device, std::move(normal));
   }
 
-  std::vector<std::string> applications() {
-    std::set<std::string> names;
-    beam::process_snapshot::reader snapshots;
-    if (const auto processes = snapshots.read())
-      for (const auto &p : *processes)
-        if (beam::audio_exclusion::valid(p.executable)) names.insert(p.executable);
-    return {names.begin(), names.end()};
-  }
-
-  std::vector<std::string> audible_applications() {
-    std::set<std::string> names;
+  application_lists applications() {
+#ifdef BEAM_RUST_HOST
+    application_lists result;
+    beam_audio_list_apps([](void *context, const char *name, std::size_t size, bool has_audio) noexcept {
+      auto &apps = *static_cast<application_lists *>(context);
+      apps.running.emplace_back(name, size);
+      if (has_audio) apps.audible.push_back(apps.running.back());
+    }, &result);
+    return result;
+#else
+    std::set<std::string> running, audible;
     beam::process_snapshot::reader snapshots;
     const auto processes = snapshots.read();
     if (!processes) return {};
     const auto playing = audible_processes();
-    for (const auto &p : *processes)
-      if (std::find(playing.begin(), playing.end(), p.id) != playing.end() && beam::audio_exclusion::valid(p.executable))
-        names.insert(p.executable);
-    return {names.begin(), names.end()};
+    for (const auto &p : *processes) {
+      if (!beam::audio_exclusion::valid(p.executable)) continue;
+      running.insert(p.executable);
+      if (std::find(playing.begin(), playing.end(), p.id) != playing.end()) audible.insert(p.executable);
+    }
+    return {{running.begin(), running.end()}, {audible.begin(), audible.end()}};
+#endif
   }
 
   std::unique_ptr<mic_t> microphone(const std::string &executable, unsigned channels,

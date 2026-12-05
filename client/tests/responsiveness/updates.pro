@@ -8,3 +8,4 @@ SOURCES += updates.cpp $$CLIENT/app/backend/autoupdatechecker.cpp
 SOURCES += $$CLIENT/app/path.cpp
 HEADERS += $$CLIENT/app/backend/autoupdatechecker.h $$CLIENT/app/backend/beamupdatefeed.h
 QMAKE_CXXFLAGS += -utf-8
+win32:LIBS += -lshell32

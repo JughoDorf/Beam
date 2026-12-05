@@ -44,6 +44,8 @@
         :platform="platform">
       </general>
 
+      <auto-tune v-if="currentTab === 'auto-tune'" :dirty="dirty"></auto-tune>
+
       <!-- Input Tab -->
       <inputs
         v-if="currentTab === 'input'"
@@ -90,7 +92,7 @@
     </div>
 
     <!-- Beam: save bar stays visible while long tabs scroll -->
-    <div class="beam-savebar" v-if="config" role="region" aria-label="Сохранение настроек">
+    <div class="beam-savebar" v-if="config && (currentTab !== 'auto-tune' || dirty || busy)" role="region" aria-label="Сохранение настроек">
       <div class="beam-savebar-status" :class="{ ok: saved || restarted, error: !!saveError }" role="status" aria-live="polite">
         <template v-if="saveError">Не удалось сохранить: {{ saveError }}</template>
         <template v-else-if="restarted">{{ $t('config.restart_note') }}</template>
@@ -112,6 +114,7 @@
   import { initApp } from './init'
   import Navbar from './Navbar.vue'
   import General from './configs/tabs/General.vue'
+  import AutoTune from './configs/tabs/AutoTune.vue'
   import Inputs from './configs/tabs/Inputs.vue'
   import Network from './configs/tabs/Network.vue'
   import Files from './configs/tabs/Files.vue'
@@ -126,6 +129,7 @@
     components: {
       Navbar,
       General,
+      AutoTune,
       Inputs,
       Network,
       Files,
@@ -152,6 +156,7 @@
         global_state_cmd: [],
         server_cmd: [],
         tabs: [ // TODO: Move the options to each Component instead, encapsulate.
+          { id: "auto-tune", name: "Автонастройка", options: {} },
           {
             id: "general",
             name: "Общие",
@@ -264,6 +269,7 @@
               "qp": 28,
               "min_threads": 2,
               "limit_framerate": "enabled",
+              "beam_auto_tune": "disabled",
               "envvar_compatibility_mode": "disabled",
               "legacy_ordering": "disabled",
               "ignore_encoder_probe_failure": "disabled",

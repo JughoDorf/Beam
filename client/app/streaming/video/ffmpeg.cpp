@@ -227,7 +227,9 @@ FFmpegVideoDecoder::FFmpegVideoDecoder(bool testOnly)
       m_FrontendRenderer(nullptr),
       m_ConsecutiveFailedDecodes(0),
       m_Pacer(nullptr),
+#ifdef DISPLAY_BITRATE
       m_BwTracker(10, 250),
+#endif
       m_FramesIn(0),
       m_FramesOut(0),
       m_LastFrameNumber(0),
@@ -239,7 +241,6 @@ FFmpegVideoDecoder::FFmpegVideoDecoder(bool testOnly)
       m_DecoderThread(nullptr)
 {
     SDL_zero(m_ActiveWndVideoStats);
-    SDL_zero(m_LastWndVideoStats);
     SDL_zero(m_GlobalVideoStats);
 
     SDL_AtomicSet(&m_DecoderThreadShouldQuit, 0);
@@ -2116,22 +2117,12 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         m_LastFrameNumber = du->frameNumber;
     }
 
+#ifdef DISPLAY_BITRATE
     m_BwTracker.AddBytes(du->fullLength);
+#endif
 
     // Flip stats windows roughly every second
     if (LiGetMicroseconds() > m_ActiveWndVideoStats.measurementStartUs + 1000000) {
-        // Update overlay stats if it's enabled
-        if (Session::get()->getOverlayManager().isOverlayEnabled(Overlay::OverlayDebug)) {
-            VIDEO_STATS lastTwoWndStats = {};
-            addVideoStats(m_LastWndVideoStats, lastTwoWndStats);
-            addVideoStats(m_ActiveWndVideoStats, lastTwoWndStats);
-
-            stringifyVideoStats(lastTwoWndStats,
-                                Session::get()->getOverlayManager().getOverlayText(Overlay::OverlayDebug),
-                                Session::get()->getOverlayManager().getOverlayMaxTextLength());
-            Session::get()->getOverlayManager().setOverlayTextUpdated(Overlay::OverlayDebug);
-        }
-
         // Accumulate these values into the global stats
         addVideoStats(m_ActiveWndVideoStats, m_GlobalVideoStats);
 
@@ -2139,8 +2130,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         Session::get()->beamRecordVideoStats(m_ActiveWndVideoStats, m_StreamFps,
                                             m_GlobalVideoStats.lastRtt, m_GlobalVideoStats.lastRttVariance);
 
-        // Move this window into the last window slot and clear it for next window
-        SDL_memcpy(&m_LastWndVideoStats, &m_ActiveWndVideoStats, sizeof(m_ActiveWndVideoStats));
+        // Start a fresh measurement window for the next video unit.
         SDL_zero(m_ActiveWndVideoStats);
         m_ActiveWndVideoStats.measurementStartUs = LiGetMicroseconds();
     }
@@ -2159,6 +2149,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
     m_ActiveWndVideoStats.receivedFrames++;
     m_ActiveWndVideoStats.totalFrames++;
+    m_ActiveWndVideoStats.receivedVideoBytes += du->fullLength;
 
     int requiredBufferSize = du->fullLength;
     if (du->frameType == FRAME_TYPE_IDR) {

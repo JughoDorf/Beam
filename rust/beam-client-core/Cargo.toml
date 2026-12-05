@@ -1,0 +1,36 @@
+[package]
+name = "beam-client-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+discovery = ["dep:mdns-sd"]
+pairing = ["dep:aes", "dep:chrono", "dep:openssl", "dep:ring", "dep:subtle"]
+
+[dependencies]
+beam-protocol.workspace = true
+beam_netcore = { path = "../../common/rust-network" }
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client"] }
+hyper-util.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+zeroize = { version = "1.9", features = ["serde"] }
+aes = { version = "0.9.3", features = ["zeroize"], optional = true }
+chrono = { version = "0.4.45", default-features = false, features = ["std"], optional = true }
+mdns-sd = { version = "0.21.3", default-features = false, optional = true }
+ring = { version = "0.17.14", optional = true }
+subtle = { version = "2.6", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+openssl = { version = "0.10.82", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+openssl = { version = "0.10.82", features = ["vendored"], optional = true }
+

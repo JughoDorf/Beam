@@ -6,7 +6,9 @@ int main() {
   using namespace beam::drawing;
   command_t c; c.owner = "paired-device|session|epoch"; c.stroke = "one"; c.display = "monitor";
   c.width = 1920; c.height = 1080; c.points = {{0, 0}, {10000, 10000}};
-  assert(valid(c));
+  assert(!valid(c)); // A stroke must supply a lifetime.
+  c.seconds = 1; assert(valid(c));
+  c.seconds = 60; assert(valid(c));
   auto bad = c; bad.owner.clear(); assert(!valid(bad));
   bad = c; bad.width = -1; assert(!valid(bad));
   bad = c; bad.width = bad.height = 16000; assert(!valid(bad));
@@ -27,6 +29,6 @@ int main() {
   c.width = 1920; c.height = 1080; c.points = {{5000, 5000}};
   c.opacity = 60; c.seconds = 10; c.eraser = false; assert(valid(c));
   c.eraser = true; c.opacity = 100; assert(valid(c));
-  std::cout << "PASS: bounded drawing command validates, protocol 1 and 2\n";
+  std::cout << "PASS: drawing lifetime is required and bounded\n";
   return 0;
 }

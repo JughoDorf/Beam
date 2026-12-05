@@ -7,17 +7,38 @@
 #include "misc.h"
 #include "src/logging.h"
 
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/software_capture_rust.h"
+extern "C" {
+  #include <libavutil/buffer.h>
+}
+#endif
+
 namespace platf {
   using namespace std::literals;
 }
 
 namespace platf::dxgi {
   struct img_t: public ::platf::img_t {
+#ifdef BEAM_RUST_HOST
+    std::unique_ptr<beam_software_frame, decltype(&beam_software_frame_free)> pixels {beam_software_frame_new(), beam_software_frame_free};
+#else
     ~img_t() override {
       delete[] data;
-      data = nullptr;
     }
+#endif
   };
+
+#ifdef BEAM_RUST_HOST
+  AVBufferRef *share_capture_pixels(const platf::img_t &image) noexcept {
+    const auto *img = dynamic_cast<const img_t *>(&image);
+    if (!img || img->pixel_pitch != 4 || img->row_pitch <= 0 || img->height <= 0 || img->width <= 0 || img->width > img->row_pitch / img->pixel_pitch) {
+      return nullptr;
+    }
+    const auto bytes = static_cast<std::size_t>(img->row_pitch) * img->height;
+    return beam_software_frame_share(img->pixels.get(), img->data, bytes, av_buffer_create, AV_BUFFER_FLAG_READONLY);
+  }
+#endif
 
   void blend_cursor_monochrome(const cursor_t &cursor, img_t &img) {
     int height = cursor.shape_info.Height / 2;
@@ -200,7 +221,10 @@ namespace platf::dxgi {
       img_data.resize(frame_info.PointerShapeBufferSize);
 
       UINT dummy;
-      status = dup.dup->GetFramePointerShape(img_data.size(), img_data.data(), &dummy, &cursor.shape_info);
+      status = dup.pointer_shape(img_data.size(), img_data.data(), &dummy, &cursor.shape_info);
+      if (status == DXGI_ERROR_ACCESS_LOST) {
+        return capture_e::reinit;
+      }
       if (FAILED(status)) {
         BOOST_LOG(error) << "Failed to get new pointer shape [0x"sv << util::hex(status).to_string_view() << ']';
 
@@ -232,20 +256,7 @@ namespace platf::dxgi {
           capture_format = desc.Format;
           BOOST_LOG(info) << "Capture format ["sv << dxgi_format_to_string(capture_format) << ']';
 
-          D3D11_TEXTURE2D_DESC t {};
-          t.Width = width;
-          t.Height = height;
-          t.MipLevels = 1;
-          t.ArraySize = 1;
-          t.SampleDesc.Count = 1;
-          t.Usage = D3D11_USAGE_STAGING;
-          t.Format = capture_format;
-          t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-
-          auto status = device->CreateTexture2D(&t, nullptr, &texture);
-
-          if (FAILED(status)) {
-            BOOST_LOG(error) << "Failed to create staging texture [0x"sv << util::hex(status).to_string_view() << ']';
+          if (prepare_staging()) {
             return capture_e::error;
           }
         }
@@ -281,27 +292,8 @@ namespace platf::dxgi {
       if (dummy_img(img)) {
         return capture_e::error;
       }
-    } else {
-      // Map the staging texture for CPU access (making it inaccessible for the GPU)
-      status = device_ctx->Map(texture.get(), 0, D3D11_MAP_READ, 0, &img_info);
-      if (FAILED(status)) {
-        BOOST_LOG(error) << "Failed to map texture [0x"sv << util::hex(status).to_string_view() << ']';
-
-        return capture_e::error;
-      }
-
-      // Now that we know the capture format, we can finish creating the image
-      if (complete_img(img, false)) {
-        device_ctx->Unmap(texture.get(), 0);
-        img_info.pData = nullptr;
-        return capture_e::error;
-      }
-
-      std::copy_n((std::uint8_t *) img_info.pData, height * img_info.RowPitch, (std::uint8_t *) img->data);
-
-      // Unmap the staging texture to allow GPU access again
-      device_ctx->Unmap(texture.get(), 0);
-      img_info.pData = nullptr;
+    } else if (readback_img(img)) {
+      return capture_e::error;
     }
 
     if (cursor_visible && cursor.visible) {
@@ -317,6 +309,62 @@ namespace platf::dxgi {
 
   capture_e display_ddup_ram_t::release_snapshot() {
     return dup.release_frame();
+  }
+
+  int display_ram_t::prepare_staging() {
+#ifdef BEAM_RUST_HOST
+    auto status = beam_software_staging_create(device.get(), width, height, capture_format, &texture);
+#else
+    D3D11_TEXTURE2D_DESC desc {};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.Format = capture_format;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    auto status = device->CreateTexture2D(&desc, nullptr, &texture);
+#endif
+    if (FAILED(status)) {
+      BOOST_LOG(error) << "Failed to create staging texture [0x"sv << util::hex(status).to_string_view() << ']';
+      return -1;
+    }
+    return 0;
+  }
+
+  int display_ram_t::readback_img(platf::img_t *img) {
+#ifdef BEAM_RUST_HOST
+    beam_software_frame_view pixels {};
+    const auto pixel_pitch = get_pixel_pitch();
+    auto status = beam_software_readback(device_ctx.get(), texture.get(), static_cast<img_t *>(img)->pixels.get(), img->width, img->height, pixel_pitch, &pixels);
+    if (FAILED(status)) {
+      BOOST_LOG(error) << "Failed to read back texture [0x"sv << util::hex(status).to_string_view() << ']';
+      return -1;
+    }
+    img->data = pixels.data;
+    img->pixel_pitch = pixel_pitch;
+    img->row_pitch = staging_pitch = pixels.stride;
+#else
+    D3D11_MAPPED_SUBRESOURCE mapped {};
+    auto status = device_ctx->Map(texture.get(), 0, D3D11_MAP_READ, 0, &mapped);
+    if (FAILED(status)) {
+      BOOST_LOG(error) << "Failed to map texture [0x"sv << util::hex(status).to_string_view() << ']';
+      return -1;
+    }
+    auto unmap = util::fail_guard([this]() {
+      device_ctx->Unmap(texture.get(), 0);
+    });
+    if (!mapped.pData || mapped.RowPitch > INT32_MAX) {
+      return -1;
+    }
+    staging_pitch = static_cast<std::int32_t>(mapped.RowPitch);
+    if (complete_img(img, false)) {
+      return -1;
+    }
+    std::copy_n(static_cast<const std::uint8_t *>(mapped.pData), static_cast<std::size_t>(staging_pitch) * img->height, img->data);
+#endif
+    return 0;
   }
 
   std::shared_ptr<platf::img_t> display_ram_t::alloc_img() {
@@ -343,18 +391,29 @@ namespace platf::dxgi {
       img->row_pitch = img->pixel_pitch * img->width;
     }
 
+#ifdef BEAM_RUST_HOST
+    if (!dummy) {
+      img->row_pitch = staging_pitch;
+    }
+    if (img->row_pitch <= 0 || img->height <= 0) {
+      return -1;
+    }
+    img->data = beam_software_frame_prepare(static_cast<img_t *>(img)->pixels.get(), static_cast<std::size_t>(img->row_pitch) * img->height);
+    return img->data ? 0 : -1;
+#else
     // Reallocate the image buffer if the pitch changes
-    if (!dummy && img->row_pitch != img_info.RowPitch) {
-      img->row_pitch = img_info.RowPitch;
-      delete img->data;
+    if (!dummy && img->row_pitch != staging_pitch) {
+      img->row_pitch = staging_pitch;
+      delete[] img->data;
       img->data = nullptr;
     }
 
     if (!img->data) {
-      img->data = new std::uint8_t[img->row_pitch * height];
+      img->data = new std::uint8_t[static_cast<std::size_t>(img->row_pitch) * img->height];
     }
 
     return 0;
+#endif
   }
 
   /**
@@ -365,7 +424,7 @@ namespace platf::dxgi {
       return -1;
     }
 
-    std::fill_n((std::uint8_t *) img->data, height * img->row_pitch, 0);
+    std::fill_n(img->data, static_cast<std::size_t>(img->row_pitch) * img->height, 0);
     return 0;
   }
 

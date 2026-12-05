@@ -4,6 +4,10 @@
  */
 #pragma once
 
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/auto_tune.h"
+#endif
+
 // local includes
 #include "src/beam/encoder_capabilities.h"
 #include "src/beam/network_adaptation.h"
@@ -19,6 +23,7 @@ extern "C" {
 
 struct AVPacket;
 namespace beam::screens { class capture_target_t; }
+namespace beam { class media_queue; }
 
 namespace video {
 
@@ -172,7 +177,7 @@ namespace video {
       }
     };
 
-    const std::unique_ptr<const encoder_platform_formats_t> platform_formats;
+    const std::shared_ptr<const encoder_platform_formats_t> platform_formats;
 
     struct codec_t {
       std::vector<option_t> common_options;
@@ -222,6 +227,20 @@ namespace video {
 
     virtual void invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
 
+    void queue_idr() { beam_keyframe_recovery.request(); }
+
+    bool prepare_idr() {
+      if (!beam_keyframe_recovery.pending()) return false;
+      if (beam_network && beam_network->backend.load(std::memory_order_acquire) == 1 &&
+          !beam_keyframe_recovery.ready(beam::network::keyframe_recovery_t::clock::now())) return false;
+      request_idr_frame();
+      return true;
+    }
+
+    void idr_submitted() {
+      beam_keyframe_recovery.submitted(beam::network::keyframe_recovery_t::clock::now());
+    }
+
     virtual bool network_rate_supported() const { return false; }
     virtual bool set_network_rate_kbps(int kbps) { return false; }
 
@@ -256,6 +275,9 @@ namespace video {
     }
 
     std::shared_ptr<beam::network::state_t> beam_network;
+
+  private:
+    beam::network::keyframe_recovery_t beam_keyframe_recovery;
   };
 
   // encoders
@@ -290,18 +312,11 @@ namespace video {
     virtual size_t data_size() = 0;
 
     struct replace_t {
-      std::string_view old;
-      std::string_view _new;
-
-      KITTY_DEFAULT_CONSTR_MOVE(replace_t)
-
-      replace_t(std::string_view old, std::string_view _new) noexcept:
-          old {std::move(old)},
-          _new {std::move(_new)} {
-      }
+      util::buffer_t<std::uint8_t> old;
+      util::buffer_t<std::uint8_t> replacement;
     };
 
-    std::vector<replace_t> *replacements = nullptr;
+    std::shared_ptr<const std::vector<replace_t>> replacements;
     void *channel_data = nullptr;
     bool after_ref_frame_invalidation = false;
     std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
@@ -311,6 +326,8 @@ namespace video {
     packet_raw_avcodec() {
       av_packet = av_packet_alloc();
     }
+
+    explicit packet_raw_avcodec(AVPacket *packet) noexcept: av_packet {packet} {}
 
     ~packet_raw_avcodec() {
       av_packet_free(&this->av_packet);
@@ -391,13 +408,18 @@ namespace video {
    */
   beam::encoder_capabilities::snapshot_t encoder_capabilities();
 
-  void capture(
-    safe::mail_t mail,
-    config_t config,
-    void *channel_data
-  );
+#ifdef BEAM_RUST_HOST
+  void capture(safe::mail_t mail, config_t config, void *channel_data, beam::media_queue &packets);
+#else
+  void capture(safe::mail_t mail, config_t config, void *channel_data);
+#endif
 
   bool validate_encoder(encoder_t &encoder, bool expect_failure);
+
+#ifdef BEAM_RUST_HOST
+  // The smoke probe uses local encoder copies and never publishes capabilities.
+  std::vector<beam::auto_tune::smoke_sample_t> smoke_encoders(unsigned only_backend = 0);
+#endif
 
   /**
    * @brief Beam: capture this screen (capture name) from now on; switches a running capture.

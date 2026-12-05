@@ -29,6 +29,9 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE: DWORD {
 
 #include "display.h"
 #include "misc.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/dxgi_capture_rust.h"
+#endif
 #include "src/config.h"
 #include "src/display_device.h"
 #include "src/logging.h"
@@ -45,6 +48,36 @@ namespace platf::dxgi {
    * DDAPI-specific initialization goes here.
    */
   int duplication_t::init(display_base_t *display, const ::video::config_t &config) {
+    DXGI_OUTDUPL_DESC dup_desc {};
+#ifdef BEAM_RUST_HOST
+    display->capture_format = DXGI_FORMAT_UNKNOWN;
+    const auto formats = display->get_supported_capture_formats();
+    beam_dxgi_open_result opened {};
+    if (rust_capture) beam_dxgi_close(rust_capture);
+    rust_capture = beam_dxgi_open(display->output.get(), display->device.get(), formats.data(), formats.size(),
+      []() noexcept { syncThreadDesktop(); }, &dup_desc, &opened);
+    if (opened.path == beam_dxgi_open_path::legacy || opened.path == beam_dxgi_open_path::query_output) {
+      BOOST_LOG(warning) << "IDXGIOutput5 is not supported by your OS. Capture performance may be reduced."sv;
+    }
+    if (!rust_capture) {
+      switch (opened.path) {
+        case beam_dxgi_open_path::no_formats:
+          BOOST_LOG(warning) << "No compatible capture formats for this encoder"sv;
+          break;
+        case beam_dxgi_open_path::query_output:
+          BOOST_LOG(error) << "Failed to query IDXGIOutput1 from the output"sv;
+          break;
+        case beam_dxgi_open_path::legacy:
+          BOOST_LOG(error) << "DuplicateOutput Failed [0x"sv << util::hex(opened.code).to_string_view() << ']';
+          break;
+        case beam_dxgi_open_path::modern:
+          BOOST_LOG(warning) << "DuplicateOutput1 Failed [0x"sv << util::hex(opened.code).to_string_view() << ']';
+          break;
+      }
+      return -1;
+    }
+    BOOST_LOG(debug) << "Beam Rust DXGI capture active"sv;
+#else
     HRESULT status;
 
     // Capture format will be determined from the first call to AcquireNextFrame()
@@ -110,8 +143,8 @@ namespace platf::dxgi {
       }
     }
 
-    DXGI_OUTDUPL_DESC dup_desc;
     dup->GetDesc(&dup_desc);
+#endif
 
     BOOST_LOG(info) << "Desktop resolution ["sv << dup_desc.ModeDesc.Width << 'x' << dup_desc.ModeDesc.Height << ']';
     BOOST_LOG(info) << "Desktop format ["sv << display->dxgi_format_to_string(dup_desc.ModeDesc.Format) << ']';
@@ -124,7 +157,32 @@ namespace platf::dxgi {
     return 0;
   }
 
+#ifdef BEAM_RUST_HOST
+  static capture_e capture_status(const beam_dxgi_frame_result &result) {
+    if (result.release == DXGI_ERROR_INVALID_CALL) {
+      BOOST_LOG(warning) << "Duplication frame already released";
+    }
+    switch (result.status) {
+      case beam_dxgi_status::ok: return capture_e::ok;
+      case beam_dxgi_status::reopen: return capture_e::reinit;
+      case beam_dxgi_status::timeout: return capture_e::timeout;
+      case beam_dxgi_status::error:
+        if (result.acquire == S_OK) {
+          BOOST_LOG(error) << "Error while releasing duplication frame [0x"sv << util::hex(result.release).to_string_view() << ']';
+        } else {
+          BOOST_LOG(error) << "Couldn't acquire next frame [0x"sv << util::hex(result.acquire).to_string_view() << ']';
+        }
+        return capture_e::error;
+    }
+    return capture_e::error;
+  }
+#endif
+
   capture_e duplication_t::next_frame(DXGI_OUTDUPL_FRAME_INFO &frame_info, std::chrono::milliseconds timeout, resource_t::pointer *res_p) {
+#ifdef BEAM_RUST_HOST
+    const auto capture_result = capture_status(beam_dxgi_next(rust_capture, timeout.count(), &frame_info, res_p));
+    if (capture_result != capture_e::ok) return capture_result;
+#else
     auto capture_status = release_frame();
     if (capture_status != capture_e::ok) {
       return capture_status;
@@ -134,16 +192,8 @@ namespace platf::dxgi {
 
     switch (status) {
       case S_OK:
-        // ProtectedContentMaskedOut seems to semi-randomly be TRUE or FALSE even when protected content
-        // is on screen the whole time, so we can't just print when it changes. Instead we'll keep track
-        // of the last time we printed the warning and print another if we haven't printed one recently.
-        if (frame_info.ProtectedContentMaskedOut && std::chrono::steady_clock::now() > last_protected_content_warning_time + 10s) {
-          BOOST_LOG(warning) << "Windows is currently blocking DRM-protected content from capture. You may see black regions where this content would be."sv;
-          last_protected_content_warning_time = std::chrono::steady_clock::now();
-        }
-
         has_frame = true;
-        return capture_e::ok;
+        break;
       case DXGI_ERROR_WAIT_TIMEOUT:
         return capture_e::timeout;
       case WAIT_ABANDONED:
@@ -154,17 +204,30 @@ namespace platf::dxgi {
         BOOST_LOG(error) << "Couldn't acquire next frame [0x"sv << util::hex(status).to_string_view();
         return capture_e::error;
     }
+#endif
+    // DXGI may report protected content intermittently. Rate-limit the warning.
+    if (frame_info.ProtectedContentMaskedOut) {
+      const auto now = std::chrono::steady_clock::now();
+      if (now > last_protected_content_warning_time + 10s) {
+        BOOST_LOG(warning) << "Windows is currently blocking DRM-protected content from capture. You may see black regions where this content would be."sv;
+        last_protected_content_warning_time = now;
+      }
+    }
+    return capture_e::ok;
   }
 
-  capture_e duplication_t::reset(dup_t::pointer dup_p) {
-    auto capture_status = release_frame();
-
-    dup.reset(dup_p);
-
-    return capture_status;
+  HRESULT duplication_t::pointer_shape(UINT size, void *data, UINT *required, DXGI_OUTDUPL_POINTER_SHAPE_INFO *shape) {
+#ifdef BEAM_RUST_HOST
+    return beam_dxgi_cursor(rust_capture, size, data, required, shape);
+#else
+    return dup->GetFramePointerShape(size, data, required, shape);
+#endif
   }
 
   capture_e duplication_t::release_frame() {
+#ifdef BEAM_RUST_HOST
+    return rust_capture ? capture_status(beam_dxgi_release_frame(rust_capture)) : capture_e::ok;
+#else
     if (!has_frame) {
       return capture_e::ok;
     }
@@ -186,10 +249,14 @@ namespace platf::dxgi {
         BOOST_LOG(error) << "Error while releasing duplication frame [0x"sv << util::hex(status).to_string_view();
         return capture_e::error;
     }
+#endif
   }
 
   duplication_t::~duplication_t() {
     release_frame();
+#ifdef BEAM_RUST_HOST
+    if (rust_capture) beam_dxgi_close(rust_capture);
+#endif
   }
 
   void display_base_t::set_capture_frame_rate(int fps) {
@@ -248,6 +315,7 @@ namespace platf::dxgi {
       // display or GPU changes. We should reinit to examine the updated state of
       // the display subsystem. It is recommended to call this once per frame.
       if (!factory->IsCurrent()) {
+        BOOST_LOG(debug) << "Reopening capture because the DXGI factory reports changed display state"sv;
         return platf::capture_e::reinit;
       }
 
@@ -388,6 +456,15 @@ namespace platf::dxgi {
       return false;
     }
 
+#ifdef BEAM_RUST_HOST
+    const auto result = beam_dxgi_probe(output.get(), device.get(), enumeration_only ? nullptr : +[]() noexcept { syncThreadDesktop(); });
+    if (result.path == beam_dxgi_open_path::query_output) {
+      BOOST_LOG(error) << "Failed to query IDXGIOutput1 from the output"sv;
+      return false;
+    }
+    status = result.code;
+    if (SUCCEEDED(status)) return true;
+#else
     output1_t output1;
     status = output->QueryInterface(IID_IDXGIOutput1, (void **) &output1);
     if (FAILED(status)) {
@@ -420,6 +497,7 @@ namespace platf::dxgi {
       }
     }
 
+#endif
     BOOST_LOG(error) << "DuplicateOutput() test failed [0x"sv << util::hex(status).to_string_view() << ']';
     return false;
   }
@@ -484,6 +562,53 @@ namespace platf::dxgi {
     auto adapter_name = from_utf8(config::video.adapter_name);
     auto output_name = from_utf8(display_name);
 
+    const auto set_geometry = [&](const DXGI_OUTPUT_DESC &desc) {
+      offset_x = desc.DesktopCoordinates.left;
+      offset_y = desc.DesktopCoordinates.top;
+      width = desc.DesktopCoordinates.right - offset_x;
+      height = desc.DesktopCoordinates.bottom - offset_y;
+
+      display_rotation = desc.Rotation;
+      if (display_rotation == DXGI_MODE_ROTATION_ROTATE90 ||
+          display_rotation == DXGI_MODE_ROTATION_ROTATE270) {
+        width_before_rotation = height;
+        height_before_rotation = width;
+      } else {
+        width_before_rotation = width;
+        height_before_rotation = height;
+      }
+
+      // The virtual desktop can start at a negative coordinate.
+      offset_x -= GetSystemMetrics(SM_XVIRTUALSCREEN);
+      offset_y -= GetSystemMetrics(SM_YVIRTUALSCREEN);
+    };
+
+#ifdef BEAM_RUST_HOST
+    static_assert(sizeof(wchar_t) == sizeof(std::uint16_t));
+    beam_dxgi_selected_output selected {};
+    const auto started = std::chrono::steady_clock::now();
+    for (int tries = 0; tries < 2; ++tries) {
+      status = beam_dxgi_select_output(factory.get(), adapter_name.data(), adapter_name.size(),
+        output_name.data(), output_name.size(), D3D11_CREATE_DEVICE_FLAGS, +[]() noexcept { syncThreadDesktop(); }, &selected);
+      if (SUCCEEDED(status)) break;
+      if (tries == 0) {
+        SetThreadExecutionState(ES_DISPLAY_REQUIRED);
+        Sleep(500);
+      }
+    }
+    if (FAILED(status)) {
+      BOOST_LOG(error) << "Failed to select a usable DXGI output [0x"sv << util::hex(status).to_string_view() << ']';
+      return -1;
+    }
+    adapter.reset(selected.adapter);
+    output.reset(selected.output);
+    device.reset(selected.device);
+    device_ctx.reset(selected.context);
+    feature_level = selected.level;
+    set_geometry(selected.desc);
+    BOOST_LOG(debug) << "Beam Rust DXGI output selected with the validated device in "sv
+                    << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() << " ms"sv;
+#else
     adapter_t::pointer adapter_p;
     for (int tries = 0; tries < 2; ++tries) {
       for (int x = 0; factory->EnumAdapters1(x, &adapter_p) != DXGI_ERROR_NOT_FOUND; ++x) {
@@ -509,26 +634,7 @@ namespace platf::dxgi {
 
           if (desc.AttachedToDesktop && test_dxgi_duplication(adapter_tmp, output_tmp, false)) {
             output = std::move(output_tmp);
-
-            offset_x = desc.DesktopCoordinates.left;
-            offset_y = desc.DesktopCoordinates.top;
-            width = desc.DesktopCoordinates.right - offset_x;
-            height = desc.DesktopCoordinates.bottom - offset_y;
-
-            display_rotation = desc.Rotation;
-            if (display_rotation == DXGI_MODE_ROTATION_ROTATE90 ||
-                display_rotation == DXGI_MODE_ROTATION_ROTATE270) {
-              width_before_rotation = height;
-              height_before_rotation = width;
-            } else {
-              width_before_rotation = width;
-              height_before_rotation = height;
-            }
-
-            // left and bottom may be negative, yet absolute mouse coordinates start at 0x0
-            // Ensure offset starts at 0x0
-            offset_x -= GetSystemMetrics(SM_XVIRTUALSCREEN);
-            offset_y -= GetSystemMetrics(SM_YVIRTUALSCREEN);
+            set_geometry(desc);
 
             break;
           }
@@ -592,6 +698,7 @@ namespace platf::dxgi {
 
       return -1;
     }
+#endif
 
     DXGI_ADAPTER_DESC adapter_desc;
     adapter->GetDesc(&adapter_desc);
@@ -1131,9 +1238,9 @@ namespace platf {
         factory.release();
       }
 
-      // Always request reenumeration on the first streaming session just to ensure we
-      // can deal with any initialization races that may occur when the system is booting.
-      BOOST_LOG(info) << "Encoder reenumeration is required"sv;
+      // The probe caller records a baseline at startup. A newly created factory
+      // cannot tell us whether the previous probe saw the same adapters.
+      BOOST_LOG(debug) << "Encoder reenumeration is required"sv;
       return true;
     } else {
       // The DXGI factory from last time is still current, so no encoder changes have occurred.

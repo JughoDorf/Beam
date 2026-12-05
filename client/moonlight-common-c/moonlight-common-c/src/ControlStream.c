@@ -1,4 +1,21 @@
 #include "Limelight-internal.h"
+#ifdef BEAM_RUST_CONTROL_RECEIVE
+#include "control_receive.h"
+#endif
+#ifdef BEAM_RUST_CONTROL_RECOVERY
+#include "control_recovery.h"
+#endif
+#ifdef BEAM_RUST_CONTROL_FEEDBACK
+#include "control_feedback.h"
+#endif
+#ifdef BEAM_RUST_CONTROL_SEND
+#include <stddef.h>
+#include "control_cipher.h"
+#include "control_send.h"
+#endif
+#ifdef BEAM_RUST_CONTROL_TCP
+#include "control_tcp.h"
+#endif
 
 // This is a private header, but it just contains some time macros
 #include <enet/time.h>
@@ -8,10 +25,12 @@
 #endif
 
 // NV control stream packet header for TCP
+#ifndef BEAM_RUST_CONTROL_TCP
 typedef struct _NVCTL_TCP_PACKET_HEADER {
     unsigned short type;
     unsigned short payloadLength;
 } NVCTL_TCP_PACKET_HEADER, *PNVCTL_TCP_PACKET_HEADER;
+#endif
 
 typedef struct _NVCTL_ENET_PACKET_HEADER_V1 {
     unsigned short type;
@@ -31,6 +50,14 @@ typedef struct _NVCTL_ENCRYPTED_PACKET_HEADER {
     // encrypted NVCTL_ENET_PACKET_HEADER_V2 and payload data follow
 } NVCTL_ENCRYPTED_PACKET_HEADER, *PNVCTL_ENCRYPTED_PACKET_HEADER;
 
+#ifdef BEAM_RUST_CONTROL_SEND
+static_assert(sizeof(NVCTL_ENCRYPTED_PACKET_HEADER) == 8 &&
+    sizeof(NVCTL_ENET_PACKET_HEADER_V2) == 4 && AES_GCM_TAG_LENGTH == 16,
+    "Update Rust control packet layout");
+static BeamControlCipher* controlCipher;
+#endif
+
+#ifndef BEAM_RUST_CONTROL_RECOVERY
 typedef struct _QUEUED_REFERENCE_FRAME_CONTROL {
     uint32_t startFrame;
     uint32_t endFrame;
@@ -42,7 +69,9 @@ typedef struct _QUEUED_FRAME_FEC_STATUS {
     SS_FRAME_FEC_STATUS fecStatus;
     LINKED_BLOCKING_QUEUE_ENTRY entry;
 } QUEUED_FRAME_FEC_STATUS, *PQUEUED_FRAME_FEC_STATUS;
+#endif
 
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
 typedef struct _QUEUED_ASYNC_CALLBACK {
     int typeIndex;
     union {
@@ -86,41 +115,63 @@ typedef struct _QUEUED_ASYNC_CALLBACK {
     } data;
     LINKED_BLOCKING_QUEUE_ENTRY entry;
 } QUEUED_ASYNC_CALLBACK, *PQUEUED_ASYNC_CALLBACK;
+#endif
 
+#ifndef BEAM_RUST_CONTROL_TCP
 static SOCKET ctlSock = INVALID_SOCKET;
+#endif
 static ENetHost* client;
 static ENetPeer* peer;
 static PLT_MUTEX enetMutex;
 static bool usePeriodicPing;
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
 static PLT_THREAD lossStatsThread;
 static PLT_THREAD invalidateRefFramesThread;
 static PLT_THREAD requestIdrFrameThread;
+#endif
+#ifndef BEAM_RUST_CONTROL_RECEIVE
 static PLT_THREAD controlReceiveThread;
+#endif
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
 static PLT_THREAD asyncCallbackThread;
+#endif
+#ifndef BEAM_RUST_CONTROL_RECOVERY
 static uint32_t lastGoodFrame;
 static uint32_t lastSeenFrame;
+#endif
 static bool stopping;
 static bool disconnectPending;
 static bool encryptedControlStream;
+#ifndef BEAM_RUST_CONTROL_RECEIVE
 static bool hdrEnabled;
 static SS_HDR_METADATA hdrMetadata;
+#endif
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
 static int intervalGoodFrameCount;
 static int intervalTotalFrameCount;
 static uint64_t intervalStartTimeMs;
 static int lastIntervalLossPercentage;
 static int lastConnectionStatusUpdate;
-static uint32_t currentEnetSequenceNumber;
 static uint64_t firstFrameTimeMs;
+#endif
+#ifndef BEAM_RUST_CONTROL_SEND
+static uint32_t currentEnetSequenceNumber;
+static PPLT_CRYPTO_CONTEXT encryptionCtx;
+#endif
+#ifndef BEAM_RUST_CONTROL_RECEIVE
+static PPLT_CRYPTO_CONTEXT decryptionCtx;
+#endif
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
 static LINKED_BLOCKING_QUEUE referenceFrameControlQueue;
 static LINKED_BLOCKING_QUEUE frameFecStatusQueue;
-static LINKED_BLOCKING_QUEUE asyncCallbackQueue;
 static PLT_EVENT idrFrameRequiredEvent;
-
-static PPLT_CRYPTO_CONTEXT encryptionCtx;
-static PPLT_CRYPTO_CONTEXT decryptionCtx;
+#endif
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
+static LINKED_BLOCKING_QUEUE asyncCallbackQueue;
+#endif
 
 #define CONN_IMMEDIATE_POOR_LOSS_RATE 30
 #define CONN_CONSECUTIVE_POOR_LOSS_RATE 15
@@ -141,6 +192,21 @@ static PPLT_CRYPTO_CONTEXT decryptionCtx;
 #define IDX_SET_RGB_LED 11
 #define IDX_DS_ADAPTIVE_TRIGGERS 12
 
+#ifdef BEAM_RUST_CONTROL_FEEDBACK
+static_assert(IDX_RUMBLE_DATA == 6 && IDX_HDR_INFO == 8 && IDX_RUMBLE_TRIGGER_DATA == 9 &&
+    IDX_SET_MOTION_EVENT == 10 && IDX_SET_RGB_LED == 11 && IDX_DS_ADAPTIVE_TRIGGERS == 12 &&
+    DS_EFFECT_PAYLOAD_SIZE == 10 && sizeof(BeamFeedbackCallbacks) == 6 * sizeof(void*),
+    "Update Rust feedback event layout");
+
+BeamFeedbackCallbacks beam_feedback_callbacks(void) {
+    return (BeamFeedbackCallbacks) {
+        ListenerCallbacks.rumble, ListenerCallbacks.rumbleTriggers,
+        ListenerCallbacks.setMotionEventState, ListenerCallbacks.setControllerLED,
+        ListenerCallbacks.setAdaptiveTriggers, ListenerCallbacks.setHdrMode,
+    };
+}
+#endif
+
 #define CONTROL_STREAM_TIMEOUT_SEC 10
 #define CONTROL_STREAM_LINGER_TIMEOUT_SEC 2
 
@@ -157,6 +223,7 @@ static const short packetTypesGen3[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set adaptive triggers (unused)
 };
 static const short packetTypesGen4[] = {
     0x0606, // Request IDR frame
@@ -171,6 +238,7 @@ static const short packetTypesGen4[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set adaptive triggers (unused)
 };
 static const short packetTypesGen5[] = {
     0x0305, // Start A
@@ -185,6 +253,7 @@ static const short packetTypesGen5[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set adaptive triggers (unused)
 };
 static const short packetTypesGen7[] = {
     0x0305, // Start A
@@ -199,6 +268,7 @@ static const short packetTypesGen7[] = {
     -1,     // Rumble triggers (unused)
     -1,     // Set motion event (unused)
     -1,     // Set RGB LED (unused)
+    -1,     // Set adaptive triggers (unused)
 };
 static const short packetTypesGen7Enc[] = {
     0x0302, // Request IDR frame
@@ -299,14 +369,26 @@ static bool supportsIdrFrameRequest;
 
 // Initializes the control stream
 int initializeControlStream(void) {
+    encryptedControlStream = APP_VERSION_AT_LEAST(7, 1, 431);
+#ifdef BEAM_RUST_CONTROL_SEND
+    if (encryptedControlStream) {
+        controlCipher = beam_client_control_new((const uint8_t*)StreamConfig.remoteInputAesKey,
+            (EncryptionFeaturesEnabled & SS_ENC_CONTROL_V2) != 0);
+        if (!controlCipher) {
+            return -1;
+        }
+    }
+#endif
     stopping = false;
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     PltCreateEvent(&idrFrameRequiredEvent);
     LbqInitializeLinkedBlockingQueue(&referenceFrameControlQueue, 20);
     LbqInitializeLinkedBlockingQueue(&frameFecStatusQueue, 8); // Limits number of frame status reports per periodic ping interval
+#endif
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
     LbqInitializeLinkedBlockingQueue(&asyncCallbackQueue, 30);
+#endif
     PltCreateMutex(&enetMutex);
-
-    encryptedControlStream = APP_VERSION_AT_LEAST(7, 1, 431);
 
     if (AppVersionQuad[0] == 3) {
         packetTypes = (short*)packetTypesGen3;
@@ -341,25 +423,32 @@ int initializeControlStream(void) {
         }
     }
 
+    disconnectPending = false;
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     lastGoodFrame = 0;
     lastSeenFrame = 0;
-    disconnectPending = false;
     intervalGoodFrameCount = 0;
     intervalTotalFrameCount = 0;
     intervalStartTimeMs = 0;
     lastIntervalLossPercentage = 0;
     lastConnectionStatusUpdate = CONN_STATUS_OKAY;
     firstFrameTimeMs = 0;
-    currentEnetSequenceNumber = 0;
+#endif
     usePeriodicPing = APP_VERSION_AT_LEAST(7, 1, 415);
+#ifndef BEAM_RUST_CONTROL_SEND
+    currentEnetSequenceNumber = 0;
     encryptionCtx = PltCreateCryptoContext();
+#endif
+#ifndef BEAM_RUST_CONTROL_RECEIVE
     decryptionCtx = PltCreateCryptoContext();
     hdrEnabled = false;
     memset(&hdrMetadata, 0, sizeof(hdrMetadata));
+#endif
 
     return 0;
 }
 
+#if !defined(BEAM_RUST_CONTROL_RECOVERY) || !defined(BEAM_RUST_CONTROL_FEEDBACK)
 static void freeBasicLbqList(PLINKED_BLOCKING_QUEUE_ENTRY entry) {
     PLINKED_BLOCKING_QUEUE_ENTRY nextEntry;
 
@@ -369,20 +458,33 @@ static void freeBasicLbqList(PLINKED_BLOCKING_QUEUE_ENTRY entry) {
         entry = nextEntry;
     }
 }
+#endif
 
 // Cleans up control stream
 void destroyControlStream(void) {
     LC_ASSERT(stopping);
+#ifdef BEAM_RUST_CONTROL_SEND
+    beam_client_control_free(controlCipher);
+    controlCipher = NULL;
+#else
     PltDestroyCryptoContext(encryptionCtx);
+#endif
+#ifndef BEAM_RUST_CONTROL_RECEIVE
     PltDestroyCryptoContext(decryptionCtx);
+#endif
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     PltCloseEvent(&idrFrameRequiredEvent);
     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&referenceFrameControlQueue));
     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&frameFecStatusQueue));
+#endif
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&asyncCallbackQueue));
+#endif
 
     PltDeleteMutex(&enetMutex);
 }
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
 static void queueFrameInvalidationTuple(uint32_t startFrame, uint32_t endFrame) {
     LC_ASSERT(startFrame <= endFrame);
 
@@ -516,8 +618,20 @@ void connectionSawFrame(uint32_t frameIndex) {
     intervalTotalFrameCount += frameIndex - lastSeenFrame;
     lastSeenFrame = frameIndex;
 }
+#endif
+
+#ifndef BEAM_RUST_CONTROL_RECEIVE
+static bool hasSeenVideo(void) {
+#ifdef BEAM_RUST_CONTROL_RECOVERY
+    return beam_recovery_has_video();
+#else
+    return lastSeenFrame != 0;
+#endif
+}
+#endif
 
 // Reads an NV control stream packet from the TCP connection
+#ifndef BEAM_RUST_CONTROL_TCP
 static PNVCTL_TCP_PACKET_HEADER readNvctlPacketTcp(void) {
     NVCTL_TCP_PACKET_HEADER staticHeader;
     PNVCTL_TCP_PACKET_HEADER fullPacket;
@@ -547,7 +661,9 @@ static PNVCTL_TCP_PACKET_HEADER readNvctlPacketTcp(void) {
 
     return fullPacket;
 }
+#endif
 
+#ifndef BEAM_RUST_CONTROL_SEND
 static bool encryptControlMessage(PNVCTL_ENCRYPTED_PACKET_HEADER encPacket, PNVCTL_ENET_PACKET_HEADER_V2 packet) {
     unsigned char iv[16] = { 0 };
     int ivSize;
@@ -592,7 +708,9 @@ static bool encryptControlMessage(PNVCTL_ENCRYPTED_PACKET_HEADER encPacket, PNVC
                              (unsigned char*)packet, encryptedSize,
                              ((unsigned char*)(encPacket + 1)) + AES_GCM_TAG_LENGTH, &encryptedSize); // Write ciphertext after the GCM tag
 }
+#endif
 
+#ifndef BEAM_RUST_CONTROL_RECEIVE
 // Caller must free() *packet on success!!!
 static bool decryptControlMessageToV1(PNVCTL_ENCRYPTED_PACKET_HEADER encPacket, int encPacketLength, PNVCTL_ENET_PACKET_HEADER_V1* packet, int* packetLength) {
     unsigned char iv[16] = { 0 };
@@ -665,12 +783,16 @@ static bool decryptControlMessageToV1(PNVCTL_ENCRYPTED_PACKET_HEADER encPacket, 
     return true;
 }
 
+#endif
+
+#ifndef BEAM_RUST_CONTROL_SEND
 static void enetPacketFreeCb(ENetPacket* packet) {
     if (packet->userData) {
         // userData contains a bool that we will set when freed
         *(volatile bool*)packet->userData = true;
     }
 }
+#endif
 
 
 // Must be called with enetMutex held
@@ -692,6 +814,45 @@ static bool isPacketSentWaitingForAck(ENetPacket* packet) {
     return false;
 }
 
+#ifdef BEAM_RUST_CONTROL_SEND
+static_assert(sizeof(ENetPacket) == 6 * sizeof(void*) &&
+    offsetof(ENetPacket, referenceCount) == 0 && offsetof(ENetPacket, flags) == sizeof(void*) &&
+    offsetof(ENetPacket, data) == 2 * sizeof(void*) && offsetof(ENetPacket, dataLength) == 3 * sizeof(void*) &&
+    offsetof(ENetPacket, freeCallback) == 4 * sizeof(void*) && offsetof(ENetPacket, userData) == 5 * sizeof(void*) &&
+    ENET_PACKET_FLAG_RELIABLE == 1,
+    "Update Rust ENet packet layout");
+
+BeamControlSendConfig beam_control_send_config(void) {
+    return (BeamControlSendConfig) { controlCipher, encryptedControlStream, IS_SUNSHINE() };
+}
+
+void beam_control_send_lock(void) {
+    PltLockMutex(&enetMutex);
+}
+
+void beam_control_send_unlock(void) {
+    PltUnlockMutex(&enetMutex);
+}
+
+int beam_control_queue_packet(ENetPacket* packet, uint8_t channel) {
+    return enet_peer_send(peer, channel < peer->channelCount ? channel : 0, packet);
+}
+
+int beam_control_service_send(void) {
+    return enet_host_service(client, NULL, 0);
+}
+
+bool beam_control_send_pending(ENetPacket* packet) {
+    return peer->state == ENET_PEER_STATE_CONNECTED && !isPacketSentWaitingForAck(packet);
+}
+
+void beam_control_report_send_delay(void) {
+    Limelog("Control message took over 10 ms to send (net latency: %u ms | packet loss: %f%%)\n",
+            peer->roundTripTime, peer->packetLoss / (float)ENET_PEER_PACKET_LOSS_SCALE);
+}
+
+#define sendMessageEnet beam_control_send_enet
+#else
 static bool sendMessageEnet(short ptype, short paylen, const void* payload, uint8_t channelId, uint32_t flags, bool moreData) {
     ENetPacket* enetPacket;
     int err;
@@ -704,12 +865,12 @@ static bool sendMessageEnet(short ptype, short paylen, const void* payload, uint
     }
 
     if (encryptedControlStream) {
-        PNVCTL_ENCRYPTED_PACKET_HEADER encPacket;
-        PNVCTL_ENET_PACKET_HEADER_V2 packet;
-        char tempBuffer[256];
-
+        if (paylen < 0) {
+            return false;
+        }
         enetPacket = enet_packet_create(NULL,
-                                        sizeof(*encPacket) + AES_GCM_TAG_LENGTH + sizeof(*packet) + paylen,
+                                        sizeof(NVCTL_ENCRYPTED_PACKET_HEADER) + AES_GCM_TAG_LENGTH +
+                                            sizeof(NVCTL_ENET_PACKET_HEADER_V2) + paylen,
                                         flags);
         if (enetPacket == NULL) {
             return false;
@@ -719,20 +880,22 @@ static bool sendMessageEnet(short ptype, short paylen, const void* payload, uint
         // used inside encryptControlMessage().
         PltLockMutex(&enetMutex);
 
-        encPacket = (PNVCTL_ENCRYPTED_PACKET_HEADER)enetPacket->data;
+        bool sealed = false;
+        PNVCTL_ENCRYPTED_PACKET_HEADER encPacket = (PNVCTL_ENCRYPTED_PACKET_HEADER)enetPacket->data;
         encPacket->encryptedHeaderType = 0x0001;
-        encPacket->length = sizeof(encPacket->seq) + AES_GCM_TAG_LENGTH + sizeof(*packet) + paylen;
+        encPacket->length = sizeof(encPacket->seq) + AES_GCM_TAG_LENGTH +
+            sizeof(NVCTL_ENET_PACKET_HEADER_V2) + paylen;
         encPacket->seq = currentEnetSequenceNumber++;
 
-        // Construct the plaintext data for encryption
-        LC_ASSERT(sizeof(*packet) + paylen < sizeof(tempBuffer));
-        packet = (PNVCTL_ENET_PACKET_HEADER_V2)tempBuffer;
-        packet->type = ptype;
-        packet->payloadLength = paylen;
-        memcpy(&packet[1], payload, paylen);
-
-        // Encrypt the data into the final packet (and byteswap for BE machines)
-        if (!encryptControlMessage(encPacket, packet)) {
+        char tempBuffer[256];
+        PNVCTL_ENET_PACKET_HEADER_V2 packet = (PNVCTL_ENET_PACKET_HEADER_V2)tempBuffer;
+        if (sizeof(*packet) + (size_t)paylen <= sizeof(tempBuffer)) {
+            packet->type = ptype;
+            packet->payloadLength = paylen;
+            memcpy(&packet[1], payload, paylen);
+            sealed = encryptControlMessage(encPacket, packet);
+        }
+        if (!sealed) {
             Limelog("Failed to encrypt control stream message\n");
             enet_packet_destroy(enetPacket);
             PltUnlockMutex(&enetMutex);
@@ -820,7 +983,18 @@ static bool sendMessageEnet(short ptype, short paylen, const void* payload, uint
 
     return true;
 }
+#endif
 
+#ifdef BEAM_RUST_CONTROL_TCP
+static bool sendRustControlTcp(short type, short length, const void* payload, bool expectReply) {
+    const int error = beam_control_tcp_send((uint16_t)type, length, payload, expectReply);
+    if (error != 0) {
+        SetLastSocketError(error);
+        return false;
+    }
+    return true;
+}
+#else
 static bool sendMessageTcp(short ptype, short paylen, const void* payload) {
     PNVCTL_TCP_PACKET_HEADER packet;
     SOCK_RET err;
@@ -845,6 +1019,7 @@ static bool sendMessageTcp(short ptype, short paylen, const void* payload) {
 
     return true;
 }
+#endif
 
 static bool sendMessageAndForget(short ptype, short paylen, const void* payload, uint8_t channelId, uint32_t flags, bool moreData) {
     bool ret;
@@ -855,7 +1030,11 @@ static bool sendMessageAndForget(short ptype, short paylen, const void* payload,
         ret = sendMessageEnet(ptype, paylen, payload, channelId, flags, moreData);
     }
     else {
+#ifdef BEAM_RUST_CONTROL_TCP
+        ret = sendRustControlTcp(ptype, paylen, payload, false);
+#else
         ret = sendMessageTcp(ptype, paylen, payload);
+#endif
     }
 
     return ret;
@@ -868,6 +1047,9 @@ static bool sendMessageAndDiscardReply(short ptype, short paylen, const void* pa
         }
     }
     else {
+#ifdef BEAM_RUST_CONTROL_TCP
+        return sendRustControlTcp(ptype, paylen, payload, true);
+#else
         PNVCTL_TCP_PACKET_HEADER reply;
 
         if (!sendMessageTcp(ptype, paylen, payload)) {
@@ -881,6 +1063,7 @@ static bool sendMessageAndDiscardReply(short ptype, short paylen, const void* pa
         }
 
         free(reply);
+#endif
     }
 
     return true;
@@ -907,6 +1090,7 @@ static int ignoreDisconnectIntercept(ENetHost* host, ENetEvent* event) {
     return 0;
 }
 
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
 static void asyncCallbackThreadFunc(void* context) {
     PQUEUED_ASYNC_CALLBACK queuedCb, nextCb;
 
@@ -1023,6 +1207,9 @@ static void asyncCallbackThreadFunc(void* context) {
     }
 }
 
+#endif
+
+#ifndef BEAM_RUST_CONTROL_RECEIVE
 static bool needsAsyncCallback(unsigned short packetType) {
     return packetType == packetTypes[IDX_RUMBLE_DATA] ||
            packetType == packetTypes[IDX_RUMBLE_TRIGGER_DATA] ||
@@ -1033,6 +1220,15 @@ static bool needsAsyncCallback(unsigned short packetType) {
 }
 
 static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLength) {
+#ifdef BEAM_RUST_CONTROL_FEEDBACK
+    if (packetLength < (int)sizeof(*ctlHdr)) return;
+    for (int index = IDX_RUMBLE_DATA; index <= IDX_DS_ADAPTIVE_TRIGGERS; ++index) {
+        if (index != IDX_TERMINATION && ctlHdr->type == packetTypes[index]) {
+            beam_feedback_enqueue(index, (const uint8_t*)(ctlHdr + 1), packetLength - sizeof(*ctlHdr));
+            return;
+        }
+    }
+#else
     BYTE_BUFFER bb;
     PQUEUED_ASYNC_CALLBACK queuedCb;
     int err;
@@ -1102,6 +1298,7 @@ static void queueAsyncCallback(PNVCTL_ENET_PACKET_HEADER_V1 ctlHdr, int packetLe
         Limelog("Failed to queue async callback: %d\n", err);
         free(queuedCb);
     }
+#endif
 }
 
 static void controlReceiveThreadFunc(void* context) {
@@ -1273,7 +1470,10 @@ static void controlReceiveThreadFunc(void* context) {
 
                 BbInitializeWrappedBuffer(&bb, (char*)ctlHdr, sizeof(*ctlHdr), packetLength - sizeof(*ctlHdr), BYTE_ORDER_LITTLE);
 
-                BbGet8(&bb, &enableByte);
+                if (!BbGet8(&bb, &enableByte)) {
+                    free(ctlHdr);
+                    continue;
+                }
                 if (IS_SUNSHINE()) {
                     // Zero the metadata buffer to properly handle older servers if we have to add new fields
                     memset(&hdrMetadata, 0, sizeof(hdrMetadata));
@@ -1321,7 +1521,7 @@ static void controlReceiveThreadFunc(void* context) {
                         terminationErrorCode = ML_ERROR_PROTECTED_CONTENT;
                         break;
                     case 0x80030023: // NVST_DISCONN_SERVER_TERMINATED_CLOSED
-                        if (lastSeenFrame != 0) {
+                        if (hasSeenVideo()) {
                             // Pass error code 0 to notify the client that this was not an error
                             terminationErrorCode = ML_ERROR_GRACEFUL_TERMINATION;
                         }
@@ -1346,7 +1546,7 @@ static void controlReceiveThreadFunc(void* context) {
 
                     // SERVER_TERMINATED_INTENDED
                     if (terminationReason == 0x0100) {
-                        if (lastSeenFrame != 0) {
+                        if (hasSeenVideo()) {
                             // Pass error code 0 to notify the client that this was not an error
                             terminationErrorCode = ML_ERROR_GRACEFUL_TERMINATION;
                         }
@@ -1387,7 +1587,115 @@ static void controlReceiveThreadFunc(void* context) {
         }
     }
 }
+#else
+static_assert(sizeof(BeamControlReceiveConfig) == 30 && sizeof(BeamControlPoll) == (sizeof(void*) == 8 ? 40 : 24) &&
+    sizeof(SS_HDR_METADATA) == 26 && ML_ERROR_UNEXPECTED_EARLY_TERMINATION == -102 &&
+    ML_ERROR_PROTECTED_CONTENT == -103 && ML_ERROR_FRAME_CONVERSION == -104 &&
+    ML_ERROR_GRACEFUL_TERMINATION == 0, "Update Rust control receive layout");
 
+BeamControlReceiveConfig beam_control_receive_config(void) {
+    BeamControlReceiveConfig config = {
+        .enet = AppVersionQuad[0] >= 5,
+        .encrypted = encryptedControlStream,
+        .control_v2 = (EncryptionFeaturesEnabled & SS_ENC_CONTROL_V2) != 0,
+        .sunshine = IS_SUNSHINE(),
+    };
+    memcpy(config.types, packetTypes, sizeof(config.types));
+    return config;
+}
+
+void beam_control_poll(BeamControlPoll* poll) {
+    ENetEvent event;
+    memset(poll, 0, sizeof(*poll));
+    PltLockMutex(&enetMutex);
+    const int result = serviceEnetHost(client, &event, 0);
+    if (result < 0) {
+        poll->error = LastSocketFail();
+    }
+    else if (result == 0) {
+        uint32_t wait = ENET_TIME_LESS(peer->nextTimeout, client->serviceTime) ? 10
+            : ENET_TIME_DIFFERENCE(peer->nextTimeout, client->serviceTime) + 1;
+        if (peer->lastReceiveTime && peer->lastSendTime) {
+            const uint32_t sent = ENET_TIME_DIFFERENCE(client->serviceTime, peer->lastSendTime);
+            const uint32_t received = ENET_TIME_DIFFERENCE(client->serviceTime, peer->lastReceiveTime);
+            const uint32_t idle = MIN(sent, received);
+            wait = idle >= peer->pingInterval ? 0 : MIN(wait, peer->pingInterval - idle);
+        }
+        else {
+            wait = MIN(wait, peer->pingInterval);
+        }
+        poll->wait_ms = wait;
+    }
+    else if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+        poll->packet = event.packet;
+        poll->data = event.packet->data;
+        poll->length = event.packet->dataLength;
+    }
+    else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
+        poll->error = -105; // Control peer was disconnected. A new handshake is required.
+    }
+    poll->draining = disconnectPending;
+    poll->intercepted = client->intercept != NULL;
+    PltUnlockMutex(&enetMutex);
+}
+
+void beam_control_wait(uint32_t timeout_ms) {
+    enet_uint32 condition = ENET_SOCKET_WAIT_RECEIVE;
+    enet_socket_wait(client->socket, &condition, timeout_ms);
+}
+
+void beam_control_end_drain(void) {
+    PltLockMutex(&enetMutex);
+    client->intercept = NULL;
+    PltUnlockMutex(&enetMutex);
+}
+
+void beam_control_drop_peer(void) {
+    PltLockMutex(&enetMutex);
+    enet_peer_disconnect_now(peer, 0);
+    PltUnlockMutex(&enetMutex);
+}
+
+void beam_control_release_packet(void* packet) {
+    enet_packet_destroy(packet);
+}
+
+bool beam_control_recent_rtt(uint32_t* rtt, uint32_t* variance, uint32_t max_age_ms) {
+    PltLockMutex(&enetMutex);
+    const bool available = LiGetRecentRttInfo(rtt, variance, max_age_ms);
+    PltUnlockMutex(&enetMutex);
+    return available;
+}
+#endif
+
+#ifdef BEAM_RUST_CONTROL_RECOVERY
+static_assert(sizeof(BeamRecoveryConfig) == 10 && sizeof(SS_RFI_REQUEST) == 24 &&
+    sizeof(SS_LTR_FRAME_ACK) == 8 && sizeof(SS_FRAME_FEC_STATUS) == 21 &&
+    SS_LTR_FRAME_ACK_PTYPE == 0x0350 && SS_FRAME_FEC_PTYPE == 0x5502 &&
+    CTRL_CHANNEL_URGENT == 1 && CTRL_CHANNEL_GENERIC == 0 &&
+    ENET_PACKET_FLAG_RELIABLE == 1 && ENET_PACKET_FLAG_UNSEQUENCED == 2,
+    "Update Rust recovery packet layout and constants");
+
+BeamRecoveryConfig beam_recovery_config(void) {
+    return (BeamRecoveryConfig) {
+        .idr = supportsIdrFrameRequest ? packetTypes[IDX_REQUEST_IDR_FRAME] : -1,
+        .invalidate = packetTypes[IDX_INVALIDATE_REF_FRAMES],
+        .loss_stats = packetTypes[IDX_LOSS_STATS],
+        .periodic = usePeriodicPing,
+        .sunshine = IS_SUNSHINE(),
+        .references = isReferenceFrameInvalidationEnabled(),
+    };
+}
+
+int beam_recovery_send(int16_t type, const uint8_t* payload, int16_t length,
+    uint8_t channel, uint32_t flags, bool more, bool discard_reply) {
+    bool sent = discard_reply
+        ? sendMessageAndDiscardReply(type, length, payload, channel, flags, more)
+        : sendMessageAndForget(type, length, payload, channel, flags, more);
+    return sent ? 0 : LastSocketFail();
+}
+
+#else
 static void lossStatsThreadFunc(void* context) {
     BYTE_BUFFER byteBuffer;
 
@@ -1642,36 +1950,57 @@ static void requestIdrFrameFunc(void* context) {
     }
 }
 
+#endif
+
 // Stops the control stream
 int stopControlStream(void) {
     stopping = true;
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     LbqSignalQueueShutdown(&referenceFrameControlQueue);
     LbqSignalQueueShutdown(&frameFecStatusQueue);
-    LbqSignalQueueDrain(&asyncCallbackQueue);
     PltSetEvent(&idrFrameRequiredEvent);
-
+#endif
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
+    LbqSignalQueueDrain(&asyncCallbackQueue);
+#endif
     // This must be set to stop in a timely manner
     LC_ASSERT(ConnectionInterrupted);
 
+#ifndef BEAM_RUST_CONTROL_TCP
     if (ctlSock != INVALID_SOCKET) {
         shutdownTcpSocket(ctlSock);
     }
+#endif
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     PltInterruptThread(&lossStatsThread);
     PltInterruptThread(&requestIdrFrameThread);
+#endif
+#ifndef BEAM_RUST_CONTROL_RECEIVE
     PltInterruptThread(&controlReceiveThread);
+#endif
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
     PltInterruptThread(&asyncCallbackThread);
+#endif
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     PltJoinThread(&lossStatsThread);
     PltJoinThread(&requestIdrFrameThread);
+#endif
+#ifndef BEAM_RUST_CONTROL_RECEIVE
     PltJoinThread(&controlReceiveThread);
+#endif
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
     PltJoinThread(&asyncCallbackThread);
+#endif
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     // We will only have an RFI thread if RFI is enabled
     if (isReferenceFrameInvalidationEnabled()) {
         PltInterruptThread(&invalidateRefFramesThread);
         PltJoinThread(&invalidateRefFramesThread);
     }
+#endif
 
     if (peer != NULL) {
         // Gracefully disconnect to ensure the remote host receives all of our final
@@ -1684,10 +2013,12 @@ int stopControlStream(void) {
         client = NULL;
     }
 
+#ifndef BEAM_RUST_CONTROL_TCP
     if (ctlSock != INVALID_SOCKET) {
         closeSocket(ctlSock);
         ctlSock = INVALID_SOCKET;
     }
+#endif
 
     return 0;
 }
@@ -1727,6 +2058,22 @@ bool isControlDataInTransit(void) {
     return ret;
 }
 
+#ifdef BEAM_RUST_CONTROL_SEND
+// Only control datagrams enter this window. Keep pending sends bounded while
+// waiting for acknowledgements so Rust can coalesce pointer updates upstream.
+bool beam_control_input_backpressure(void) {
+    bool full = false;
+    PltLockMutex(&enetMutex);
+    if (peer != NULL && peer->state == ENET_PEER_STATE_CONNECTED) {
+        full = peer->reliableDataInTransit >= 12 * 1024 ||
+               enet_list_size(&peer->outgoingSendReliableCommands) +
+               enet_list_size(&peer->outgoingCommands) >= 64;
+    }
+    PltUnlockMutex(&enetMutex);
+    return full;
+}
+#endif
+
 bool LiGetEstimatedRttInfo(uint32_t* estimatedRtt, uint32_t* estimatedRttVariance) {
     bool ret = false;
 
@@ -1749,51 +2096,162 @@ bool LiGetEstimatedRttInfo(uint32_t* estimatedRtt, uint32_t* estimatedRttVarianc
     return ret;
 }
 
-// Starts the control stream
+bool LiGetRecentRttInfo(uint32_t* estimatedRtt, uint32_t* estimatedRttVariance, uint32_t maxAgeMs) {
+    if (peer == NULL || peer->state != ENET_PEER_STATE_CONNECTED) {
+        return false;
+    }
+    const uint32_t acknowledgedAt = peer->lastReceiveTime;
+    if (acknowledgedAt == 0 || (uint32_t)(enet_time_get() - acknowledgedAt) > maxAgeMs) {
+        return false;
+    }
+    return LiGetEstimatedRttInfo(estimatedRtt, estimatedRttVariance);
+}
+
+static int openControlEnet(void) {
+    ENetAddress remoteAddress, localAddress;
+    LC_ASSERT(ControlPortNumber != 0);
+    enet_address_set_address(&localAddress, (struct sockaddr *)&LocalAddr, AddrLen);
+#ifdef __3DS__
+    // Binding to wildcard port is broken on the 3DS.
+    enet_address_set_port(&localAddress, htons(n3ds_udp_port++));
+#else
+    enet_address_set_port(&localAddress, 0);
+#endif
+    enet_address_set_address(&remoteAddress, (struct sockaddr *)&RemoteAddr, AddrLen);
+    enet_address_set_port(&remoteAddress, ControlPortNumber);
+    client = enet_host_create(RemoteAddr.ss_family,
+                              LocalAddr.ss_family != 0 ? &localAddress : NULL,
+                              1, CTRL_CHANNEL_COUNT, 0, 0);
+    if (client == NULL) {
+        stopping = true;
+        return -1;
+    }
+    client->intercept = ignoreDisconnectIntercept;
+    // ENet detects QoS-intolerant routes while retransmitting its connect request.
+    enet_socket_set_option(client->socket, ENET_SOCKOPT_QOS, 1);
+    peer = enet_host_connect(client, &remoteAddress, CTRL_CHANNEL_COUNT, ControlConnectData);
+    if (peer == NULL) {
+        stopping = true;
+        enet_host_destroy(client);
+        client = NULL;
+        return -1;
+    }
+    return 0;
+}
+
+static int openLegacyControlSocket(void) {
+    LC_ASSERT(ControlPortNumber == 0);
+#ifdef BEAM_RUST_CONTROL_TCP
+    const int error = beam_control_tcp_open(&RemoteAddr, AddrLen);
+    stopping = error != 0;
+    return error;
+#else
+    ctlSock = connectTcpSocket(&RemoteAddr, AddrLen, 47995, CONTROL_STREAM_TIMEOUT_SEC);
+    if (ctlSock == INVALID_SOCKET) {
+        stopping = true;
+        return LastSocketFail();
+    }
+    enableNoDelay(ctlSock);
+    return 0;
+#endif
+}
+
+static void confirmControlPeer(void) {
+    // Send the connect verify ACK immediately and limit timeout backoff to 2x RTT.
+    enet_host_flush(client);
+#ifdef __3DS__
+    enet_peer_timeout(peer, 2, 60000, 60000);
+#else
+    enet_peer_timeout(peer, 2, 10000, 10000);
+#endif
+}
+
+static bool sendStartControlMessage(int packetIndex) {
+    return sendMessageAndDiscardReply(packetTypes[packetIndex],
+                                      payloadLengths[packetIndex],
+                                      preconstructedPayloads[packetIndex],
+                                      CTRL_CHANNEL_GENERIC,
+                                      ENET_PACKET_FLAG_RELIABLE,
+                                      false);
+}
+
+#ifdef BEAM_RUST_CONTROL_RECEIVE
+bool beam_control_uses_enet(void) {
+    return AppVersionQuad[0] >= 5;
+}
+
+uint16_t beam_control_enet_port(void) {
+    return ControlPortNumber;
+}
+
+int beam_control_open(bool use_enet) {
+    return use_enet ? openControlEnet() : openLegacyControlSocket();
+}
+
+int beam_control_connect_poll(uint32_t timeout_ms, int* socket_error) {
+    ENetEvent event = {0};
+    SetLastSocketError(0);
+    const int result = enet_host_service(client, &event, timeout_ms);
+    *socket_error = LastSocketError();
+    if (result <= 0) {
+        return result;
+    }
+    if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+        enet_packet_destroy(event.packet);
+    }
+    static_assert(ENET_EVENT_TYPE_CONNECT == 1, "Update Rust connect event value");
+    return event.type == ENET_EVENT_TYPE_NONE ? -1 : (int)event.type;
+}
+
+void beam_control_confirm_peer(void) {
+    confirmControlPeer();
+}
+
+int beam_control_send_start(bool second) {
+    const int index = second ? IDX_START_B : IDX_START_A;
+    if (sendStartControlMessage(index)) {
+        return 0;
+    }
+    const int error = LastSocketFail();
+    Limelog("Start %c failed: %d\n", second ? 'B' : 'A', error);
+    return error;
+}
+
+void beam_control_abort_open(bool confirmed) {
+    stopping = true;
+#ifdef BEAM_RUST_CONTROL_TCP
+    if (client == NULL) {
+        beam_control_tcp_close();
+        return;
+    }
+#else
+    if (ctlSock != INVALID_SOCKET) {
+        shutdownTcpSocket(ctlSock);
+        closeSocket(ctlSock);
+        ctlSock = INVALID_SOCKET;
+        return;
+    }
+#endif
+    if (confirmed) {
+        LiInterruptConnection();
+        enet_peer_disconnect_now(peer, 0);
+    } else {
+        enet_peer_reset(peer);
+    }
+    peer = NULL;
+    enet_host_destroy(client);
+    client = NULL;
+}
+#else
+// Starts the control stream in the classic client.
 int startControlStream(void) {
     int err;
 
     if (AppVersionQuad[0] >= 5) {
-        ENetAddress remoteAddress, localAddress;
         ENetEvent event;
-
-        LC_ASSERT(ControlPortNumber != 0);
-
-        enet_address_set_address(&localAddress, (struct sockaddr *)&LocalAddr, AddrLen);
-#ifdef __3DS__
-        // binding to wildcard port is broken on the 3DS, so we need to define a port manually
-        enet_address_set_port(&localAddress, htons(n3ds_udp_port++));
-#else
-        enet_address_set_port(&localAddress, 0); // Wildcard port
-#endif
-
-        enet_address_set_address(&remoteAddress, (struct sockaddr *)&RemoteAddr, AddrLen);
-        enet_address_set_port(&remoteAddress, ControlPortNumber);
-
-        // Create a client
-        client = enet_host_create(RemoteAddr.ss_family,
-                                  LocalAddr.ss_family != 0 ? &localAddress : NULL,
-                                  1, CTRL_CHANNEL_COUNT, 0, 0);
-        if (client == NULL) {
-            stopping = true;
-            return -1;
-        }
-
-        client->intercept = ignoreDisconnectIntercept;
-
-        // Enable high priority QoS marking on control stream traffic
-        //
-        // NB: It is important to do this before connecting because there's logic in the connect
-        // retransmission code to detect QoS-intolerant routes and disable QoS marking for those.
-        enet_socket_set_option (client->socket, ENET_SOCKOPT_QOS, 1);
-
-        // Connect to the host
-        peer = enet_host_connect(client, &remoteAddress, CTRL_CHANNEL_COUNT, ControlConnectData);
-        if (peer == NULL) {
-            stopping = true;
-            enet_host_destroy(client);
-            client = NULL;
-            return -1;
+        err = openControlEnet();
+        if (err != 0) {
+            return err;
         }
 
         // Wait for the connect to complete
@@ -1828,31 +2286,16 @@ int startControlStream(void) {
             }
         }
 
-        // Ensure the connect verify ACK is sent immediately
-        enet_host_flush(client);
-
-#ifdef __3DS__
-        // Set the peer timeout to 1 minute and limit backoff to 2x RTT
-        // The 3DS can take a bit longer to set up when starting fresh
-        enet_peer_timeout(peer, 2, 60000, 60000);
-#else
-        // Set the peer timeout to 10 seconds and limit backoff to 2x RTT
-        enet_peer_timeout(peer, 2, 10000, 10000);
-#endif
+        confirmControlPeer();
     }
     else {
-        // NB: Do NOT use ControlPortNumber here. 47995 is correct for these old versions.
-        LC_ASSERT(ControlPortNumber == 0);
-        ctlSock = connectTcpSocket(&RemoteAddr, AddrLen,
-            47995, CONTROL_STREAM_TIMEOUT_SEC);
-        if (ctlSock == INVALID_SOCKET) {
-            stopping = true;
-            return LastSocketFail();
+        err = openLegacyControlSocket();
+        if (err != 0) {
+            return err;
         }
-
-        enableNoDelay(ctlSock);
     }
 
+#ifndef BEAM_RUST_CONTROL_RECEIVE
     err = PltCreateThread("ControlRecv", controlReceiveThreadFunc, NULL, &controlReceiveThread);
     if (err != 0) {
         stopping = true;
@@ -1869,13 +2312,10 @@ int startControlStream(void) {
         return err;
     }
 
+#endif
+
     // Send START A
-    if (!sendMessageAndDiscardReply(packetTypes[IDX_START_A],
-                                    payloadLengths[IDX_START_A],
-                                    preconstructedPayloads[IDX_START_A],
-                                    CTRL_CHANNEL_GENERIC,
-                                    ENET_PACKET_FLAG_RELIABLE,
-                                    false)) {
+    if (!sendStartControlMessage(IDX_START_A)) {
         Limelog("Start A failed: %d\n", (int)LastSocketError());
         err = LastSocketFail();
         stopping = true;
@@ -1884,11 +2324,13 @@ int startControlStream(void) {
             shutdownTcpSocket(ctlSock);
         }
         else {
-            ConnectionInterrupted = true;
+            LiInterruptConnection();
         }
 
+#ifndef BEAM_RUST_CONTROL_RECEIVE
         PltInterruptThread(&controlReceiveThread);
         PltJoinThread(&controlReceiveThread);
+#endif
 
         if (ctlSock != INVALID_SOCKET) {
             closeSocket(ctlSock);
@@ -1904,12 +2346,7 @@ int startControlStream(void) {
     }
 
     // Send START B
-    if (!sendMessageAndDiscardReply(packetTypes[IDX_START_B],
-                                    payloadLengths[IDX_START_B],
-                                    preconstructedPayloads[IDX_START_B],
-                                    CTRL_CHANNEL_GENERIC,
-                                    ENET_PACKET_FLAG_RELIABLE,
-                                    false)) {
+    if (!sendStartControlMessage(IDX_START_B)) {
         Limelog("Start B failed: %d\n", (int)LastSocketError());
         err = LastSocketFail();
         stopping = true;
@@ -1918,11 +2355,13 @@ int startControlStream(void) {
             shutdownTcpSocket(ctlSock);
         }
         else {
-            ConnectionInterrupted = true;
+            LiInterruptConnection();
         }
 
+#ifndef BEAM_RUST_CONTROL_RECEIVE
         PltInterruptThread(&controlReceiveThread);
         PltJoinThread(&controlReceiveThread);
+#endif
 
         if (ctlSock != INVALID_SOCKET) {
             closeSocket(ctlSock);
@@ -1937,6 +2376,7 @@ int startControlStream(void) {
         return err;
     }
 
+#ifndef BEAM_RUST_CONTROL_RECOVERY
     err = PltCreateThread("LossStats", lossStatsThreadFunc, NULL, &lossStatsThread);
     if (err != 0) {
         stopping = true;
@@ -1945,7 +2385,7 @@ int startControlStream(void) {
             shutdownTcpSocket(ctlSock);
         }
         else {
-            ConnectionInterrupted = true;
+            LiInterruptConnection();
         }
 
         PltInterruptThread(&controlReceiveThread);
@@ -1972,7 +2412,7 @@ int startControlStream(void) {
             shutdownTcpSocket(ctlSock);
         }
         else {
-            ConnectionInterrupted = true;
+            LiInterruptConnection();
         }
 
         PltInterruptThread(&lossStatsThread);
@@ -1995,6 +2435,7 @@ int startControlStream(void) {
         return err;
     }
 
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
     err = PltCreateThread("CtrlAsyncCb", asyncCallbackThreadFunc, NULL, &asyncCallbackThread);
     if (err != 0) {
         stopping = true;
@@ -2004,7 +2445,7 @@ int startControlStream(void) {
             shutdownTcpSocket(ctlSock);
         }
         else {
-            ConnectionInterrupted = true;
+            LiInterruptConnection();
         }
 
         PltInterruptThread(&lossStatsThread);
@@ -2030,19 +2471,23 @@ int startControlStream(void) {
         return err;
     }
 
+#endif
+
     // Only create the reference frame invalidation thread if RFI is enabled
     if (isReferenceFrameInvalidationEnabled()) {
         err = PltCreateThread("InvRefFrames", referenceFrameControlFunc, NULL, &invalidateRefFramesThread);
         if (err != 0) {
             stopping = true;
             PltSetEvent(&idrFrameRequiredEvent);
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
             LbqSignalQueueShutdown(&asyncCallbackQueue);
+#endif
 
             if (ctlSock != INVALID_SOCKET) {
                 shutdownTcpSocket(ctlSock);
             }
             else {
-                ConnectionInterrupted = true;
+                LiInterruptConnection();
             }
 
             PltInterruptThread(&lossStatsThread);
@@ -2054,8 +2499,10 @@ int startControlStream(void) {
             PltInterruptThread(&requestIdrFrameThread);
             PltJoinThread(&requestIdrFrameThread);
 
+#ifndef BEAM_RUST_CONTROL_FEEDBACK
             PltInterruptThread(&asyncCallbackThread);
             PltJoinThread(&asyncCallbackThread);
+#endif
 
             if (ctlSock != INVALID_SOCKET) {
                 closeSocket(ctlSock);
@@ -2072,9 +2519,12 @@ int startControlStream(void) {
         }
     }
 
+#endif
     return 0;
 }
+#endif
 
+#ifndef BEAM_RUST_CONTROL_RECEIVE
 bool LiGetCurrentHostDisplayHdrMode(void) {
     return hdrEnabled;
 }
@@ -2087,3 +2537,4 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata) {
     *metadata = hdrMetadata;
     return true;
 }
+#endif

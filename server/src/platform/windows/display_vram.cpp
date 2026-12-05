@@ -21,6 +21,9 @@ extern "C" {
 // local includes
 #include "display.h"
 #include "misc.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/d3d11_converter_rust.h"
+#endif
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/nvenc/nvenc_config.h"
@@ -404,6 +407,13 @@ namespace platf::dxgi {
           return -1;
         }
 
+#ifdef BEAM_RUST_HOST
+        const auto status = beam_d3d11_converter_draw(converter.get(), img_ctx.shared_image.get(), img.format);
+        if (status != S_OK) {
+          BOOST_LOG(error) << "D3D11 texture conversion failed: " << util::log_hex(status);
+          return -1;
+        }
+#else
         // Acquire encoder mutex to synchronize with capture code
         auto status = img_ctx.encoder_mutex->AcquireSync(0, INFINITE);
         if (status != S_OK) {
@@ -451,6 +461,7 @@ namespace platf::dxgi {
 
         ID3D11ShaderResourceView *emptyShaderResourceView = nullptr;
         device_ctx->PSSetShaderResources(0, 1, &emptyShaderResourceView);
+#endif
       }
 
       return 0;
@@ -482,9 +493,14 @@ namespace platf::dxgi {
     }
 
     int init_output(ID3D11Texture2D *frame_texture, int width, int height) {
+#ifdef BEAM_RUST_HOST
+      vs_t convert_Y_or_YUV_vs, convert_UV_vs;
+      ps_t convert_Y_or_YUV_ps, convert_Y_or_YUV_fp16_ps, convert_UV_ps, convert_UV_fp16_ps;
+#else
       // The underlying frame pool owns the texture, so we must reference it for ourselves
       frame_texture->AddRef();
       output_texture.reset(frame_texture);
+#endif
 
       HRESULT status = S_OK;
 
@@ -583,6 +599,21 @@ namespace platf::dxgi {
 #undef create_vertex_shader_helper
 #undef create_pixel_shader_helper
 
+#ifdef BEAM_RUST_HOST
+      const auto rotation = display->display_rotation == DXGI_MODE_ROTATION_UNSPECIFIED ? 0 : display->display_rotation - 1;
+      const beam_d3d11_conversion_output output {
+        frame_texture,
+        {convert_Y_or_YUV_vs.get(), convert_Y_or_YUV_ps.get(), convert_Y_or_YUV_fp16_ps.get()},
+        {convert_UV_vs.get(), convert_UV_ps.get(), convert_UV_fp16_ps.get()},
+        format, display->width, display->height, width, height, rotation
+      };
+      converter.reset(beam_d3d11_converter_create(device_ctx.get(), &output, &status));
+      if (!converter) {
+        BOOST_LOG(error) << "Failed to initialize D3D11 converter: " << util::log_hex(status);
+        return -1;
+      }
+      BOOST_LOG(debug) << "Beam Rust D3D11 video converter active"sv;
+#else
       auto out_width = width;
       auto out_height = height;
 
@@ -704,6 +735,7 @@ namespace platf::dxgi {
         // Can't use ClearRenderTargetView(), will clear on first convert()
         rtvs_cleared = false;
       }
+#endif
 
       return 0;
     }
@@ -833,24 +865,32 @@ namespace platf::dxgi {
       // Not safe for actual use by the encoder!
       texture2d_t::const_pointer capture_texture_p;
 
+#ifdef BEAM_RUST_HOST
+      std::unique_ptr<void, decltype(&beam_d3d11_converter_free_image)> shared_image {nullptr, beam_d3d11_converter_free_image};
+#else
       texture2d_t encoder_texture;
       shader_res_t encoder_input_res;
       keyed_mutex_t encoder_mutex;
+#endif
 
       std::weak_ptr<const platf::img_t> img_weak;
 
       void reset() {
         capture_texture_p = nullptr;
+#ifdef BEAM_RUST_HOST
+        shared_image.reset();
+#else
         encoder_texture.reset();
         encoder_input_res.reset();
         encoder_mutex.reset();
+#endif
         img_weak.reset();
       }
     };
 
     int initialize_image_context(const img_d3d_t &img, encoder_img_ctx_t &img_ctx) {
       // If we've already opened the shared texture, we're done
-      if (img_ctx.encoder_texture && img.capture_texture.get() == img_ctx.capture_texture_p) {
+      if (img.capture_texture && img.capture_texture.get() == img_ctx.capture_texture_p) {
         return 0;
       }
 
@@ -858,6 +898,17 @@ namespace platf::dxgi {
       // Textures can change when transitioning from a dummy image to a real image.
       img_ctx.reset();
 
+#ifdef BEAM_RUST_HOST
+      if (!converter) {
+        return -1;
+      }
+      HRESULT status = S_OK;
+      img_ctx.shared_image.reset(beam_d3d11_converter_open_image(converter.get(), img.encoder_texture_handle, &status));
+      if (!img_ctx.shared_image) {
+        BOOST_LOG(error) << "Failed to open D3D11 input texture: " << util::log_hex(status);
+        return -1;
+      }
+#else
       device1_t device1;
       auto status = device->QueryInterface(__uuidof(ID3D11Device1), (void **) &device1);
       if (FAILED(status)) {
@@ -885,6 +936,7 @@ namespace platf::dxgi {
         BOOST_LOG(error) << "Failed to create shader resource view for encoding [0x"sv << util::hex(status).to_string_view() << ']';
         return -1;
       }
+#endif
 
       img_ctx.capture_texture_p = img.capture_texture.get();
 
@@ -893,6 +945,7 @@ namespace platf::dxgi {
       return 0;
     }
 
+#ifndef BEAM_RUST_HOST
     shader_res_t create_black_texture_for_rtv_clear() {
       constexpr auto width = 32;
       constexpr auto height = 32;
@@ -926,18 +979,14 @@ namespace platf::dxgi {
 
       return resource_view;
     }
+#endif
 
     ::video::color_t *color_p;
 
-    buf_t subsample_offset;
     buf_t color_matrix;
 
     blend_t blend_disable;
     sampler_state_t sampler_linear;
-
-    render_target_t out_Y_or_YUV_rtv;
-    render_target_t out_UV_rtv;
-    bool rtvs_cleared = false;
 
     // d3d_img_t::id -> encoder_img_ctx_t
     // These store the encoder textures for each img_t that passes through
@@ -946,6 +995,12 @@ namespace platf::dxgi {
     std::map<uint32_t, encoder_img_ctx_t> img_ctx_map;
 
     std::shared_ptr<display_base_t> display;
+
+#ifndef BEAM_RUST_HOST
+    buf_t subsample_offset;
+    render_target_t out_Y_or_YUV_rtv;
+    render_target_t out_UV_rtv;
+    bool rtvs_cleared = false;
 
     vs_t convert_Y_or_YUV_vs;
     ps_t convert_Y_or_YUV_ps;
@@ -957,13 +1012,18 @@ namespace platf::dxgi {
 
     std::array<D3D11_VIEWPORT, 3> out_Y_or_YUV_viewports, out_Y_or_YUV_viewports_for_clear;
     D3D11_VIEWPORT out_UV_viewport, out_UV_viewport_for_clear;
+#endif
 
     DXGI_FORMAT format;
 
     device_t device;
     device_ctx_t device_ctx;
 
+#ifdef BEAM_RUST_HOST
+    std::unique_ptr<void, decltype(&beam_d3d11_converter_free)> converter {nullptr, beam_d3d11_converter_free};
+#else
     texture2d_t output_texture;
+#endif
   };
 
   class d3d_avcodec_encode_device_t: public avcodec_encode_device_t {
@@ -1179,7 +1239,10 @@ namespace platf::dxgi {
       util::buffer_t<std::uint8_t> img_data {frame_info.PointerShapeBufferSize};
 
       UINT dummy;
-      status = dup.dup->GetFramePointerShape(img_data.size(), std::begin(img_data), &dummy, &shape_info);
+      status = dup.pointer_shape(img_data.size(), std::begin(img_data), &dummy, &shape_info);
+      if (status == DXGI_ERROR_ACCESS_LOST) {
+        return capture_e::reinit;
+      }
       if (FAILED(status)) {
         BOOST_LOG(error) << "Failed to get new pointer shape [0x"sv << util::hex(status).to_string_view() << ']';
 

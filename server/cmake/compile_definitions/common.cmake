@@ -81,6 +81,7 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/crypto.h"
         "${CMAKE_SOURCE_DIR}/src/nvhttp.cpp"
         "${CMAKE_SOURCE_DIR}/src/nvhttp.h"
+        "${CMAKE_SOURCE_DIR}/src/beam/auto_config.cpp"
         "${CMAKE_SOURCE_DIR}/src/beam/displays.cpp"
         "${CMAKE_SOURCE_DIR}/src/beam/preview.cpp"
         "${CMAKE_SOURCE_DIR}/src/beam/drawing.cpp"

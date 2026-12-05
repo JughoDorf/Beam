@@ -2236,6 +2236,11 @@ Item {
                         onToggled: AutoUpdateChecker.automatic = checked
                     }
                     SettingsCheckBox {
+                        text: qsTr("Скачивать комплект и запускать установщик автоматически")
+                        checked: AutoUpdateChecker.automaticInstall
+                        onToggled: AutoUpdateChecker.automaticInstall = checked
+                    }
+                    SettingsCheckBox {
                         text: qsTr("Предлагать тестовые выпуски")
                         checked: AutoUpdateChecker.includePreview
                         enabled: !AutoUpdateChecker.busy
@@ -2252,7 +2257,7 @@ Item {
                         width: parent.width; spacing: 8
                         BeamSettingsButton { text: qsTr("Проверить обновления"); enabled: !AutoUpdateChecker.busy; onClicked: AutoUpdateChecker.checkNow() }
                         BeamSettingsButton { text: qsTr("Скачать обновление"); visible: AutoUpdateChecker.available && !AutoUpdateChecker.ready; enabled: !AutoUpdateChecker.busy; onClicked: AutoUpdateChecker.download() }
-                        BeamSettingsButton { text: qsTr("Открыть папку обновления"); visible: AutoUpdateChecker.ready; onClicked: AutoUpdateChecker.showInstaller() }
+                        BeamSettingsButton { text: qsTr("Запустить установщик"); visible: AutoUpdateChecker.ready; onClicked: AutoUpdateChecker.installDownloaded() }
                         BeamSettingsButton { text: qsTr("Отменить"); visible: AutoUpdateChecker.busy; onClicked: AutoUpdateChecker.cancel() }
                     }
                 }

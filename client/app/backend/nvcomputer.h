@@ -96,6 +96,7 @@ public:
     int currentGameId;
     QString gfeVersion;
     QString appVersion;
+    QString beamVersion;
     QVector<NvDisplayMode> displayModes;
     int maxLumaPixelsHEVC;
     int serverCodecModeSupport;
@@ -109,8 +110,6 @@ public:
     int beamPreviewAppId = 0;
     bool beamGamepad = true; // Independent server grant, refreshed from authenticated serverinfo.
     bool beamDrawing = false; // Runtime-only experimental annotation grant, never an input grant.
-    int beamDrawingSeconds = 5;
-    int beamDrawingProtocol = 1; // 1: server lifetime; 2: per-stroke tool/opacity/lifetime.
     bool beamControl; // Beam: the logged-in user may control, not just view
 
     // Persisted traits

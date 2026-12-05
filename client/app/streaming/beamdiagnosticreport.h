@@ -11,6 +11,7 @@ public:
     explicit BeamDiagnosticReport(QString outputDirectory = {}) : m_OutputDirectory(std::move(outputDirectory)) {}
     void start(int width, int height, int fps, int bitrate, bool auxiliary);
     void publish(const BeamDiagnostics::VideoWindow& window, uint32_t now) noexcept;
+    bool recentVideo(BeamDiagnostics::VideoWindow& window, uint32_t now);
     void poll(uint32_t now);
     void eventStarted(uint32_t now);
     void eventFinished(uint32_t now);

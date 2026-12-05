@@ -17,11 +17,15 @@
 #include "display.h"
 #include "misc.h"
 #include "src/logging.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/wgc_capture_rust.h"
+#endif
 
 namespace platf {
   using namespace std::literals;
 }
 
+#ifndef BEAM_RUST_HOST
 namespace winrt {
   using namespace Windows::Foundation;
   using namespace Windows::Foundation::Metadata;
@@ -59,8 +63,81 @@ constexpr auto __mingw_uuidof<winrt::IDirect3DDxgiInterfaceAccess>() -> GUID con
   return GUID__IDirect3DDxgiInterfaceAccess;
 }
 #endif
+#endif
 
 namespace platf::dxgi {
+#ifdef BEAM_RUST_HOST
+  wgc_capture_t::wgc_capture_t() = default;
+
+  wgc_capture_t::~wgc_capture_t() {
+    if (rust_capture) beam_wgc_close(rust_capture);
+  }
+
+  int wgc_capture_t::init(display_base_t *display, const ::video::config_t &config) {
+    display->capture_format = config.dynamicRange ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+    beam_wgc_open_result result {};
+    if (rust_capture) beam_wgc_close(rust_capture);
+    rust_capture = beam_wgc_open(display->output.get(), display->device.get(), display->capture_format, config.framerate, &result);
+    if (result.total_us >= 250'000 || !rust_capture) {
+      BOOST_LOG(debug) << "WGC startup time (ms): total "sv << result.total_us / 1000.0
+                      << ", device "sv << result.device_us / 1000.0
+                      << ", GetDesc "sv << result.output_us / 1000.0
+                      << ", activation factory "sv << result.factory_us / 1000.0
+                      << ", CreateForMonitor "sv << result.monitor_us / 1000.0
+                      << ", Size "sv << result.size_us / 1000.0
+                      << ", frame pool and session "sv << result.resources_us / 1000.0
+                      << ", callbacks "sv << result.callbacks_us / 1000.0
+                      << ", border "sv << result.border_us / 1000.0
+                      << ", interval "sv << result.interval_us / 1000.0
+                      << ", StartCapture "sv << result.start_us / 1000.0;
+    }
+    if (!rust_capture) {
+      BOOST_LOG(error) << "Cannot start Windows Graphics Capture [0x"sv << util::hex(result.status).to_string_view() << ']';
+      return -1;
+    }
+    if (FAILED(result.border)) {
+      BOOST_LOG(debug) << "Windows Graphics Capture kept the system border [0x"sv << util::hex(result.border).to_string_view() << ']';
+    }
+    if (FAILED(result.interval)) {
+      BOOST_LOG(debug) << "Windows Graphics Capture kept its default update interval [0x"sv << util::hex(result.interval).to_string_view() << ']';
+    }
+    if (result.target_reused) {
+      BOOST_LOG(debug) << "Beam reused the verified WGC target with a new capture session"sv;
+    } else if (result.target_retry) {
+      BOOST_LOG(debug) << "Beam opened a new WGC target after reuse failed"sv;
+    }
+    BOOST_LOG(debug) << "Beam Rust WGC capture active"sv;
+    return 0;
+  }
+
+  capture_e wgc_capture_t::next_frame(std::chrono::milliseconds timeout, ID3D11Texture2D **out, uint64_t &out_time) {
+    beam_wgc_frame_failure failure {};
+    const auto result = static_cast<capture_e>(beam_wgc_next(rust_capture, timeout.count(), out, &out_time, &failure));
+    if (result == capture_e::reinit || result == capture_e::error) {
+      std::string_view stage = "frame read"sv;
+      switch (failure.stage) {
+        case beam_wgc_failure_stage::target_closed: stage = "target closed"sv; break;
+        case beam_wgc_failure_stage::frame_pool: stage = "frame pool"sv; break;
+        case beam_wgc_failure_stage::size_changed: stage = "content size changed"sv; break;
+        case beam_wgc_failure_stage::read_frame: break;
+      }
+      const auto message = result == capture_e::reinit ? "Reopening Windows Graphics Capture"sv : "Windows Graphics Capture frame failed"sv;
+      auto &logger = result == capture_e::reinit ? ::debug : ::error;
+      BOOST_LOG(logger)
+        << message << " ("sv << stage << ") [0x"sv << util::hex(failure.code).to_string_view() << ']';
+    }
+    return result;
+  }
+
+  capture_e wgc_capture_t::release_frame() {
+    if (rust_capture) beam_wgc_release(rust_capture);
+    return capture_e::ok;
+  }
+
+  int wgc_capture_t::set_cursor_visible(bool visible) {
+    return FAILED(beam_wgc_cursor(rust_capture, visible)) ? -1 : 0;
+  }
+#else
   wgc_capture_t::wgc_capture_t() {
     InitializeConditionVariable(&frame_present_cv);
   }
@@ -238,6 +315,7 @@ namespace platf::dxgi {
       return -1;
     }
   }
+#endif
 
   int display_wgc_ram_t::init(const ::video::config_t &config, const std::string &display_name) {
     if (display_base_t::init(config, display_name) || dup.init(this, config)) {
@@ -256,7 +334,6 @@ namespace platf::dxgi {
    * @param cursor_visible whether to capture the cursor
    */
   capture_e display_wgc_ram_t::snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) {
-    HRESULT status;
     texture2d_t src;
     uint64_t frame_qpc;
     dup.set_cursor_visible(cursor_visible);
@@ -274,20 +351,7 @@ namespace platf::dxgi {
       capture_format = desc.Format;
       BOOST_LOG(info) << "Capture format ["sv << dxgi_format_to_string(capture_format) << ']';
 
-      D3D11_TEXTURE2D_DESC t {};
-      t.Width = width;
-      t.Height = height;
-      t.MipLevels = 1;
-      t.ArraySize = 1;
-      t.SampleDesc.Count = 1;
-      t.Usage = D3D11_USAGE_STAGING;
-      t.Format = capture_format;
-      t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-
-      auto status = device->CreateTexture2D(&t, nullptr, &texture);
-
-      if (FAILED(status)) {
-        BOOST_LOG(error) << "Failed to create staging texture [0x"sv << util::hex(status).to_string_view() << ']';
+      if (prepare_staging()) {
         return capture_e::error;
       }
     }
@@ -311,31 +375,12 @@ namespace platf::dxgi {
     if (!pull_free_image_cb(img_out)) {
       return capture_e::interrupted;
     }
-    auto img = (img_t *) img_out.get();
-
-    // Map the staging texture for CPU access (making it inaccessible for the GPU)
-    if (FAILED(status = device_ctx->Map(texture.get(), 0, D3D11_MAP_READ, 0, &img_info))) {
-      BOOST_LOG(error) << "Failed to map texture [0x"sv << util::hex(status).to_string_view() << ']';
-
+    auto *img = img_out.get();
+    if (readback_img(img)) {
       return capture_e::error;
     }
 
-    // Now that we know the capture format, we can finish creating the image
-    if (complete_img(img, false)) {
-      device_ctx->Unmap(texture.get(), 0);
-      img_info.pData = nullptr;
-      return capture_e::error;
-    }
-
-    std::copy_n((std::uint8_t *) img_info.pData, height * img_info.RowPitch, (std::uint8_t *) img->data);
-
-    // Unmap the staging texture to allow GPU access again
-    device_ctx->Unmap(texture.get(), 0);
-    img_info.pData = nullptr;
-
-    if (img) {
-      img->frame_timestamp = frame_timestamp;
-    }
+    img->frame_timestamp = frame_timestamp;
 
     return capture_e::ok;
   }

@@ -2,6 +2,7 @@
 
 #include "SDL_compat.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <cstdint>
 
@@ -12,6 +13,7 @@ class BeamPipWindow {
 public:
     struct Update {
         bool swap = false, focus = false, ended = false, detached = false;
+        std::optional<SDL_Point> drop;
         int commandApp = 0;
         uint32_t commandSerial = 0, ackSerial = 0;
         bool ackSuccess = false;
@@ -33,7 +35,7 @@ public:
     uint32_t switchScreen(int app);
     void acknowledge(uint32_t serial, bool success);
     void close();
-    void detach();
+    void detach(std::optional<SDL_Point> drop = std::nullopt);
     void requestSwap();
     void setVisible(bool visible);
 private:

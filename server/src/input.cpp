@@ -9,17 +9,24 @@ extern "C" {
 }
 
 // standard includes
+#include <array>
 #include <bitset>
 #include <chrono>
 #include <cmath>
-#include <list>
-#include <thread>
+#ifndef BEAM_RUST_HOST
+  #include <list>
+  #include <thread>
+#endif
 #include <unordered_map>
 
 // lib includes
 #include <boost/endian/buffers.hpp>
 
 // local includes
+#ifdef BEAM_RUST_HOST
+  #include "beam/gamepad_home_rust.h"
+  #include "beam/input_queue_rust.h"
+#endif
 #include "config.h"
 #include "globals.h"
 #include "input.h"
@@ -38,6 +45,24 @@ using namespace std::literals;
 
 namespace input {
 
+#ifdef BEAM_RUST_HOST
+  static_assert(sizeof(NV_UNICODE_PACKET) == beam_input_max_packet);
+  static_assert(sizeof(NV_KEYBOARD_PACKET) == 14 && sizeof(NV_MOUSE_BUTTON_PACKET) == 9);
+  static_assert(sizeof(NV_REL_MOUSE_MOVE_PACKET) == 12 && sizeof(NV_ABS_MOUSE_MOVE_PACKET) == 18);
+  static_assert(sizeof(NV_SCROLL_PACKET) == 14 && sizeof(SS_HSCROLL_PACKET) == 10);
+  static_assert(sizeof(SS_TOUCH_PACKET) == 36 && sizeof(SS_PEN_PACKET) == 36);
+  static_assert(sizeof(NV_MULTI_CONTROLLER_PACKET) == 34 && sizeof(SS_CONTROLLER_ARRIVAL_PACKET) == 16);
+  static_assert(sizeof(SS_CONTROLLER_TOUCH_PACKET) == 28 && sizeof(SS_CONTROLLER_MOTION_PACKET) == 24);
+  static_assert(sizeof(SS_CONTROLLER_BATTERY_PACKET) == 12);
+  static_assert(sizeof(beam_gamepad_home) == 8 && sizeof(beam_gamepad_home_update_t) == 8);
+  static_assert(platf::BACK == 0x0020 && platf::HOME == 0x0400);
+  static_assert(static_cast<std::uint32_t>(crypto::PERM::input_controller) == (1u << 8));
+  static_assert(static_cast<std::uint32_t>(crypto::PERM::input_touch) == (1u << 9));
+  static_assert(static_cast<std::uint32_t>(crypto::PERM::input_pen) == (1u << 10));
+  static_assert(static_cast<std::uint32_t>(crypto::PERM::input_mouse) == (1u << 11));
+  static_assert(static_cast<std::uint32_t>(crypto::PERM::input_kbd) == (1u << 12));
+#endif
+
   constexpr auto MAX_GAMEPADS = std::min((std::size_t) platf::MAX_GAMEPADS, sizeof(std::int16_t) * 8);
 #define DISABLE_LEFT_BUTTON_DELAY ((thread_pool_util::ThreadPool::task_id_t) 0x01)
 #define ENABLE_LEFT_BUTTON_DELAY nullptr
@@ -52,11 +77,13 @@ namespace input {
   constexpr auto VKEY_LMENU = 0xA4;
   constexpr auto VKEY_RMENU = 0xA5;
 
+#ifndef BEAM_RUST_HOST
   enum class button_state_e {
     NONE,  ///< No button state
     DOWN,  ///< Button is down
     UP  ///< Button is up
   };
+#endif
 
   template<std::size_t N>
   int alloc_id(std::bitset<N> &gamepad_mask) {
@@ -124,13 +151,6 @@ namespace input {
   }
 
   struct gamepad_t {
-    gamepad_t():
-        gamepad_state {},
-        back_timeout_id {},
-        id {-1},
-        back_button_state {button_state_e::NONE} {
-    }
-
     ~gamepad_t() {
       if (id >= 0) {
         task_pool.push([id = this->id]() {
@@ -139,19 +159,43 @@ namespace input {
       }
     }
 
-    platf::gamepad_state_t gamepad_state;
-
-    thread_pool_util::ThreadPool::task_id_t back_timeout_id;
-
-    int id;
-
+    platf::gamepad_state_t gamepad_state {};
+    thread_pool_util::ThreadPool::task_id_t back_timeout_id {};
+    int id = -1;
+#ifdef BEAM_RUST_HOST
+    beam_gamepad_home home {};
+    thread_pool_util::ThreadPool::task_id_t home_release_id {};
+#else
     // When emulating the HOME button, we may need to artificially release the back button.
     // Afterwards, the gamepad state on sunshine won't match the state on Moonlight.
     // To prevent Sunshine from sending erroneous input data to the active application,
     // Sunshine forces the button to be in a specific state until the gamepad state matches that of
     // Moonlight once more.
-    button_state_e back_button_state;
+    button_state_e back_button_state = button_state_e::NONE;
+#endif
   };
+
+  static void cancel_gamepad_timer(thread_pool_util::ThreadPool::task_id_t &id) {
+    if (id) {
+      task_pool.cancel(id);
+      id = nullptr;
+    }
+  }
+
+  static void release_gamepad(gamepad_t &gamepad) {
+    cancel_gamepad_timer(gamepad.back_timeout_id);
+#ifdef BEAM_RUST_HOST
+    cancel_gamepad_timer(gamepad.home_release_id);
+    gamepad.home = {};
+#else
+    gamepad.back_button_state = button_state_e::NONE;
+#endif
+    if (gamepad.id >= 0) {
+      free_gamepad(platf_input, gamepad.id);
+      gamepad.id = -1;
+    }
+    gamepad.gamepad_state = {};
+  }
 
   struct input_t {
     enum shortkey_e {
@@ -178,6 +222,9 @@ namespace input {
 
     // Keep track of alt+ctrl+shift key combo
     int shortcutFlags;
+#ifdef _WIN32
+    bool secure_attention_down {};
+#endif
 
     std::vector<gamepad_t> gamepads;
     std::unique_ptr<platf::client_input_t> client_context;
@@ -185,8 +232,14 @@ namespace input {
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event;
     platf::feedback_queue_t feedback_queue;
 
+#ifdef BEAM_RUST_HOST
+    std::unique_ptr<beam_input_queue, decltype(&beam_input_queue_free)> input_queue {
+      beam_input_queue_create(), beam_input_queue_free
+    };
+#else
     std::list<std::vector<uint8_t>> input_queue;
     std::mutex input_queue_lock;
+#endif
 
     thread_pool_util::ThreadPool::task_id_t mouse_left_button_timeout;
 
@@ -728,6 +781,21 @@ namespace input {
     auto release = util::endian::little(packet->header.magic) == KEY_UP_EVENT_MAGIC;
     auto keyCode = packet->keyCode & 0x00FF;
 
+#ifdef _WIN32
+    // Only the authenticated keyboard path reaches this handler. Track the
+    // Delete edge per connection so host typematic never repeats a SAS.
+    if (keyCode == 0x2e) {
+      if (input->secure_attention_down) {
+        input->secure_attention_down = !release;
+        return;
+      }
+      if (!release && input->shortcutFlags == (input_t::CTRL | input_t::ALT)) {
+        input->secure_attention_down = true;
+        platf::request_secure_attention();
+        return;
+      }
+    }
+#endif
     // Set synthetic modifier flags if the keyboard packet is requesting modifier
     // keys that are not current pressed.
     uint8_t synthetic_modifiers = 0;
@@ -1079,6 +1147,43 @@ namespace input {
     platf::gamepad_battery(platf_input, battery);
   }
 
+#ifdef BEAM_RUST_HOST
+  static void start_gamepad_home_hold(const std::shared_ptr<input_t> &input, int controller) {
+    auto &gamepad = input->gamepads[controller];
+    gamepad.back_timeout_id = task_pool.pushDelayed(
+      [session = std::weak_ptr {input}, controller]() {
+        const auto input = session.lock();
+        if (!input) {
+          return;
+        }
+        auto &gamepad = input->gamepads[controller];
+        gamepad.back_timeout_id = nullptr;
+        std::uint32_t reports[2];
+        if (gamepad.id < 0 || !beam_gamepad_home_begin(gamepad.home, reports)) {
+          return;
+        }
+        for (const auto buttons : reports) {
+          gamepad.gamepad_state.buttonFlags = buttons;
+          platf::gamepad_update(platf_input, gamepad.id, gamepad.gamepad_state);
+        }
+        cancel_gamepad_timer(gamepad.home_release_id);
+        gamepad.home_release_id = task_pool.pushDelayed(
+          [session, controller]() {
+            if (const auto input = session.lock()) {
+              auto &gamepad = input->gamepads[controller];
+              gamepad.home_release_id = nullptr;
+              if (gamepad.id >= 0) {
+                gamepad.gamepad_state.buttonFlags = beam_gamepad_home_end(gamepad.home);
+                platf::gamepad_update(platf_input, gamepad.id, gamepad.gamepad_state);
+              }
+            }
+          },
+          100ms).task_id;
+      },
+      config::input.back_button_timeout).task_id;
+  }
+#endif
+
   void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet) {
     if (!config::input.controller) {
       return;
@@ -1108,8 +1213,7 @@ namespace input {
       gamepad.id = id;
     } else if (!(packet->activeGamepadMask & (1 << packet->controllerNumber)) && gamepad.id >= 0) {
       // If this is the final event for a gamepad being removed, free the gamepad and return.
-      free_gamepad(platf_input, gamepad.id);
-      gamepad.id = -1;
+      release_gamepad(gamepad);
       return;
     }
 
@@ -1120,10 +1224,8 @@ namespace input {
       return;
     }
 
-    std::uint16_t bf = packet->buttonFlags;
-    std::uint32_t bf2 = packet->buttonFlags2;
     platf::gamepad_state_t gamepad_state {
-      bf | (bf2 << 16),
+      packet->buttonFlags | (static_cast<std::uint32_t>(packet->buttonFlags2) << 16),
       packet->leftTrigger,
       packet->rightTrigger,
       packet->leftStickX,
@@ -1132,6 +1234,15 @@ namespace input {
       packet->rightStickY
     };
 
+#ifdef BEAM_RUST_HOST
+    const auto update = beam_gamepad_home_update(gamepad.home, gamepad_state.buttonFlags);
+    gamepad_state.buttonFlags = update.buttons;
+    if (update.hold == beam_gamepad_hold::start && config::input.back_button_timeout >= 0ms) {
+      start_gamepad_home_hold(input, packet->controllerNumber);
+    } else if (update.hold == beam_gamepad_hold::cancel) {
+      cancel_gamepad_timer(gamepad.back_timeout_id);
+    }
+#else
     auto bf_new = gamepad_state.buttonFlags;
     switch (gamepad.back_button_state) {
       case button_state_e::UP:
@@ -1150,10 +1261,10 @@ namespace input {
         break;
     }
 
-    bf = gamepad_state.buttonFlags ^ gamepad.gamepad_state.buttonFlags;
+    const auto changed = gamepad_state.buttonFlags ^ gamepad.gamepad_state.buttonFlags;
     bf_new = gamepad_state.buttonFlags;
 
-    if (platf::BACK & bf) {
+    if (platf::BACK & changed) {
       if (platf::BACK & bf_new) {
         // Don't emulate home button if timeout < 0
         if (config::input.back_button_timeout >= 0ms) {
@@ -1183,17 +1294,18 @@ namespace input {
 
           gamepad.back_timeout_id = task_pool.pushDelayed(std::move(f), config::input.back_button_timeout).task_id;
         }
-      } else if (gamepad.back_timeout_id) {
-        task_pool.cancel(gamepad.back_timeout_id);
-        gamepad.back_timeout_id = nullptr;
+      } else {
+        cancel_gamepad_timer(gamepad.back_timeout_id);
       }
     }
 
+#endif
     platf::gamepad_update(platf_input, gamepad.id, gamepad_state);
 
     gamepad.gamepad_state = gamepad_state;
   }
 
+#ifndef BEAM_RUST_HOST
   enum class batch_result_e {
     batched,  ///< This entry was batched with the source entry
     not_batchable,  ///< Not eligible to batch but continue attempts to batch
@@ -1474,12 +1586,20 @@ namespace input {
         return batch_result_e::terminate_batch;
     }
   }
+#endif
 
   /**
    * @brief Called on a thread pool thread to process an input message.
    * @param input The input context pointer.
    */
-  void passthrough_next_message(std::shared_ptr<input_t> input) {
+  bool passthrough_next_message(std::shared_ptr<input_t> input) {
+#ifdef BEAM_RUST_HOST
+    std::array<std::uint8_t, beam_input_max_packet> entry;
+    if (!beam_input_queue_pop(input->input_queue.get(), entry.data(), entry.size())) {
+      return false;
+    }
+    const auto payload = reinterpret_cast<PNV_INPUT_HEADER>(entry.data());
+#else
     // 'entry' backs the 'payload' pointer, so they must remain in scope together
     std::vector<uint8_t> entry;
     PNV_INPUT_HEADER payload;
@@ -1492,7 +1612,7 @@ namespace input {
 
       // If all entries have already been processed, nothing to do
       if (input->input_queue.empty()) {
-        return;
+        return false;
       }
 
       // Pop off the first entry, which we will send
@@ -1519,6 +1639,7 @@ namespace input {
         }
       }
     }
+#endif
 
     // Print the final input packet
     input::print((void *) payload);
@@ -1570,6 +1691,7 @@ namespace input {
         passthrough(input, (PSS_CONTROLLER_BATTERY_PACKET) payload);
         break;
     }
+    return true;
   }
 
   /**
@@ -1577,6 +1699,22 @@ namespace input {
    * @param input The input context pointer.
    * @param input_data The input message.
    */
+#ifdef BEAM_RUST_HOST
+  static void drain_input(std::shared_ptr<input_t> input) {
+    for (int count = 0; count < 16; ++count) {
+      if (!passthrough_next_message(input)) return;
+    }
+    task_pool.push(drain_input, std::move(input));
+  }
+
+  bool passthrough(std::shared_ptr<input_t> &input, std::span<const std::uint8_t> data, const crypto::PERM &permission) {
+    const auto result = beam_input_queue_push(input->input_queue.get(), data.data(), data.size(), static_cast<std::uint32_t>(permission));
+    if (result > 0) {
+      task_pool.push(drain_input, input);
+    }
+    return result >= 0;
+  }
+#else
   void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM& permission) {
     // No input permissions at all
     if (!(permission & crypto::PERM::_all_inputs)) {
@@ -1643,11 +1781,15 @@ namespace input {
     }
     task_pool.push(passthrough_next_message, input);
   }
+#endif
 
   void reset_gamepads(std::shared_ptr<input_t> &input) {
     // The input task pool has one worker. Release only this session's controllers,
     // after already running input, so revoked buttons/sticks cannot stay pressed.
     task_pool.push([input]() {
+#ifdef BEAM_RUST_HOST
+      beam_input_queue_reset_controllers(input->input_queue.get());
+#else
       {
         std::lock_guard<std::mutex> lock(input->input_queue_lock);
         std::erase_if(input->input_queue, [](const auto &entry) {
@@ -1658,18 +1800,28 @@ namespace input {
                  magic == SS_CONTROLLER_BATTERY_MAGIC;
         });
       }
+#endif
       for (auto &gamepad : input->gamepads) {
-        task_pool.cancel(gamepad.back_timeout_id);
-        gamepad.back_timeout_id = nullptr;
-        if (gamepad.id >= 0) free_gamepad(platf_input, gamepad.id);
-        gamepad.id = -1;
-        gamepad.gamepad_state = {};
-        gamepad.back_button_state = button_state_e::NONE;
+        release_gamepad(gamepad);
       }
     });
   }
 
+  std::uint32_t queue_delay(const input_t &input, std::uint64_t &samples, bool &capped) {
+#ifdef BEAM_RUST_HOST
+    return beam_input_queue_delay(input.input_queue.get(), &samples, &capped);
+#else
+    samples = 0;
+    capped = false;
+    return 0;
+#endif
+  }
+
   void reset(std::shared_ptr<input_t> &input) {
+#ifdef BEAM_RUST_HOST
+    beam_input_queue_close(input->input_queue.get());
+    reset_gamepads(input);
+#endif
     task_pool.cancel(key_press_repeat_id);
     task_pool.cancel(input->mouse_left_button_timeout);
 

@@ -217,6 +217,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
                 PS_PAIRED : PS_NOT_PAIRED;
     this->currentGameId = (info.value("state").endsWith("_SERVER_BUSY") ? info.value("currentgame").toInt() : 0);
     this->appVersion = info.value("appversion");
+    this->beamVersion = info.value("BeamVersion");
     this->gfeVersion = info.value("GfeVersion");
     this->gpuModel = info.value("gputype");
     this->activeAddress = http.address();
@@ -231,9 +232,9 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->beamGamepad = info.value("BeamGamepad").isEmpty() ? this->beamControl : info.value("BeamGamepad") == "1";
     this->beamIndependentDisplays = info.value("BeamIndependentDisplays") == "1";
     this->beamPreviewSupported = info.value("BeamPreviewSupported") == "1";
-    this->beamDrawing = info.value("BeamDrawingSupported") == "1" && info.value("BeamDrawing") == "1";
-    this->beamDrawingSeconds = qBound(1, info.value("BeamDrawingSeconds").toInt(), 60);
-    this->beamDrawingProtocol = qBound(1, info.value("BeamDrawingProtocol").toInt(), 2);
+    this->beamDrawing = info.value("BeamDrawingSupported") == "1" &&
+                        info.value("BeamDrawingProtocol") == "2" &&
+                        info.value("BeamDrawing") == "1";
     const auto sessions = info.value("BeamActiveSessions");
     this->beamActiveSessions = sessions.isEmpty() ? -1 : sessions.toInt();
 }
@@ -584,6 +585,7 @@ bool NvComputer::update(const NvComputer& that, bool* pingChanged)
     ASSIGN_IF_CHANGED(state);
     ASSIGN_IF_CHANGED(gfeVersion);
     ASSIGN_IF_CHANGED(appVersion);
+    ASSIGN_IF_CHANGED(beamVersion);
     ASSIGN_IF_CHANGED(isSupportedServerVersion);
     ASSIGN_IF_CHANGED(isNvidiaServerSoftware);
     ASSIGN_IF_CHANGED(isBeamServer);
@@ -591,8 +593,6 @@ bool NvComputer::update(const NvComputer& that, bool* pingChanged)
     ASSIGN_IF_CHANGED(beamControl);
     ASSIGN_IF_CHANGED(beamGamepad);
     ASSIGN_IF_CHANGED(beamDrawing);
-    ASSIGN_IF_CHANGED(beamDrawingSeconds);
-    ASSIGN_IF_CHANGED(beamDrawingProtocol);
     ASSIGN_IF_CHANGED(beamIndependentDisplays);
     // The ping differs on almost every poll: the polling thread refreshes only its label
     if (this->beamPingMs != that.beamPingMs) {

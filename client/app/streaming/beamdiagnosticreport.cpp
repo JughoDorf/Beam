@@ -76,6 +76,7 @@ QJsonArray serializeSamples(const BeamDiagnostics::History& history, bool startu
             const auto& v = s.video;
             row.insert("video", QJsonObject{{"window_ms", v.durationMs}, {"target_fps", int(v.targetFps)},
                 {"received_fps", v.receivedFps}, {"decoded_fps", v.decodedFps}, {"rendered_fps", v.renderedFps},
+                {"received_video_mbps", v.receivedVideoMbps},
                 {"network_frame_drop_percent", v.networkDropPercent}, {"pacing_frame_drop_percent", v.pacingDropPercent},
                 {"decode_mean_ms", optional(v.decodedFrames != 0, v.decodeMs)},
                 {"frame_reassembly_mean_ms", optional(v.receivedFrames != 0, v.reassemblyMs)},
@@ -122,6 +123,13 @@ void BeamDiagnosticReport::publish(const BeamDiagnostics::VideoWindow& window, u
     std::unique_lock<std::mutex> lock(m_MailboxMutex, std::try_to_lock);
     if (!lock.owns_lock()) return; // Diagnostics must never hold up video submission.
     m_Window = window; m_PublishedAt = now; ++m_Sequence;
+}
+
+bool BeamDiagnosticReport::recentVideo(BeamDiagnostics::VideoWindow& window, uint32_t now) {
+    std::unique_lock<std::mutex> lock(m_MailboxMutex, std::try_to_lock);
+    if (!lock.owns_lock() || m_Sequence == 0 || uint32_t(now - m_PublishedAt) > 2500) return false;
+    window = m_Window;
+    return true;
 }
 
 void BeamDiagnosticReport::eventStarted(uint32_t now) { m_EventStart = now; m_InEvent = true; }

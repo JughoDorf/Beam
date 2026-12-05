@@ -5,6 +5,7 @@
 #include <cassert>
 #include <chrono>
 #include <iostream>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -21,7 +22,7 @@ int main() {
   const auto initial = first.selection();
   assert(first.bind(initial, [&]() { ++first_interrupted; }));
   assert(second.bind(second.selection(), [&]() { ++second_interrupted; }));
-  first.opened("A"); second.opened("B");
+  assert(first.opened(initial)); assert(second.opened(second.selection()));
   first.request("A");
   assert(first_interrupted == 0);
   first.request("B"); first.request("A");
@@ -30,10 +31,11 @@ int main() {
   // A -> B -> A still needs a fresh subscription: its old image event was stopped.
   assert(first.selection().name == initial.name && first.selection().revision != initial.revision);
   assert(!first.bind(initial, []() {}));
+  assert(!first.opened(initial));
   first.unbind();
   assert(first.active().empty());
   assert(first.bind(first.selection(), [&]() { ++first_interrupted; }));
-  first.opened("A");
+  assert(first.opened(first.selection()));
   first.request("C");
   assert(first_interrupted == 3 && first.active() == "A" && first.requested() == "C");
   first.unbind(); first.request("D");
@@ -104,6 +106,48 @@ int main() {
   closer.join(); opener.join();
   assert(recreated);
 
+  assert(!registry.acquire("failed", []() { return std::shared_ptr<int> {}; }));
+  try {
+    registry.acquire("failed", []() -> std::shared_ptr<int> { throw std::runtime_error("capture failed"); });
+    assert(false);
+  } catch (const std::runtime_error &) {
+  }
+  assert(registry.acquire("failed", []() { return std::make_shared<int>(7); }));
+
+#ifdef BEAM_RUST_HOST
+  // Rust reserves the opening slot for A while the factory runs. Another
+  // monitor can acquire a source immediately, and A cannot open twice.
+  capture_registry_t<int> opening_registry;
+  bool opening = false;
+  bool allow_open = false;
+  std::shared_ptr<int> primary, secondary;
+  std::thread opening_thread([&]() {
+    primary = opening_registry.acquire("A", [&]() {
+      std::unique_lock lock {gate};
+      opening = true;
+      changed.notify_all();
+      assert(changed.wait_for(lock, std::chrono::seconds(5), [&]() { return allow_open; }));
+      return std::make_shared<int>(9);
+    });
+  });
+  {
+    std::unique_lock lock {gate};
+    assert(changed.wait_for(lock, std::chrono::seconds(5), [&]() { return opening; }));
+  }
+  std::thread waiter([&]() {
+    secondary = opening_registry.acquire("A", []() {
+      assert(false && "another factory is already opening A");
+      return std::shared_ptr<int> {};
+    });
+  });
+  auto parallel = opening_registry.acquire("B", []() { return std::make_shared<int>(10); });
+  assert(parallel && *parallel == 10);
+  { std::lock_guard lock {gate}; allow_open = true; changed.notify_all(); }
+  opening_thread.join();
+  waiter.join();
+  assert(primary && primary == secondary && primary != parallel);
+#endif
+
   capture_target_t raced {"A"};
   threads.clear();
   for (int i = 0; i < 8; ++i) {
@@ -112,7 +156,7 @@ int main() {
         raced.request(std::to_string(i));
         const auto choice = raced.selection();
         raced.bind(choice, []() {});
-        raced.opened(choice.name);
+        raced.opened(choice);
         (void) raced.active();
         raced.unbind();
       }

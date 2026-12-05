@@ -1,0 +1,67 @@
+export struct Computer {
+    id: string,
+    name: string,
+    address: string,
+    ready: bool,
+    offline: bool,
+    remote: bool,
+    response-ms: string,
+    beam-id: string,
+    can-wake: bool,
+}
+
+export struct ComputerTile {
+    computer: Computer,
+    preview: image,
+}
+
+export struct Options {
+    audio: bool,
+    fullscreen: bool,
+    view-only: bool,
+    software-decoding: bool,
+    adaptive-network: bool,
+    auto-discovery: bool,
+    pip: bool,
+    full-capture: bool,
+    width: int,
+    height: int,
+    fps: int,
+    manual-bitrate: bool,
+    bitrate-kbps: int,
+    audio-layout: int,
+    theme: int,
+    color-mode: int,
+    stretch: bool,
+    clipboard: bool,
+    classic-visible: bool,
+    mode-toasts: bool,
+    system-keys: bool,
+    update-autocheck: bool,
+    update-autoinstall: bool,
+    overlay-scale: int,
+    overlay-opacity: int,
+    reset-overlay: bool,
+    brush-color: int,
+    brush-width: int,
+    brush-opacity: int,
+    brush-lifetime: int,
+    eraser: bool,
+}
+
+export struct Display {
+    id: int,
+    title: string,
+    details: string,
+    primary: bool,
+    is-virtual: bool,
+}
+
+export struct MonitorShape {
+    id: int,
+    number: string,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+}

@@ -814,11 +814,13 @@ void Session::beamRecordVideoStats(const VIDEO_STATS& s, int fps, uint32_t rtt, 
     const double seconds = window.durationMs / 1000.0;
     window.receivedFps = s.receivedFrames / seconds;
     window.receivedFrames = s.receivedFrames;
+    window.receivedVideoMbps = double(s.receivedVideoBytes) * 8.0 / 1000000.0 / seconds;
     if (s.receivedFrames) window.reassemblyMs = double(s.totalReassemblyTimeUs) / 1000.0 / s.receivedFrames;
     window.decodedFps = s.decodedFrames / seconds;
     window.renderedFps = s.renderedFrames / seconds;
     window.targetFps = fps > 0 ? uint32_t(fps) : 0;
     window.decodedFrames = s.decodedFrames;
+    window.renderedFrames = s.renderedFrames;
     if (s.totalFrames) window.networkDropPercent = 100.0 * s.networkDroppedFrames / s.totalFrames;
     if (s.decodedFrames) {
         window.pacingDropPercent = 100.0 * s.pacerDroppedFrames / s.decodedFrames;
@@ -843,6 +845,46 @@ void Session::beamRecordVideoStats(const VIDEO_STATS& s, int fps, uint32_t rtt, 
     window.networkFeedbackRetryCount = m_BeamNetwork->retryCount.load();
     window.networkPolicyRevision = m_BeamNetwork->policyRevision.load();
     m_BeamDiagnostics.publish(window, SDL_GetTicks());
+}
+
+void Session::beamPollStatistics(uint32_t now)
+{
+    if (!m_OverlayManager.isOverlayEnabled(Overlay::OverlayDebug)) {
+        m_BeamStatsUpdatedAt = 0;
+        return;
+    }
+    if (m_BeamStatsUpdatedAt && uint32_t(now - m_BeamStatsUpdatedAt) < 1000) return;
+    m_BeamStatsUpdatedAt = now;
+
+    QString codec = m_ActiveVideoFormat & VIDEO_FORMAT_MASK_AV1 ? QStringLiteral("AV1") :
+        m_ActiveVideoFormat & VIDEO_FORMAT_MASK_H265 ? QStringLiteral("HEVC") : QStringLiteral("H.264");
+    if (m_ActiveVideoFormat & VIDEO_FORMAT_MASK_10BIT) codec += QStringLiteral(" · 10 бит");
+    if (m_ActiveVideoFormat & VIDEO_FORMAT_MASK_YUV444) codec += QStringLiteral(" · 4:4:4");
+    if (LiGetCurrentHostDisplayHdrMode()) codec += QStringLiteral(" · HDR");
+    QString text = QStringLiteral("%1×%2 · %3 FPS · %4\n")
+        .arg(m_ActiveVideoWidth).arg(m_ActiveVideoHeight).arg(m_ActiveVideoFrameRate).arg(codec);
+
+    uint32_t rtt = 0, spread = 0;
+    text += LiGetRecentRttInfo(&rtt, &spread, 2500)
+        ? QStringLiteral("Сеть   RTT %1 мс · разброс %2 мс").arg(rtt).arg(spread)
+        : QStringLiteral("Сеть   нет свежего замера RTT");
+
+    BeamDiagnostics::VideoWindow video;
+    if (m_BeamDiagnostics.recentVideo(video, now)) {
+        text += QStringLiteral("\nВидео  %1 Мбит/с · пропуски кадров %2%\nКадры  %3 получено · %4 показано")
+            .arg(video.receivedVideoMbps, 0, 'f', 1).arg(video.networkDropPercent, 0, 'f', 2)
+            .arg(video.receivedFps, 0, 'f', 1).arg(video.renderedFps, 0, 'f', 1);
+        const auto time = [](bool available, double value) {
+            return available ? QStringLiteral("%1 мс").arg(value, 0, 'f', 1) : QStringLiteral("—");
+        };
+        text += QStringLiteral("\nХост   %1 · декодирование %2 · очередь %3")
+            .arg(time(video.hostLatencyFrames != 0, video.hostMeanMs),
+                 time(video.decodedFrames != 0, video.decodeMs),
+                 time(video.renderedFrames != 0, video.queueMs));
+    } else {
+        text += QStringLiteral("\nВидео  нет свежих данных о кадрах");
+    }
+    m_OverlayManager.updateOverlayText(Overlay::OverlayDebug, text.toUtf8().constData());
 }
 
 // Beam: this screen is streamed from now on; its stream size is in m_StreamConfig
@@ -1150,17 +1192,10 @@ void Session::beamFlushDrawing()
     QJsonArray points;
     for (const auto &p : m_BeamDrawingPoints) points.append(QJsonArray {p.x(), p.y()});
     QJsonObject batch {{"stroke", m_BeamDrawingStroke}, {"appid", m_BeamDisplayAppId},
-                       {"color", m_BeamDrawingColor}, {"size", m_BeamDrawingWidth}, {"points", points}};
-    int protocol;
-    { QReadLocker lock(&m_Computer->lock); protocol = m_Computer->beamDrawingProtocol; }
-    if (protocol >= 2) {
-        // Protocol 2 moves the lifetime and the tool into each stroke. Older
-        // servers keep their account lifetime and ignore the extra fields.
-        batch.insert("protocol", 2);
-        batch.insert("seconds", qBound(1, m_Preferences->beamDrawingLifetime, 60));
-        batch.insert("opacity", qBound(20, m_Preferences->beamDrawingOpacity, 100));
-        batch.insert("tool", m_Preferences->beamDrawingTool == 1 ? "eraser" : "pen");
-    }
+                       {"color", m_BeamDrawingColor}, {"size", m_BeamDrawingWidth}, {"points", points},
+                       {"protocol", 2}, {"seconds", qBound(1, m_Preferences->beamDrawingLifetime, 60)},
+                       {"opacity", qBound(20, m_Preferences->beamDrawingOpacity, 100)},
+                       {"tool", m_Preferences->beamDrawingTool == 1 ? "eraser" : "pen"}};
     m_BeamDrawing->enqueue(batch); m_BeamDrawingPoints.clear(); m_BeamDrawingLastFlush = SDL_GetTicks();
 }
 
@@ -1513,16 +1548,12 @@ QVector<BeamBar::Button> Session::beamSubmenuRows()
         sub.append(make(BeamBar::ActionSaveDiagnostics, "Сохранить отчёт", BeamBar::IconStats));
     }
     if (m_BeamMenu == BeamMenu::Drawing) {
-        int protocol;
-        { QReadLocker lock(&m_Computer->lock); protocol = m_Computer->beamDrawingProtocol; }
-        const bool protocol2 = protocol >= 2;
         sub.append(make(BeamBar::ActionDrawingToggle, m_BeamDrawingActive ? "Закончить рисование" : "Рисовать", BeamBar::IconPen));
         sub.last().active = m_BeamDrawingActive;
         sub.append(make(BeamBar::ActionDrawingTool,
                         QString("Инструмент: %1").arg(m_Preferences->beamDrawingTool == 1 ? "Ластик" : "Перо"),
                         m_Preferences->beamDrawingTool == 1 ? BeamBar::IconEraser : BeamBar::IconPen));
         sub.last().active = m_Preferences->beamDrawingTool == 1;
-        sub.last().enabled = protocol2;
         sub.append(make(BeamBar::ActionDrawingYellow, "Жёлтый", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xffca28;
         sub.append(make(BeamBar::ActionDrawingRed, "Красный", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0xff5252;
         sub.append(make(BeamBar::ActionDrawingBlue, "Синий", BeamBar::IconPen)); sub.last().active = m_BeamDrawingColor == 0x40c4ff;
@@ -1530,16 +1561,9 @@ QVector<BeamBar::Button> Session::beamSubmenuRows()
         sub.append(make(BeamBar::ActionDrawingWidth, QString("Толщина: %1 пикс.").arg(m_BeamDrawingWidth), BeamBar::IconPen));
         sub.append(make(BeamBar::ActionDrawingOpacity,
                         QString("Непрозрачность: %1%").arg(m_Preferences->beamDrawingOpacity), BeamBar::IconPen));
-        sub.last().enabled = protocol2;
         sub.append(make(BeamBar::ActionDrawingLifetime,
                         QString("Исчезают через %1 с").arg(m_Preferences->beamDrawingLifetime), BeamBar::IconStats));
-        sub.last().enabled = protocol2;
         sub.append(make(BeamBar::ActionDrawingClear, "Очистить мои рисунки", BeamBar::IconClose));
-        if (!protocol2) {
-            sub.append(make(BeamBar::ActionDrawingInfo,
-                            QString("Срок %1 с задаётся на сервере").arg(m_Computer->beamDrawingSeconds), BeamBar::IconStats));
-            sub.last().enabled = false;
-        }
     }
     if (m_BeamMenu == BeamMenu::Overlay) {
         const bool compact = m_Preferences->beamOverlayMode == 1;
@@ -2306,7 +2330,7 @@ void Session::beamOpenDisplayWindow(int appId, bool pip)
     }
     if (pip) m_BeamPip->setProcessId(static_cast<uint32_t>(pid));
     beamHideBar(!pip);
-    beamShowMessage(pip ? "BeamPiP: нажмите для обмена · перетащите к углу · размер — за уголки"
+    beamShowMessage(pip ? "BeamPiP: нажмите для обмена · потяните за пределы сеанса для отдельного окна"
                        : "Открываю второй экран · звук в новом окне выключен", 6000);
 }
 
@@ -2384,6 +2408,10 @@ void Session::beamPollPip()
                 beamSwitchToApp(update.commandApp, "Мини-экран", true);
             }
         }
+        return;
+    }
+    if (update.drop && !m_BeamPipSwap.busy()) {
+        m_BeamPip->detach(update.drop);
         return;
     }
     const auto swapped = m_BeamPipSwap.miniFinished(update.ackSerial, update.ackSuccess);
@@ -4145,6 +4173,7 @@ void Session::exec()
     for (;;) {
         m_BeamDiagnostics.poll(SDL_GetTicks());
         m_BeamDiagnostics.eventStarted(SDL_GetTicks());
+        beamPollStatistics(SDL_GetTicks());
         beamPollClipboard();
         beamPollPip();
         beamPollDrawing();

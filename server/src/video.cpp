@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <atomic>
 #include <bitset>
+#include <exception>
 #include <list>
 #include <mutex>
+#include <new>
 #include <thread>
+#include <utility>
 
 // lib includes
 #include <boost/pointer_cast.hpp>
@@ -23,6 +26,19 @@ extern "C" {
 // local includes
 #include "process.h"
 #include "src/beam/display_switch.h"
+#include "src/beam/encoder_warmup.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/avcodec_encoder.h"
+  #include "src/beam/capture_frames_rust.h"
+  #include "src/beam/capture_pool_rust.h"
+  #include "src/beam/capture_session_rust.h"
+  #include "src/beam/capture_subscribers_rust.h"
+  #include "src/beam/capture_worker_rust.h"
+  #include "src/beam/encode_loop_rust.h"
+  #include "src/beam/encoder_probe_rust.h"
+  #include "src/beam/media_queue_rust.h"
+#endif
+#include "src/beam/capture_lifecycle.h"
 #include "src/beam/capture_target.h"
 #include "cbs.h"
 #include "config.h"
@@ -37,6 +53,9 @@ extern "C" {
 
 #ifdef _WIN32
   #include "platform/windows/virtual_display.h"
+  #ifdef BEAM_RUST_HOST
+    #include "src/beam/software_capture_rust.h"
+  #endif
 extern "C" {
   #include <libavutil/hwcontext_d3d11va.h>
 }
@@ -50,9 +69,7 @@ namespace video {
    * @brief Check if we can allow probing for the encoders.
    * @return True if there should be no issues with the probing, false if we should prevent it.
    */
-  bool allow_encoder_probing() {
-    const auto devices {display_device::enumerate_devices()};
-
+  static bool allow_encoder_probing(const display_device::EnumeratedDeviceList &devices) {
     // // If there are no devices, then either the API is not working correctly or OS does not support the lib.
     // // Either way we should not block the probing in this case as we can't tell what's wrong.
     // if (devices.empty()) {
@@ -62,7 +79,7 @@ namespace video {
     if (devices.empty()) {
       #ifdef _WIN32
       // We'll create a temporary virtual display for probing anyways.
-      if (proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK) {
+      if (VDISPLAY::driverStatus() == VDISPLAY::DRIVER_STATUS::OK) {
         return false;
       }
       #endif
@@ -83,6 +100,10 @@ namespace video {
 
     BOOST_LOG(error) << "No display devices are active at the moment! Cannot probe the encoders.";
     return false;
+  }
+
+  bool allow_encoder_probing() {
+    return allow_encoder_probing(display_device::enumerate_devices());
   }
 
   void free_ctx(AVCodecContext *ctx) {
@@ -147,8 +168,19 @@ namespace video {
       sws_input_frame->data[0] = img.data;
       sws_input_frame->linesize[0] = img.row_pitch;
 
+#if defined(_WIN32) && defined(BEAM_RUST_HOST)
+      // libswscale makes a deep copy when the input frame has no AVBufferRef.
+      // Keep its original row padding for odd widths when resampling chroma.
+      if (img.width % 2 == 0 && img.width == sws_input_frame->width && img.height == sws_input_frame->height) {
+        sws_input_frame->buf[0] = platf::dxgi::share_capture_pixels(img);
+      }
+#endif
+
       // Perform color conversion and scaling to the final size
       auto status = sws_scale_frame(sws.get(), requires_padding ? sws_output_frame.get() : sw_frame.get(), sws_input_frame.get());
+#if defined(_WIN32) && defined(BEAM_RUST_HOST)
+      av_buffer_unref(&sws_input_frame->buf[0]);
+#endif
       if (status < 0) {
         char string[AV_ERROR_MAX_STRING_SIZE];
         BOOST_LOG(error) << "Couldn't scale frame: "sv << av_make_error_string(string, AV_ERROR_MAX_STRING_SIZE, status);
@@ -316,41 +348,76 @@ namespace video {
     ASYNC_TEARDOWN = 1 << 11,  ///< Encoder supports async teardown on a different thread
   };
 
+#ifdef BEAM_RUST_HOST
+  static const beam::avcodec::codec avcodec_calls {
+    [](const void *descriptor) noexcept {
+      return static_cast<void *>(avcodec_alloc_context3(static_cast<const AVCodec *>(descriptor)));
+    },
+    [](void *context) noexcept {
+      auto av_context = static_cast<AVCodecContext *>(context);
+      avcodec_free_context(&av_context);
+    },
+    [](void *context, const void *descriptor, void **raw_options) noexcept {
+      auto options = static_cast<AVDictionary *>(*raw_options);
+      const auto status = avcodec_open2(static_cast<AVCodecContext *>(context),
+        static_cast<const AVCodec *>(descriptor), &options);
+      *raw_options = options;
+      return status;
+    },
+    [](void *options) noexcept {
+      auto dictionary = static_cast<AVDictionary *>(options);
+      av_dict_free(&dictionary);
+    },
+    [](void *context, const void *frame) noexcept {
+      return avcodec_send_frame(static_cast<AVCodecContext *>(context), static_cast<const AVFrame *>(frame));
+    },
+    [](void *context, void *packet) noexcept {
+      return avcodec_receive_packet(static_cast<AVCodecContext *>(context), static_cast<AVPacket *>(packet));
+    },
+    []() noexcept { return static_cast<void *>(av_packet_alloc()); },
+    [](void *packet) noexcept {
+      auto av_packet = static_cast<AVPacket *>(packet);
+      av_packet_free(&av_packet);
+    },
+    AVERROR(EAGAIN), AVERROR_EOF, AVERROR(ENOMEM),
+  };
+  using avcodec_owner_t = std::unique_ptr<void, decltype(&beam::avcodec::beam_avcodec_encoder_free)>;
+#else
+  using avcodec_owner_t = avcodec_ctx_t;
+#endif
+
   class avcodec_encode_session_t: public encode_session_t {
   public:
-    avcodec_encode_session_t() = default;
-
-    avcodec_encode_session_t(avcodec_ctx_t &&avcodec_ctx, std::unique_ptr<platf::avcodec_encode_device_t> encode_device, int inject):
-        avcodec_ctx {std::move(avcodec_ctx)},
+    avcodec_encode_session_t(avcodec_owner_t &&encoder, std::unique_ptr<platf::avcodec_encode_device_t> encode_device, int inject):
+        encoder {std::move(encoder)},
         device {std::move(encode_device)},
         inject {inject} {
     }
 
-    avcodec_encode_session_t(avcodec_encode_session_t &&other) noexcept = default;
-
     ~avcodec_encode_session_t() {
+#ifndef BEAM_RUST_HOST
       // Flush any remaining frames in the encoder
-      if (avcodec_send_frame(avcodec_ctx.get(), nullptr) == 0) {
+      if (avcodec_send_frame(encoder.get(), nullptr) == 0) {
         packet_raw_avcodec pkt;
-        while (avcodec_receive_packet(avcodec_ctx.get(), pkt.av_packet) == 0);
+        while (pkt.av_packet && avcodec_receive_packet(encoder.get(), pkt.av_packet) == 0);
       }
+#endif
 
       // Order matters here because the context relies on the hwdevice still being valid
-      avcodec_ctx.reset();
+      encoder.reset();
       device.reset();
     }
 
-    // Ensure objects are destroyed in the correct order
-    avcodec_encode_session_t &operator=(avcodec_encode_session_t &&other) {
-      device = std::move(other.device);
-      avcodec_ctx = std::move(other.avcodec_ctx);
-      replacements = std::move(other.replacements);
-      sps = std::move(other.sps);
-      vps = std::move(other.vps);
+    const AVCodecContext *context() const {
+#ifdef BEAM_RUST_HOST
+      return static_cast<const AVCodecContext *>(beam::avcodec::beam_avcodec_encoder_context(encoder.get()));
+#else
+      return encoder.get();
+#endif
+    }
 
-      inject = other.inject;
-
-      return *this;
+    AVCodecContext *context() {
+      return const_cast<AVCodecContext *>(std::as_const(*this).context());
     }
 
     int convert(platf::img_t &img) override {
@@ -382,14 +449,15 @@ namespace video {
     }
 
     bool network_rate_supported() const override {
-      if (!avcodec_ctx || !avcodec_ctx->codec) return false;
-      const std::string_view name = avcodec_ctx->codec->name;
+      auto *ctx = context();
+      if (!ctx->codec) return false;
+      const std::string_view name = ctx->codec->name;
       return name == "h264_qsv" || name == "hevc_qsv" || name == "av1_qsv";
     }
 
     bool set_network_rate_kbps(int kbps) override {
       if (!network_rate_supported() || kbps < 1 || kbps > 1000000) return false;
-      auto &ctx = *avcodec_ctx;
+      auto &ctx = *context();
       if (!beam_original_rate) beam_original_rate = std::array<int64_t, 5> {
         ctx.bit_rate, ctx.rc_max_rate, ctx.rc_min_rate, ctx.rc_buffer_size, ctx.rc_initial_buffer_occupancy};
       const auto &base = *beam_original_rate;
@@ -405,13 +473,10 @@ namespace video {
 
     std::optional<std::array<int64_t, 5>> beam_original_rate;
 
-    avcodec_ctx_t avcodec_ctx;
+    avcodec_owner_t encoder;
     std::unique_ptr<platf::avcodec_encode_device_t> device;
 
-    std::vector<packet_raw_t::replace_t> replacements;
-
-    cbs::nal_t sps;
-    cbs::nal_t vps;
+    std::shared_ptr<const std::vector<packet_raw_t::replace_t>> replacements;
 
     // inject sps/vps data into idr pictures
     int inject;
@@ -468,10 +533,16 @@ namespace video {
     bool force_idr = false;
   };
 
+#ifdef BEAM_RUST_HOST
+  using encoded_video_queue_t = beam::media_queue;
+#else
+  using encoded_video_queue_t = safe::queue_t<packet_t>;
+#endif
+
   struct sync_session_ctx_t {
     safe::signal_t *join_event;
     safe::mail_raw_t::event_t<bool> shutdown_event;
-    safe::mail_raw_t::queue_t<packet_t> packets;
+    encoded_video_queue_t *packets;
     safe::mail_raw_t::event_t<bool> idr_events;
     safe::mail_raw_t::event_t<hdr_info_t> hdr_events;
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_events;
@@ -489,18 +560,83 @@ namespace video {
   using encode_session_ctx_queue_t = safe::queue_t<sync_session_ctx_t>;
   using encode_e = platf::capture_e;
 
+#ifdef BEAM_RUST_HOST
+  using capture_images_t = std::shared_ptr<beam::capture_frames::latest_frame<platf::img_t>>;
+#else
+  using capture_images_t = img_event_t;
+#endif
+
   struct capture_ctx_t {
-    img_event_t images;
+    capture_images_t images;
     config_t config;
   };
 
-  struct capture_thread_async_ctx_t {
-    std::shared_ptr<safe::queue_t<capture_ctx_t>> capture_ctx_queue;
-    std::thread capture_thread;
+#ifdef BEAM_RUST_HOST
+  namespace subscriptions = beam::capture_subscribers;
+  using native_frame_t = std::shared_ptr<platf::img_t>;
 
-    safe::signal_t reinit_event;
+  static constexpr subscriptions::Operations capture_subscriber_operations {
+    .running = [](void *ctx) noexcept { return static_cast<capture_ctx_t *>(ctx)->images->running(); },
+    .release = [](void *ctx) noexcept {
+      std::unique_ptr<capture_ctx_t> subscriber {static_cast<capture_ctx_t *>(ctx)};
+      subscriber->images->stop();
+    },
+    .publish = [](void *ctx, const void *frame) noexcept {
+      static_cast<capture_ctx_t *>(ctx)->images->raise(*static_cast<const native_frame_t *>(frame));
+    },
+    .discard = [](void *ctx) noexcept { static_cast<capture_ctx_t *>(ctx)->images->discard(); },
+    .copy_config = [](void *ctx, void *config) noexcept {
+      try {
+        static_cast<std::optional<config_t> *>(config)->emplace(static_cast<capture_ctx_t *>(ctx)->config);
+        return true;
+      } catch (...) {
+        return false;
+      }
+    },
+  };
+#endif
+
+  using beam::screens::capture_phase;
+
+  struct capture_thread_async_ctx_t {
+#ifdef BEAM_RUST_HOST
+    std::unique_ptr<subscriptions::Feed, decltype(&subscriptions::beam_capture_subscribers_free)> subscribers {
+      nullptr, subscriptions::beam_capture_subscribers_free
+    };
+#else
+    std::shared_ptr<safe::queue_t<capture_ctx_t>> capture_ctx_queue;
+#endif
+    std::thread capture_thread;
+    std::atomic<bool> stop_requested {false};
+
+    bool running() const {
+      return !stop_requested.load(std::memory_order_acquire);
+    }
+
+    void request_stop() {
+      stop_requested.store(true, std::memory_order_release);
+#ifdef BEAM_RUST_HOST
+      subscriptions::beam_capture_subscribers_stop(subscribers.get());
+#else
+      capture_ctx_queue->stop();
+#endif
+    }
+
+    beam::screens::capture_lifecycle lifecycle;
     const encoder_t *encoder_p;
     sync_util::sync_t<std::weak_ptr<platf::display_t>> display_wp;
+
+    void publish_display(const std::shared_ptr<platf::display_t> &display, capture_phase phase) {
+      auto lock = display_wp.lock();
+      *display_wp = display;
+      lifecycle.publish(phase);
+    }
+
+    std::shared_ptr<platf::display_t> ready_display() {
+      auto lock = display_wp.lock();
+      if (lifecycle.phase() != capture_phase::ready) return {};
+      return display_wp->lock();
+    }
   };
 
   struct capture_thread_sync_ctx_t {
@@ -1085,6 +1221,7 @@ namespace video {
   };
 
   static encoder_t *chosen_encoder;
+  static std::mutex probe_lock;
   int active_hevc_mode;
   int active_av1_mode;
   bool last_encoder_probe_supported_ref_frames_invalidation = false;
@@ -1218,7 +1355,7 @@ namespace video {
     return beam_display.active;
   }
 
-  void refresh_displays(platf::mem_type_e dev_type, std::vector<std::string> &display_names, int &current_display_index, std::string &preferred_display_name) {
+  void refresh_displays(platf::mem_type_e dev_type, std::vector<std::string> &display_names, int &current_display_index, const std::string &preferred_display_name) {
     // It is possible that the output name may be empty even if it wasn't before (device disconnected) or vice-versa
     const auto output_name { display_device::map_output_name(config::video.output_name) };
     std::string current_display_name = preferred_display_name;
@@ -1274,355 +1411,359 @@ namespace video {
     refresh_displays(dev_type, display_names, current_display_index, empty_str);
   }
 
-  void captureThread(
-    std::shared_ptr<safe::queue_t<capture_ctx_t>> capture_ctx_queue,
-    sync_util::sync_t<std::weak_ptr<platf::display_t>> &display_wp,
-    safe::signal_t &reinit_event,
-    const encoder_t &encoder,
-    const std::string &fixed_display = {}
-  ) {
-    const bool independent = !fixed_display.empty();
-    std::string capture_name;
+  class capture_worker_t {
+    capture_thread_async_ctx_t &context;
+    const std::string &fixed_display;
+    const encoder_t &encoder;
+#ifndef BEAM_RUST_HOST
+    const std::shared_ptr<safe::queue_t<capture_ctx_t>> &capture_ctx_queue;
     std::vector<capture_ctx_t> capture_ctxs;
+#endif
+    const decltype(mail::man->event<int>(mail::switch_display)) switch_display_event;
+    const bool independent;
 
-    auto fg = util::fail_guard([&]() {
-      capture_ctx_queue->stop();
-
-      // Stop all sessions listening to this thread
-      for (auto &capture_ctx : capture_ctxs) {
-        capture_ctx.images->stop();
-      }
-      for (auto &capture_ctx : capture_ctx_queue->unsafe()) {
-        capture_ctx.images->stop();
-      }
-    });
-
-    auto switch_display_event = mail::man->event<int>(mail::switch_display);
-
-    // Wait for the initial capture context or a request to stop the queue
-    auto initial_capture_ctx = capture_ctx_queue->pop();
-    if (!initial_capture_ctx) {
-      return;
-    }
-    capture_ctxs.emplace_back(std::move(*initial_capture_ctx));
-
+    std::string capture_name;
+    std::optional<config_t> display_config;
     std::vector<std::string> display_names;
     int display_p = -1;
     std::shared_ptr<platf::display_t> disp;
-    if (independent) {
-      // Never fall back to a different monitor: it might not be allowed by this account.
-      capture_name = fixed_display;
-      disp = platf::display(encoder.platform_formats->dev_type, capture_name, capture_ctxs.front().config);
-      if (!disp) return;
-      BOOST_LOG(info) << "Beam: independent capture opened [" << capture_name << ']';
-    } else {
-      if (const auto requested = beam_requested(); !requested.empty() && !proc::proc.virtual_display) {
-        proc::proc.display_name = requested;
-      }
-      if (!proc::proc.display_name.empty()) {
-        disp = platf::display(encoder.platform_formats->dev_type, proc::proc.display_name, capture_ctxs.front().config);
-      }
-      if (!disp) {
-        refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
-        disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
-        if (!disp) return;
-        proc::proc.display_name = display_names[display_p];
-      }
-      capture_name = proc::proc.display_name;
-      beam_switch_finished(capture_name, display_names);
-    }
-
-    display_wp = disp;
-    auto beam_idle_guard = util::fail_guard([&]() {
-      if (!independent) beam_set_active({});
-    });
-
-    constexpr auto capture_buffer_size = 12;
-    std::list<std::shared_ptr<platf::img_t>> imgs(capture_buffer_size);
-
+    std::optional<beam::screens::switch_timing_t> timing;
+#ifdef BEAM_RUST_HOST
+    beam::capture_pool::images<platf::display_t, platf::img_t> imgs;
+#else
+    std::list<std::shared_ptr<platf::img_t>> imgs {12};
     std::vector<std::optional<std::chrono::steady_clock::time_point>> imgs_used_timestamps;
-    const std::chrono::seconds trim_timeot = 3s;
-    auto trim_imgs = [&]() {
-      // count allocated and used within current pool
-      size_t allocated_count = 0;
-      size_t used_count = 0;
+#endif
+    bool started = false;
+
+#ifndef BEAM_RUST_HOST
+    void trim_imgs() {
+      size_t allocated_count = 0, used_count = 0;
       for (const auto &img : imgs) {
         if (img) {
-          allocated_count += 1;
-          if (img.use_count() > 1) {
-            used_count += 1;
-          }
+          ++allocated_count;
+          if (img.use_count() > 1) ++used_count;
         }
       }
-
-      // remember the timestamp of currently used count
       const auto now = std::chrono::steady_clock::now();
-      if (imgs_used_timestamps.size() <= used_count) {
-        imgs_used_timestamps.resize(used_count + 1);
-      }
+      if (imgs_used_timestamps.size() <= used_count) imgs_used_timestamps.resize(used_count + 1);
       imgs_used_timestamps[used_count] = now;
-
-      // decide whether to trim allocated unused above the currently used count
-      // based on last used timestamp and universal timeout
       size_t trim_target = used_count;
-      for (size_t i = used_count; i < imgs_used_timestamps.size(); i++) {
-        if (imgs_used_timestamps[i] && now - *imgs_used_timestamps[i] < trim_timeot) {
-          trim_target = i;
+      for (size_t i = used_count; i < imgs_used_timestamps.size(); ++i) {
+        if (imgs_used_timestamps[i] && now - *imgs_used_timestamps[i] < 3s) trim_target = i;
+      }
+      if (allocated_count <= trim_target) return;
+      auto to_trim = allocated_count - trim_target;
+      for (auto it = imgs.rbegin(); it != imgs.rend(); ++it) {
+        if (*it && it->use_count() == 1) {
+          it->reset();
+          if (--to_trim == 0) break;
         }
       }
+      imgs_used_timestamps.resize(trim_target + 1);
+    }
+#endif
 
-      // trim allocated unused above the newly decided trim target
-      if (allocated_count > trim_target) {
-        size_t to_trim = allocated_count - trim_target;
-        // prioritize trimming least recently used
-        for (auto it = imgs.rbegin(); it != imgs.rend(); it++) {
-          auto &img = *it;
-          if (img && img.use_count() == 1) {
-            img.reset();
-            to_trim -= 1;
-            if (to_trim == 0) {
-              break;
-            }
-          }
+    bool pull_frame(std::shared_ptr<platf::img_t> &out) {
+      out.reset();
+      while (running()) {
+#ifdef BEAM_RUST_HOST
+        out = imgs.acquire(*disp);
+#else
+        auto slot = std::find_if(imgs.begin(), imgs.end(), [](const auto &img) {
+          return img && img.use_count() == 1;
+        });
+        if (slot == imgs.end()) {
+          slot = std::find(imgs.begin(), imgs.end(), nullptr);
+          if (slot != imgs.end()) *slot = disp->alloc_img();
         }
-        // forget timestamps that no longer relevant
-        imgs_used_timestamps.resize(trim_target + 1);
-      }
-    };
-
-    auto pull_free_image_callback = [&](std::shared_ptr<platf::img_t> &img_out) -> bool {
-      img_out.reset();
-      while (capture_ctx_queue->running()) {
-        // pick first allocated but unused
-        for (auto it = imgs.begin(); it != imgs.end(); it++) {
-          if (*it && it->use_count() == 1) {
-            img_out = *it;
-            if (it != imgs.begin()) {
-              // move image to the front of the list to prioritize its reusal
-              imgs.erase(it);
-              imgs.push_front(img_out);
-            }
-            break;
-          }
-        }
-        // otherwise pick first unallocated
-        if (!img_out) {
-          for (auto it = imgs.begin(); it != imgs.end(); it++) {
-            if (!*it) {
-              // allocate image
-              *it = disp->alloc_img();
-              img_out = *it;
-              if (it != imgs.begin()) {
-                // move image to the front of the list to prioritize its reusal
-                imgs.erase(it);
-                imgs.push_front(img_out);
-              }
-              break;
-            }
-          }
-        }
-        if (img_out) {
-          // trim allocated but unused portion of the pool based on timeouts
+        if (slot != imgs.end() && *slot) {
+          out = *slot;
+          imgs.splice(imgs.begin(), imgs, slot);
           trim_imgs();
-          img_out->frame_timestamp.reset();
-          return true;
-        } else {
-          // sleep and retry if image pool is full
-          std::this_thread::sleep_for(1ms);
         }
+#endif
+        if (out) {
+          out->frame_timestamp.reset();
+          return true;
+        }
+        std::this_thread::sleep_for(1ms);
       }
       return false;
-    };
+    }
 
-    // Capture takes place on this thread
-    platf::adjust_thread_priority(platf::thread_priority_e::critical);
+  public:
+    capture_worker_t(capture_thread_async_ctx_t &ctx, const std::string &display):
+        context {ctx}, fixed_display {display}, encoder {*ctx.encoder_p},
+#ifndef BEAM_RUST_HOST
+        capture_ctx_queue {ctx.capture_ctx_queue},
+#endif
+        switch_display_event {mail::man->event<int>(mail::switch_display)},
+        independent {!display.empty()} {}
 
-    // Beam: phases of the screen switch in progress, logged with the new screen's first frame
-    std::optional<beam::screens::switch_timing_t> beam_switch_timing;
+    bool running() const { return context.running(); }
 
-    while (capture_ctx_queue->running()) {
-      bool artificial_reinit = false;
+    bool open_initial() {
+#ifdef BEAM_RUST_HOST
+      if (!subscriptions::beam_capture_subscribers_initial(context.subscribers.get(), &display_config)) return false;
+#else
+      auto initial = capture_ctx_queue->pop();
+      if (!initial) return false;
+      capture_ctxs.emplace_back(std::move(*initial));
+      display_config = capture_ctxs.front().config;
+#endif
+      if (independent) {
+        // Never fall back to a different monitor: it might not be allowed by this account.
+        capture_name = fixed_display;
+        disp = platf::display(encoder.platform_formats->dev_type, capture_name, *display_config);
+        if (!disp) return false;
+        BOOST_LOG(info) << "Beam: independent capture opened [" << capture_name << ']';
+      } else {
+        capture_name = proc::capture_display_name();
+        if (auto requested = beam_requested(); !requested.empty() && !proc::proc.virtual_display) {
+          capture_name = std::move(requested);
+        }
+        if (!capture_name.empty()) {
+          disp = platf::display(encoder.platform_formats->dev_type, capture_name, *display_config);
+        }
+        if (!disp) {
+          refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+          disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], *display_config);
+          if (!disp) return false;
+          capture_name = display_names[display_p];
+        }
+        proc::set_capture_display_name(capture_name);
+        beam_switch_finished(capture_name, display_names);
+      }
 
-      auto push_captured_image_callback = [&](std::shared_ptr<platf::img_t> &&img, bool frame_captured) -> bool {
-        if (frame_captured && beam_switch_timing) {
-          BOOST_LOG(info) << beam_switch_timing->summary(capture_name, std::chrono::steady_clock::now());
-          beam_switch_timing.reset();
+      started = true;
+      platf::adjust_thread_priority(platf::thread_priority_e::critical);
+#ifdef BEAM_RUST_HOST
+      BOOST_LOG(debug) << "Beam Rust capture worker active"sv;
+#endif
+      return true;
+    }
+
+    void publish(capture_phase phase) {
+      if (phase == capture_phase::ready) {
+        context.publish_display(disp, phase);
+        return;
+      }
+      context.publish_display({}, phase);
+      if (phase == capture_phase::stopped) {
+        if (started && !independent) beam_set_active({});
+        context.request_stop();
+#ifndef BEAM_RUST_HOST
+        for (auto &capture_ctx : capture_ctxs) capture_ctx.images->stop();
+        for (auto &capture_ctx : capture_ctx_queue->unsafe()) capture_ctx.images->stop();
+#endif
+      }
+    }
+
+    bool capture_until_reopen() {
+      bool requested_switch = false;
+      const auto push = [&](std::shared_ptr<platf::img_t> &&img, bool frame_captured) {
+        if (frame_captured && timing) {
+          BOOST_LOG(info) << timing->summary(capture_name, std::chrono::steady_clock::now());
+          timing.reset();
         }
 
-        KITTY_WHILE_LOOP(auto capture_ctx = std::begin(capture_ctxs), capture_ctx != std::end(capture_ctxs), {
-          if (!capture_ctx->images->running()) {
-            capture_ctx = capture_ctxs.erase(capture_ctx);
-
-            continue;
+#ifdef BEAM_RUST_HOST
+        const auto capture_frame_rate = subscriptions::beam_capture_subscribers_frame(
+          context.subscribers.get(), frame_captured ? &img : nullptr);
+        if (!running()) return false;
+#else
+        for (auto it = capture_ctxs.begin(); it != capture_ctxs.end();) {
+          if (!it->images->running()) {
+            it = capture_ctxs.erase(it);
+          } else {
+            if (frame_captured) it->images->raise(img);
+            ++it;
           }
-
-          if (frame_captured) {
-            capture_ctx->images->raise(img);
-          }
-
-          ++capture_ctx;
-        })
-
-        if (!capture_ctx_queue->running()) {
-          return false;
+        }
+        if (!running()) return false;
+        while (auto next = capture_ctx_queue->pop(0ms)) {
+          capture_ctxs.emplace_back(std::move(*next));
         }
 
-        while (capture_ctx_queue->peek()) {
-          capture_ctxs.emplace_back(std::move(*capture_ctx_queue->pop()));
-        }
-
-        // A later 120-FPS client must not inherit a 60-FPS client's capture cadence.
-        // Encoding rates remain per session; only the shared source uses the maximum.
+        // All subscribers share capture cadence, but encode at their own rates.
         int capture_frame_rate = 0;
         for (const auto &capture_ctx : capture_ctxs) {
           if (capture_ctx.images->running()) {
             capture_frame_rate = std::max(capture_frame_rate, capture_ctx.config.framerate);
           }
         }
-        if (capture_frame_rate > 0) {
-          disp->set_capture_frame_rate(capture_frame_rate);
-        }
+#endif
+        if (capture_frame_rate > 0) disp->set_capture_frame_rate(capture_frame_rate);
 
-        if (!independent && switch_display_event->peek()) {
-          artificial_reinit = true;
-          return false;
-        }
-
-        return true;
+        requested_switch = !independent && switch_display_event->peek();
+        return !requested_switch;
       };
-
-      auto status = disp->capture(push_captured_image_callback, pull_free_image_callback, &display_cursor);
-
-      if (artificial_reinit && status != platf::capture_e::error) {
-        status = platf::capture_e::reinit;
-
-        artificial_reinit = false;
-
+      const auto pull = [this](std::shared_ptr<platf::img_t> &out) { return pull_frame(out); };
+      const auto status = disp->capture(push, pull, &display_cursor);
+      if (requested_switch && status != platf::capture_e::error) {
         const auto noticed = std::chrono::steady_clock::now();
-        beam_switch_timing = beam::screens::switch_timing_t {std::min(beam_switch_request_time().value_or(noticed), noticed), noticed};
+        timing = beam::screens::switch_timing_t {
+          std::min(beam_switch_request_time().value_or(noticed), noticed), noticed
+        };
+        return true;
       }
-
       switch (status) {
-        case platf::capture_e::reinit:
-          {
-            reinit_event.raise(true);
-
-            // Some classes of images contain references to the display --> display won't delete unless img is deleted
-            for (auto &img : imgs) {
-              img.reset();
-            }
-
-            // display_wp is modified in this thread only
-            // Wait for the other shared_ptr's of display to be destroyed.
-            // New displays will only be created in this thread.
-            while (display_wp->use_count() != 1) {
-              if (independent && !capture_ctx_queue->running()) return;
-              // Free images that weren't consumed by the encoders. These can reference the display and prevent
-              // the ref count from reaching 1. We do this here rather than on the encoder thread to avoid race
-              // conditions where the encoding loop might free a good frame after reinitializing if we capture
-              // a new frame here before the encoder has finished reinitializing.
-              KITTY_WHILE_LOOP(auto capture_ctx = std::begin(capture_ctxs), capture_ctx != std::end(capture_ctxs), {
-                if (!capture_ctx->images->running()) {
-                  capture_ctx = capture_ctxs.erase(capture_ctx);
-                  continue;
-                }
-
-                while (capture_ctx->images->peek()) {
-                  capture_ctx->images->pop();
-                }
-
-                ++capture_ctx;
-              });
-
-              std::this_thread::sleep_for(20ms);
-            }
-            if (beam_switch_timing) {
-              beam_switch_timing->released = std::chrono::steady_clock::now();
-            }
-
-            while (capture_ctx_queue->running()) {
-              // Release the display before reenumerating displays, since some capture backends
-              // only support a single display session per device/application.
-              disp.reset();
-
-              if (independent) {
-                const auto names = platf::display_names(encoder.platform_formats->dev_type);
-                if (std::find(names.begin(), names.end(), fixed_display) == names.end()) {
-                  BOOST_LOG(warning) << "Beam: independent monitor disconnected [" << fixed_display << ']';
-                  return;
-                }
-                capture_name = fixed_display;
-              } else {
-                refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, proc::proc.display_name);
-                if (switch_display_event->peek()) display_p = beam_switch_index(display_names, display_p);
-                capture_name = display_names[display_p];
-              }
-              if (beam_switch_timing) {
-                beam_switch_timing->enumerated = std::chrono::steady_clock::now();
-              }
-
-              // reset_display() will sleep between retries
-              reset_display(disp, encoder.platform_formats->dev_type, capture_name, capture_ctxs.front().config);
-              if (disp) {
-                if (!independent) proc::proc.display_name = capture_name;
-                if (beam_switch_timing) {
-                  beam_switch_timing->opened = std::chrono::steady_clock::now();
-                }
-                // Beam: the client chose another screen while this one was opening
-                if (!independent) beam_switch_finished(capture_name, display_names);
-                break;
-              }
-            }
-            if (!disp) {
-              return;
-            }
-
-            display_wp = disp;
-
-            reinit_event.reset();
-            continue;
-          }
+        case platf::capture_e::reinit: return true;
         case platf::capture_e::error:
         case platf::capture_e::ok:
         case platf::capture_e::timeout:
-        case platf::capture_e::interrupted:
-          return;
+        case platf::capture_e::interrupted: return false;
         default:
-          BOOST_LOG(error) << "Unrecognized capture status ["sv << (int) status << ']';
-          return;
+          BOOST_LOG(error) << "Unrecognized capture status ["sv << int(status) << ']';
+          return false;
       }
     }
+
+    void clear_frames() {
+#ifdef BEAM_RUST_HOST
+      imgs.clear();
+#else
+      for (auto &img : imgs) img.reset();
+#endif
+    }
+
+    bool drain_leases() {
+      if (disp.use_count() != 1) {
+#ifdef BEAM_RUST_HOST
+        subscriptions::beam_capture_subscribers_discard(context.subscribers.get());
+#else
+        for (auto it = capture_ctxs.begin(); it != capture_ctxs.end();) {
+          if (!it->images->running()) {
+            it = capture_ctxs.erase(it);
+          } else {
+            // The encoders may consume the pending image simultaneously.
+            // Never wait for another image from the display we are closing.
+            it->images->pop(0ms);
+            ++it;
+          }
+        }
+#endif
+      }
+      return disp.use_count() == 1;
+    }
+
+    bool select_source() {
+      if (disp && timing) timing->released = std::chrono::steady_clock::now();
+      disp.reset();
+      if (independent) {
+        const auto names = platf::display_names(encoder.platform_formats->dev_type);
+        if (std::find(names.begin(), names.end(), fixed_display) == names.end()) {
+          BOOST_LOG(warning) << "Beam: independent monitor disconnected [" << fixed_display << ']';
+          return false;
+        }
+        capture_name = fixed_display;
+      } else {
+        refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, proc::capture_display_name());
+        if (switch_display_event->peek()) display_p = beam_switch_index(display_names, display_p);
+        capture_name = display_names[display_p];
+      }
+      if (timing) timing->enumerated = std::chrono::steady_clock::now();
+#ifdef BEAM_RUST_HOST
+      return subscriptions::beam_capture_subscribers_update_config(context.subscribers.get(), &display_config);
+#else
+      if (!capture_ctxs.empty()) display_config = capture_ctxs.front().config;
+      return true;
+#endif
+    }
+
+    bool open_source() {
+      disp.reset();
+      disp = platf::display(encoder.platform_formats->dev_type, capture_name, *display_config);
+      if (!disp) return false;
+      if (timing) timing->opened = std::chrono::steady_clock::now();
+      if (!independent) {
+        proc::set_capture_display_name(capture_name);
+        beam_switch_finished(capture_name, display_names);
+      }
+      BOOST_LOG(info) << "Beam: capture reopened [" << capture_name << ']';
+      return true;
+    }
+  };
+
+  void captureThread(capture_thread_async_ctx_t &context, const std::string &fixed_display = {}) {
+    capture_worker_t worker {context, fixed_display};
+#ifdef BEAM_RUST_HOST
+    static const auto get = [](void *ctx) noexcept -> capture_worker_t & {
+      return *static_cast<capture_worker_t *>(ctx);
+    };
+    static constexpr beam::capture_worker::Callbacks callbacks {
+      .running = [](void *ctx) noexcept { return get(ctx).running(); },
+      .open_initial = [](void *ctx) noexcept {
+        try { return get(ctx).open_initial(); } catch (...) { return false; }
+      },
+      .publish = [](void *ctx, std::uint8_t phase) noexcept {
+        get(ctx).publish(static_cast<capture_phase>(phase));
+      },
+      .capture_until_reopen = [](void *ctx) noexcept {
+        try { return get(ctx).capture_until_reopen(); } catch (...) { return false; }
+      },
+      .clear_frames = [](void *ctx) noexcept { get(ctx).clear_frames(); },
+      .drain_leases = [](void *ctx) noexcept { return get(ctx).drain_leases(); },
+      .select_source = [](void *ctx) noexcept {
+        try { return get(ctx).select_source(); } catch (...) { return false; }
+      },
+      .open_source = [](void *ctx) noexcept {
+        try { return get(ctx).open_source(); } catch (...) { return false; }
+      },
+    };
+    const auto result = static_cast<beam::capture_worker::Exit>(
+      beam::capture_worker::beam_capture_worker_run(&worker, &callbacks));
+    if (result == beam::capture_worker::Exit::lease_timeout) {
+      BOOST_LOG(warning) << "Beam: timed out waiting for previous capture frames; stopping source"sv;
+    } else if (result == beam::capture_worker::Exit::open_timeout) {
+      BOOST_LOG(warning) << "Beam: timed out reopening capture; stopping source"sv;
+    }
+#else
+    auto stop = util::fail_guard([&] { worker.publish(capture_phase::stopped); });
+    if (!worker.open_initial()) return;
+    while (worker.running()) {
+      worker.publish(capture_phase::ready);
+      if (!worker.capture_until_reopen() || !worker.running()) return;
+      worker.publish(capture_phase::reopening);
+      worker.clear_frames();
+      while (worker.running() && !worker.drain_leases()) std::this_thread::sleep_for(20ms);
+      bool opened = false;
+      while (worker.running() && !opened) {
+        if (!worker.select_source()) return;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+          opened = worker.open_source();
+          if (opened) break;
+          std::this_thread::sleep_for(200ms);
+        }
+      }
+    }
+#endif
   }
 
-  int encode_avcodec(int64_t frame_nr, avcodec_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  static void publish_packet(safe::queue_t<packet_t> &packets, packet_t packet) {
+    packets.raise(std::move(packet));
+  }
+
+#ifdef BEAM_RUST_HOST
+  static void publish_packet(beam::media_queue &packets, packet_t packet) {
+    auto *owner = packet->channel_data;
+    packets.push(owner, packet.release());
+  }
+#endif
+
+  template<class Queue>
+  int encode_avcodec(int64_t frame_nr, avcodec_encode_session_t &session, Queue &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
     auto &frame = session.device->frame;
     frame->pts = frame_nr;
 
-    auto &ctx = session.avcodec_ctx;
-
-    auto &sps = session.sps;
-    auto &vps = session.vps;
-
-    // send the frame to the encoder
-    auto ret = avcodec_send_frame(ctx.get(), frame);
-    if (ret < 0) {
+    const auto report_send_error = [](int status) {
       char err_str[AV_ERROR_MAX_STRING_SIZE] {0};
-      BOOST_LOG(error) << "Could not send a frame for encoding: "sv << av_make_error_string(err_str, AV_ERROR_MAX_STRING_SIZE, ret);
+      BOOST_LOG(error) << "Could not send a frame for encoding: "sv << av_make_error_string(err_str, AV_ERROR_MAX_STRING_SIZE, status);
+    };
 
-      return -1;
-    }
-
-    while (ret >= 0) {
-      auto packet = std::make_unique<packet_raw_avcodec>();
-      auto av_packet = packet.get()->av_packet;
-
-      ret = avcodec_receive_packet(ctx.get(), av_packet);
-      if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
-        return 0;
-      } else if (ret < 0) {
-        return ret;
-      }
-
+    auto publish_encoded = [&](std::unique_ptr<packet_raw_avcodec> packet) {
+      auto av_packet = packet->av_packet;
       if (av_packet->flags & AV_PKT_FLAG_KEY) {
         BOOST_LOG(debug) << "Frame "sv << frame_nr << ": IDR Keyframe (AV_FRAME_FLAG_KEY)"sv;
       }
@@ -1632,44 +1773,82 @@ namespace video {
       }
 
       if (session.inject) {
+        auto *ctx = session.context();
+        auto replacements = std::make_shared<std::vector<packet_raw_t::replace_t>>();
+        replacements->reserve(session.inject == 1 ? 1 : 2);
+        const auto add_replacement = [&](cbs::nal_t nal) {
+          if (nal.old.size() != 0 && nal._new.size() != 0) {
+            replacements->emplace_back(std::move(nal.old), std::move(nal._new));
+          }
+        };
         if (session.inject == 1) {
-          auto h264 = cbs::make_sps_h264(ctx.get(), av_packet);
-
-          sps = std::move(h264.sps);
+          add_replacement(cbs::make_sps_h264(ctx, av_packet).sps);
         } else {
-          auto hevc = cbs::make_sps_hevc(ctx.get(), av_packet);
-
-          sps = std::move(hevc.sps);
-          vps = std::move(hevc.vps);
-
-          session.replacements.emplace_back(
-            std::string_view((char *) std::begin(vps.old), vps.old.size()),
-            std::string_view((char *) std::begin(vps._new), vps._new.size())
-          );
+          auto hevc = cbs::make_sps_hevc(ctx, av_packet);
+          add_replacement(std::move(hevc.vps));
+          add_replacement(std::move(hevc.sps));
         }
-
+        session.replacements = std::move(replacements);
         session.inject = 0;
-
-        session.replacements.emplace_back(
-          std::string_view((char *) std::begin(sps.old), sps.old.size()),
-          std::string_view((char *) std::begin(sps._new), sps._new.size())
-        );
       }
 
-      if (av_packet && av_packet->pts == frame_nr) {
+      if (av_packet->pts == frame_nr) {
         packet->frame_timestamp = frame_timestamp;
       }
 
-      packet->replacements = &session.replacements;
+      if (packet->is_idr()) packet->replacements = session.replacements;
       packet->channel_data = channel_data;
       session.observe_network_packet(av_packet->size);
-      packets->raise(std::move(packet));
-    }
+      publish_packet(packets, std::move(packet));
+    };
 
-    return 0;
+#ifdef BEAM_RUST_HOST
+    const auto result = beam::avcodec::beam_avcodec_encoder_encode(session.encoder.get(), frame,
+      &publish_encoded, [](void *sink, void *raw) noexcept -> std::int32_t {
+        auto av_packet = static_cast<AVPacket *>(raw);
+        auto packet = std::unique_ptr<packet_raw_avcodec> {new (std::nothrow) packet_raw_avcodec(av_packet)};
+        if (!packet) {
+          av_packet_free(&av_packet);
+          return AVERROR(ENOMEM);
+        }
+        try {
+          (*static_cast<decltype(publish_encoded) *>(sink))(std::move(packet));
+        } catch (...) {
+          return AVERROR_EXTERNAL;
+        }
+        return 0;
+      });
+    if (result.send_error < 0) {
+      report_send_error(result.send_error);
+      return -1;
+    }
+    return result.output_error;
+#else
+    auto *ctx = session.context();
+    auto ret = avcodec_send_frame(ctx, frame);
+    if (ret < 0) {
+      report_send_error(ret);
+      return -1;
+    }
+    while (true) {
+      auto packet = std::make_unique<packet_raw_avcodec>();
+      if (!packet->av_packet) {
+        return AVERROR(ENOMEM);
+      }
+      ret = avcodec_receive_packet(ctx, packet->av_packet);
+      if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
+        return 0;
+      }
+      if (ret < 0) {
+        return ret;
+      }
+      publish_encoded(std::move(packet));
+    }
+#endif
   }
 
-  int encode_nvenc(int64_t frame_nr, nvenc_encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  template<class Queue>
+  int encode_nvenc(int64_t frame_nr, nvenc_encode_session_t &session, Queue &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
     auto encoded_frame = session.encode_frame(frame_nr);
     if (encoded_frame.data.empty()) {
       BOOST_LOG(error) << "NvENC returned empty packet";
@@ -1685,12 +1864,13 @@ namespace video {
     packet->after_ref_frame_invalidation = encoded_frame.after_ref_frame_invalidation;
     packet->frame_timestamp = frame_timestamp;
     session.observe_network_packet(packet->data_size());
-    packets->raise(std::move(packet));
+    publish_packet(packets, std::move(packet));
 
     return 0;
   }
 
-  int encode(int64_t frame_nr, encode_session_t &session, safe::mail_raw_t::queue_t<packet_t> &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
+  template<class Queue>
+  int encode(int64_t frame_nr, encode_session_t &session, Queue &packets, void *channel_data, std::optional<std::chrono::steady_clock::time_point> frame_timestamp) {
     session.apply_network_rate();
     if (auto avcodec_session = dynamic_cast<avcodec_encode_session_t *>(&session)) {
       return encode_avcodec(frame_nr, *avcodec_session, packets, channel_data, frame_timestamp);
@@ -1746,14 +1926,7 @@ namespace video {
                   (colorspace.bit_depth == 10 && config.chromaSamplingType == 1) ? platform_formats->avcodec_pix_fmt_yuv444_10bit :
                                                                                    AV_PIX_FMT_NONE;
 
-    // Allow up to 1 retry to apply the set of fallback options.
-    //
-    // Note: If we later end up needing multiple sets of
-    // fallback options, we may need to allow more retries
-    // to try applying each set.
-    avcodec_ctx_t ctx;
-    for (int retries = 0; retries < 2; retries++) {
-      ctx.reset(avcodec_alloc_context3(codec));
+    auto configure_context = [&](AVCodecContext *ctx, AVDictionary *&options, bool fallback) -> bool {
       ctx->width = config.width;
       ctx->height = config.height;
       ctx->time_base = AVRational {1, config.framerate};
@@ -1825,7 +1998,7 @@ namespace video {
         // Create the base hwdevice context
         auto buf_or_error = platform_formats->init_avcodec_hardware_input_buffer(encode_device.get());
         if (buf_or_error.has_right()) {
-          return nullptr;
+          return false;
         }
         encoding_stream_context = std::move(buf_or_error.left());
 
@@ -1835,7 +2008,7 @@ namespace video {
 
           // Allow the hwdevice to prepare for this type of context to be derived
           if (encode_device->prepare_to_derive_context(platform_formats->avcodec_derived_dev_type)) {
-            return nullptr;
+            return false;
           }
 
           auto err = av_hwdevice_ctx_create_derived(&derived_context, platform_formats->avcodec_derived_dev_type, encoding_stream_context.get(), 0);
@@ -1843,7 +2016,7 @@ namespace video {
             char err_str[AV_ERROR_MAX_STRING_SIZE] {0};
             BOOST_LOG(error) << "Failed to derive device context: "sv << av_make_error_string(err_str, AV_ERROR_MAX_STRING_SIZE, err);
 
-            return nullptr;
+            return false;
           }
 
           encoding_stream_context = std::move(derived_context);
@@ -1852,6 +2025,9 @@ namespace video {
         // Initialize avcodec hardware frames
         {
           avcodec_buffer_t frame_ref {av_hwframe_ctx_alloc(encoding_stream_context.get())};
+          if (!frame_ref) {
+            return false;
+          }
 
           auto frame_ctx = (AVHWFramesContext *) frame_ref->data;
           frame_ctx->format = ctx->pix_fmt;
@@ -1864,10 +2040,13 @@ namespace video {
           encode_device->init_hwframes(frame_ctx);
 
           if (auto err = av_hwframe_ctx_init(frame_ref.get()); err < 0) {
-            return nullptr;
+            return false;
           }
 
           ctx->hw_frames_ctx = av_buffer_ref(frame_ref.get());
+          if (!ctx->hw_frames_ctx) {
+            return false;
+          }
         }
 
         ctx->slices = config.slicesPerFrame;
@@ -1887,7 +2066,6 @@ namespace video {
       ctx->thread_type = FF_THREAD_SLICE;
       ctx->thread_count = ctx->slices;
 
-      AVDictionary *options {nullptr};
       auto handle_option = [&options, &config](const encoder_t::option_t &option) {
         std::visit(
           util::overloaded {
@@ -1933,7 +2111,7 @@ namespace video {
           handle_option(option);
         }
       }
-      if (retries > 0) {
+      if (fallback) {
         for (auto &option : video_format.fallback_options) {
           handle_option(option);
         }
@@ -1973,32 +2151,84 @@ namespace video {
       }
 
       // Allow the encoding device a final opportunity to set/unset or override any options
-      encode_device->init_codec_options(ctx.get(), &options);
+      encode_device->init_codec_options(ctx, &options);
+      return true;
+    };
 
-      if (auto status = avcodec_open2(ctx.get(), codec, &options)) {
-        char err_str[AV_ERROR_MAX_STRING_SIZE] {0};
-
-        if (!video_format.fallback_options.empty() && retries == 0) {
-          BOOST_LOG(info)
-            << "Retrying with fallback configuration options for ["sv << video_format.name << "] after error: "sv
-            << av_make_error_string(err_str, AV_ERROR_MAX_STRING_SIZE, status);
-
-          continue;
-        } else {
-          BOOST_LOG(error)
-            << "Could not open codec ["sv
-            << video_format.name << "]: "sv
-            << av_make_error_string(err_str, AV_ERROR_MAX_STRING_SIZE, status);
-
-          return nullptr;
-        }
+    const auto report_open_error = [&](int status, bool retry) {
+      char err_str[AV_ERROR_MAX_STRING_SIZE] {0};
+      const auto message = av_make_error_string(err_str, AV_ERROR_MAX_STRING_SIZE, status);
+      if (retry) {
+        BOOST_LOG(info) << "Retrying with fallback configuration options for ["sv
+                        << video_format.name << "] after error: "sv << message;
+      } else {
+        BOOST_LOG(error) << "Could not open codec ["sv << video_format.name << "]: "sv << message;
       }
+    };
 
-      // Successfully opened the codec
-      break;
+    // On setup failure, free the codec before the video device it depends on.
+    std::unique_ptr<platf::avcodec_encode_device_t> encode_device_final;
+    const bool allow_fallback = !video_format.fallback_options.empty();
+#ifdef BEAM_RUST_HOST
+    struct Setup {
+      decltype(configure_context) &configure;
+      const decltype(report_open_error) &report;
+      std::exception_ptr error;
+    } setup {configure_context, report_open_error, {}};
+    avcodec_owner_t owner {
+      beam::avcodec::beam_avcodec_encoder_create(&avcodec_calls, codec, &setup,
+        [](void *user, void *ctx, void **raw_options, bool fallback) noexcept {
+          auto &setup = *static_cast<Setup *>(user);
+          AVDictionary *options = nullptr;
+          bool ready = false;
+          try {
+            ready = setup.configure(static_cast<AVCodecContext *>(ctx), options, fallback);
+          } catch (...) {
+            setup.error = std::current_exception();
+          }
+          *raw_options = options;
+          return ready;
+        },
+        [](void *user, std::int32_t status, bool retry) noexcept {
+          static_cast<Setup *>(user)->report(status, retry);
+        },
+        allow_fallback),
+      beam::avcodec::beam_avcodec_encoder_free
+    };
+    if (setup.error) std::rethrow_exception(setup.error);
+    if (!owner) {
+      return nullptr;
     }
+    auto *ctx = static_cast<AVCodecContext *>(beam::avcodec::beam_avcodec_encoder_context(owner.get()));
+#else
+    avcodec_owner_t owner;
+    for (bool fallback : {false, true}) {
+      owner.reset();
+      owner.reset(avcodec_alloc_context3(codec));
+      if (!owner) {
+        report_open_error(AVERROR(ENOMEM), false);
+        return nullptr;
+      }
+      AVDictionary *options = nullptr;
+      auto release_options = util::fail_guard([&] { av_dict_free(&options); });
+      if (!configure_context(owner.get(), options, fallback)) {
+        return nullptr;
+      }
+      const auto status = avcodec_open2(owner.get(), codec, &options);
+      if (status == 0) break;
+      const bool retry = allow_fallback && !fallback;
+      report_open_error(status, retry);
+      if (!retry) {
+        return nullptr;
+      }
+    }
+    auto *ctx = owner.get();
+#endif
 
     avcodec_frame_t frame {av_frame_alloc()};
+    if (!frame) {
+      return nullptr;
+    }
     frame->format = ctx->pix_fmt;
     frame->width = ctx->width;
     frame->height = ctx->height;
@@ -2041,8 +2271,6 @@ namespace video {
       }
     }
 
-    std::unique_ptr<platf::avcodec_encode_device_t> encode_device_final;
-
     if (!encode_device->data) {
       auto software_encode_device = std::make_unique<avcodec_software_encode_device_t>();
 
@@ -2063,7 +2291,7 @@ namespace video {
     encode_device_final->apply_colorspace();
 
     auto session = std::make_unique<avcodec_encode_session_t>(
-      std::move(ctx),
+      std::move(owner),
       std::move(encode_device_final),
 
       // 0 ==> don't inject, 1 ==> inject for h264, 2 ==> inject for hevc
@@ -2094,20 +2322,142 @@ namespace video {
     return result;
   }
 
-  void encode_run(
+#ifdef BEAM_RUST_HOST
+  struct native_encode_loop {
+    encode_session_t &session;
+    platf::display_t &display;
+    const config_t &config;
+    const beam::screens::capture_lifecycle &lifecycle;
+    const capture_images_t &images;
+    encoded_video_queue_t &packets;
+    void *channel;
+    decltype(std::declval<safe::mail_t>()->event<bool>(mail::shutdown)) shutdown;
+    decltype(std::declval<safe::mail_t>()->event<bool>(mail::idr)) idr;
+    decltype(std::declval<safe::mail_t>()->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames)) invalidate;
+    std::shared_ptr<platf::img_t> current_image;
+    bool warned_timestamp = false;
+
+    static std::int64_t time_ns(std::chrono::steady_clock::time_point time) noexcept {
+      return std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count();
+    }
+
+    static native_encode_loop &get(void *context) noexcept {
+      return *static_cast<native_encode_loop *>(context);
+    }
+
+    static constexpr beam::encode_loop::Operations operations {
+      .now = [](void *) noexcept { return time_ns(std::chrono::steady_clock::now()); },
+      .load_dummy = [](void *context) noexcept {
+        auto &self = get(context);
+        try {
+          auto dummy = self.display.alloc_img();
+          return dummy && !self.display.dummy_img(dummy.get()) && !self.session.convert(*dummy);
+        } catch (...) {
+          return false;
+        }
+      },
+      .state = [](void *context, beam::encode_loop::State *out) noexcept {
+        auto &self = get(context);
+        out->shutdown = self.shutdown->peek();
+        out->running = self.images->running();
+        out->phase = static_cast<std::uint8_t>(self.lifecycle.phase());
+        const auto &network = self.config.beam_network;
+        const bool active = network && network->backend.load(std::memory_order_acquire) == 1;
+        out->limit_fps = active ? network->frame_limit_fps.load(std::memory_order_relaxed) : 0;
+        out->narrow_recovery = active &&
+          network->target_kbps.load(std::memory_order_relaxed) > 0 &&
+          network->budget_kbps.load(std::memory_order_relaxed) <= 2000;
+      },
+      .recovery = [](void *context) noexcept -> std::int32_t {
+        auto &self = get(context);
+        try {
+          while (self.invalidate->peek()) {
+            if (auto frames = self.invalidate->pop(0ms)) {
+              self.session.invalidate_ref_frames(frames->first, frames->second);
+            }
+          }
+          if (self.idr->peek()) {
+            self.idr->pop();
+            self.session.queue_idr();
+          }
+          return self.session.prepare_idr() ? 1 : 0;
+        } catch (...) {
+          return -1;
+        }
+      },
+      .image_ready = [](void *context) noexcept { return get(context).images->peek(); },
+      .read_image = [](void *context, std::int64_t delay, std::int64_t *timestamp) noexcept -> std::int32_t {
+        auto &self = get(context);
+        try {
+          self.current_image = self.images->pop(std::chrono::nanoseconds(delay));
+          if (!self.current_image) return self.images->running() ? 0 : 2;
+          if (!self.current_image->frame_timestamp && !self.warned_timestamp) {
+            BOOST_LOG(warning) << "Encoder received image without frame timestamp; substituting steady_clock::now()"sv;
+            self.warned_timestamp = true;
+          }
+          const auto &captured = self.current_image->frame_timestamp;
+          *timestamp = time_ns(captured ? *captured : std::chrono::steady_clock::now());
+          return 1;
+        } catch (...) {
+          return -1;
+        }
+      },
+      .finish_image = [](void *context, bool consume) noexcept {
+        auto &self = get(context);
+        auto image = std::move(self.current_image);
+        if (!consume) return true;
+        try {
+          if (image && !self.session.convert(*image)) return true;
+          BOOST_LOG(error) << "Could not convert image"sv;
+        } catch (...) {
+        }
+        return false;
+      },
+      .encode = [](void *context, std::int32_t frame, std::int64_t timestamp) noexcept {
+        auto &self = get(context);
+        try {
+          std::optional<std::chrono::steady_clock::time_point> time;
+          if (timestamp != beam::encode_loop::no_timestamp) {
+            time.emplace(std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(timestamp)));
+          }
+          if (!video::encode(frame, self.session, self.packets, self.channel, time)) return true;
+          BOOST_LOG(error) << "Could not encode video packet"sv;
+        } catch (...) {
+        }
+        return false;
+      },
+      .submitted_idr = [](void *context) noexcept { get(context).session.idr_submitted(); },
+      .request_normal = [](void *context) noexcept { get(context).session.request_normal_frame(); },
+      .report = [](void *context, const beam::encode_loop::Counters *counters, double elapsed, std::int32_t limit) noexcept {
+        try {
+          BOOST_LOG(info) << std::format("Beam: video pipeline target {} FPS, captured {:.1f} FPS, encoded {:.1f} FPS, pacing-filtered {} frames",
+                                        get(context).config.framerate, counters->captured / elapsed,
+                                        counters->encoded / elapsed, counters->timing_filtered);
+          if (limit > 0 || counters->network_filtered > 0) {
+            BOOST_LOG(info) << std::format("Beam: emergency network cadence {} FPS, omitted {} raw frames", limit, counters->network_filtered);
+          }
+        } catch (...) {
+        }
+      },
+    };
+  };
+#endif
+
+  bool encode_run(
     int &frame_nr,  // Store progress of the frame number
     safe::mail_t mail,
-    img_event_t images,
+    capture_images_t images,
     config_t config,
     std::shared_ptr<platf::display_t> disp,
     std::unique_ptr<platf::encode_device_t> encode_device,
-    safe::signal_t &reinit_event,
+    const beam::screens::capture_lifecycle &lifecycle,
     const encoder_t &encoder,
-    void *channel_data
+    void *channel_data,
+    encoded_video_queue_t &packets
   ) {
     auto session = make_encode_session(disp.get(), encoder, config, disp->width, disp->height, std::move(encode_device));
     if (!session) {
-      return;
+      return false;
     }
 
     // As a workaround for NVENC hangs and to generally speed up encoder reinit,
@@ -2127,6 +2477,20 @@ namespace video {
       }
     });
 
+#ifdef BEAM_RUST_HOST
+    native_encode_loop bridge {
+      *session, *disp, config, lifecycle, images, packets, channel_data,
+      mail->event<bool>(mail::shutdown), mail->event<bool>(mail::idr),
+      mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames), {}
+    };
+    const beam::encode_loop::Options options {
+      config::video.minimum_fps_target, config.encodingFramerate, config.input_only
+    };
+    if (config.input_only) {
+      BOOST_LOG(info) << "Input only session, video will not be captured."sv;
+    }
+    return beam::encode_loop::beam_encode_loop_run(&bridge, &bridge.operations, &options, &frame_nr);
+#else
     // set max frame time based on client-requested target framerate.
     double minimum_fps_target = (config::video.minimum_fps_target > 0.0) ? config::video.minimum_fps_target * 1000 : std::max(config.encodingFramerate / 5, 10000);
     auto max_frametime = std::chrono::nanoseconds(1000ms) * 1000 / minimum_fps_target;
@@ -2137,7 +2501,6 @@ namespace video {
     BOOST_LOG(info) << "Encoding Frame threshold: "sv << encode_frame_threshold;
 
     auto shutdown_event = mail->event<bool>(mail::shutdown);
-    auto packets = mail::man->queue<packet_t>(mail::video_packets);
     auto idr_events = mail->event<bool>(mail::idr);
     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
 
@@ -2148,7 +2511,7 @@ namespace video {
       // in a separate scope.
       auto dummy_img = disp->alloc_img();
       if (!dummy_img || disp->dummy_img(dummy_img.get()) || session->convert(*dummy_img)) {
-        return;
+        return false;
       }
     }
 
@@ -2158,12 +2521,12 @@ namespace video {
       // Encode the dummy img only once
       if (encode(frame_nr++, *session, packets, channel_data, std::chrono::steady_clock::now())) {
         BOOST_LOG(error) << "Could not encode dummy video packet"sv;
-        return;
+        return false;
       }
 
       while (true) {
-        if (shutdown_event->peek() || !images->running() || (reinit_event.peek())) {
-          return;
+        if (shutdown_event->peek() || !images->running() || lifecycle.phase() != capture_phase::ready) {
+          return true;
         } else {
           std::this_thread::sleep_for(300ms);
         }
@@ -2173,6 +2536,7 @@ namespace video {
     std::chrono::steady_clock::time_point encode_frame_timestamp;
     bool missing_frame_timestamp_warning_logged = false;
     auto beam_stats_start = std::chrono::steady_clock::now();
+    auto beam_last_encoded = beam_stats_start;
     std::uint64_t beam_captured_frames = 0, beam_encoded_frames = 0, beam_filtered_frames = 0;
     std::uint64_t beam_network_filtered_frames = 0;
     beam::network::frame_admission_t beam_frame_admission;
@@ -2185,17 +2549,20 @@ namespace video {
       //
       // If we have to reinit before we have received any captured frames, we will encode
       // the blank dummy frame just to let Moonlight know that we're alive.
-      if (shutdown_event->peek() || !images->running() || (reinit_event.peek() && frame_nr > 1)) {
+      const auto phase = lifecycle.phase();
+      if (shutdown_event->peek() || !images->running() || phase == capture_phase::stopped ||
+          (phase == capture_phase::reopening && frame_nr > 1)) {
         break;
       }
 
-      bool requested_idr_frame = false;
-      const int beam_frame_limit = config.beam_network && config.beam_network->backend.load(std::memory_order_acquire) == 1 ?
+      const bool beam_adapted = config.beam_network && config.beam_network->backend.load(std::memory_order_acquire) == 1;
+      const int beam_frame_limit = beam_adapted ?
         config.beam_network->frame_limit_fps.load(std::memory_order_relaxed) : 0;
-      auto beam_frame_ready = [&] {
-        if (beam_frame_limit <= 0) return beam_frame_admission.ready(0, 0);
+      auto beam_frame_wait = [&] {
+        if (beam_frame_limit <= 0) return std::chrono::nanoseconds(beam_frame_admission.wait_ns(0, 0));
         const auto now = std::chrono::steady_clock::now().time_since_epoch();
-        return beam_frame_admission.ready(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count(), beam_frame_limit);
+        return std::chrono::nanoseconds(beam_frame_admission.wait_ns(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(now).count(), beam_frame_limit));
       };
 
       while (invalidate_ref_frames_events->peek()) {
@@ -2205,19 +2572,27 @@ namespace video {
       }
 
       if (idr_events->peek()) {
-        requested_idr_frame = true;
         idr_events->pop();
+        session->queue_idr();
       }
-
-      if (requested_idr_frame) {
-        session->request_idr_frame();
-      }
+      const bool requested_idr_frame = session->prepare_idr();
 
       std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
 
-      // Encode at a minimum FPS to avoid image quality issues with static content
-      if (!requested_idr_frame || images->peek()) {
-        if (auto img = images->pop(max_frametime)) {
+      // A pending IDR can reuse the last image. When cadence defers it,
+      // wait for a new image or its deadline instead of cycling on an empty queue.
+      auto idr_wait = requested_idr_frame && beam_frame_limit > 0 ? beam_frame_wait() : 0ns;
+      if (requested_idr_frame && beam_adapted &&
+          config.beam_network->target_kbps.load(std::memory_order_relaxed) > 0 &&
+          config.beam_network->budget_kbps.load(std::memory_order_relaxed) <= 2000) {
+        // On a narrow link, put recovery on the next captured frame when possible.
+        // Reuse the last image after one frame interval if capture is idle.
+        const auto remaining = beam_last_encoded + encode_frame_threshold - std::chrono::steady_clock::now();
+        idr_wait = std::max(idr_wait, std::chrono::duration_cast<std::chrono::nanoseconds>(remaining));
+      }
+      if (!requested_idr_frame || idr_wait > 0ns || images->peek()) {
+        const auto image_wait = idr_wait > 0ns ? idr_wait : max_frametime;
+        if (auto img = images->pop(image_wait)) {
           ++beam_captured_frames;
           frame_timestamp = img->frame_timestamp;
           if (!frame_timestamp) {
@@ -2231,7 +2606,7 @@ namespace video {
           auto current_timestamp = *frame_timestamp;
           auto time_diff = current_timestamp - encode_frame_timestamp;
 
-          if (beam_frame_limit > 0 && !beam_frame_ready()) {
+          if (beam_frame_limit > 0 && beam_frame_wait() > 0ns) {
             ++beam_network_filtered_frames;
             continue;  // Only raw images; a pending IDR flag survives until encode.
           }
@@ -2244,7 +2619,7 @@ namespace video {
 
           if (session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
-            break;
+            return false;
           }
 
           if (time_diff < frame_variation_threshold) {
@@ -2261,17 +2636,19 @@ namespace video {
 
       // Also gate duplicate/IDR frames without a newly captured image. Flags are
       // cleared only after an encoded frame, exactly as in the original path.
-      if (!beam_frame_ready()) { ++beam_network_filtered_frames; continue; }
+      if (beam_frame_wait() > 0ns) continue;
       const auto beam_encode_started = beam_frame_limit > 0 ? std::chrono::steady_clock::now().time_since_epoch() : std::chrono::steady_clock::duration::zero();
       if (encode(frame_nr++, *session, packets, channel_data, frame_timestamp)) {
         BOOST_LOG(error) << "Could not encode video packet"sv;
-        break;
+        return false;
       }
+      if (requested_idr_frame) session->idr_submitted();
 
       beam_frame_admission.sent(std::chrono::duration_cast<std::chrono::nanoseconds>(beam_encode_started).count());
 
       ++beam_encoded_frames;
       const auto beam_now = std::chrono::steady_clock::now();
+      beam_last_encoded = beam_now;
       const auto beam_elapsed = std::chrono::duration<double>(beam_now - beam_stats_start).count();
       if (beam_elapsed >= 5.0) {
         BOOST_LOG(info) << std::format("Beam: video pipeline target {} FPS, captured {:.1f} FPS, encoded {:.1f} FPS, pacing-filtered {} frames",
@@ -2286,6 +2663,8 @@ namespace video {
       }
       session->request_normal_frame();
     }
+    return true;
+#endif
   }
 
   input::touch_port_t make_port(platf::display_t *display, const config_t &config) {
@@ -2504,9 +2883,10 @@ namespace video {
           }
 
           if (ctx->idr_events->peek()) {
-            pos->session->request_idr_frame();
             ctx->idr_events->pop();
+            pos->session->queue_idr();
           }
+          const bool requested_idr_frame = pos->session->prepare_idr();
 
           if (frame_captured && pos->session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
@@ -2520,13 +2900,14 @@ namespace video {
             frame_timestamp = img->frame_timestamp;
           }
 
-          if (encode(ctx->frame_nr++, *pos->session, ctx->packets, ctx->channel_data, frame_timestamp)) {
+          if (encode(ctx->frame_nr++, *pos->session, *ctx->packets, ctx->channel_data, frame_timestamp)) {
             BOOST_LOG(error) << "Could not encode video packet"sv;
             ctx->shutdown_event->raise(true);
 
             continue;
           }
 
+          if (requested_idr_frame) pos->session->idr_submitted();
           pos->session->request_normal_frame();
 
           ++pos;
@@ -2597,7 +2978,13 @@ namespace video {
     explicit beam_capture_owner_t(const std::string &name) { start_capture_async_named(context, name); }
     ~beam_capture_owner_t() { end_capture_async(context); }
   };
+#ifdef BEAM_RUST_HOST
+  const std::unique_ptr<void, decltype(&beam_capture_registry_free)> beam_captures {
+    beam_capture_registry_create(), beam_capture_registry_free
+  };
+#else
   beam::screens::capture_registry_t<beam_capture_owner_t> beam_captures;
+#endif
 
   bool beam_independent_displays_supported() {
 #ifdef _WIN32
@@ -2607,10 +2994,144 @@ namespace video {
 #endif
   }
 
+  static std::unique_ptr<platf::encode_device_t> prepare_capture_encoder(
+      platf::display_t &display, const encoder_t &encoder, const config_t &config, const safe::mail_t &mail) {
+    auto device = make_encode_device(display, encoder, config);
+    if (!device) return {};
+    mail->event<input::touch_port_t>(mail::touch_port)->raise(make_port(&display, config));
+    auto hdr_info = std::make_unique<hdr_info_raw_t>(false);
+    if (colorspace_is_hdr(device->colorspace)) {
+      if (display.get_hdr_metadata(hdr_info->metadata)) {
+        hdr_info->enabled = true;
+      } else {
+        BOOST_LOG(error) << "Couldn't get display hdr metadata when colorspace selection indicates it should have one";
+      }
+    }
+    mail->event<hdr_info_t>(mail::hdr)->raise(std::move(hdr_info));
+    return device;
+  }
+
+#ifdef BEAM_RUST_HOST
+  struct native_capture_binding_t {
+    const safe::mail_t &mail;
+    const config_t &config;
+    void *channel;
+    encoded_video_queue_t &packets;
+    const std::shared_ptr<beam::screens::capture_target_t> &target;
+    bool legacy_physical;
+    std::shared_ptr<safe::event_t<bool>> shutdown;
+
+    capture_images_t images {};
+    std::optional<safe::shared_t<capture_thread_async_ctx_t>::ptr_t> legacy_ref {};
+    capture_thread_async_ctx_t *source = nullptr;
+    std::shared_ptr<platf::display_t> display {};
+    std::atomic<bool> interrupted {false};
+
+    static native_capture_binding_t &get(void *context) noexcept {
+      return *static_cast<native_capture_binding_t *>(context);
+    }
+
+    static constexpr beam::capture_session::Callbacks callbacks {
+      .stopping = [](void *context) noexcept {
+        return bool(get(context).shutdown->view(0ms));
+      },
+      .begin = [](void *context) noexcept {
+        try {
+          auto &self = get(context);
+          self.interrupted.store(false, std::memory_order_relaxed);
+          self.images = std::make_shared<capture_images_t::element_type>();
+          return true;
+        } catch (...) {
+          return false;
+        }
+      },
+      .interrupt = [](void *context) noexcept {
+        auto &self = get(context);
+        self.interrupted.store(true, std::memory_order_release);
+        self.images->stop();
+      },
+      .finish = [](void *context) noexcept {
+        auto &self = get(context);
+        self.images->stop();
+        self.display.reset();
+        self.source = nullptr;
+        self.legacy_ref.reset();
+        self.images.reset();
+      },
+      .create_source = [](void *, const char *name, std::size_t size) noexcept -> void * {
+        try {
+          return new beam_capture_owner_t {std::string {name, size}};
+        } catch (...) {
+          return nullptr;
+        }
+      },
+      .destroy_source = [](void *source) noexcept { delete static_cast<beam_capture_owner_t *>(source); },
+      .attach = [](void *context, void *owner) noexcept {
+        auto &self = get(context);
+        try {
+          if (owner) {
+            self.source = &static_cast<beam_capture_owner_t *>(owner)->context;
+          } else {
+            self.legacy_ref.emplace(capture_thread_async.ref());
+            self.source = self.legacy_ref->get();
+          }
+          if (!self.source || !self.source->running()) return false;
+          auto subscriber = new capture_ctx_t {self.images, self.config};
+          if (!subscriptions::beam_capture_subscribers_enqueue(
+                self.source->subscribers.get(), subscriber, self.config.framerate)) return false;
+          platf::adjust_thread_priority(platf::thread_priority_e::high);
+          return self.source->running();
+        } catch (...) {
+          return false;
+        }
+      },
+      .active = [](void *context) noexcept {
+        const auto &self = get(context);
+        return self.source->running() && !self.interrupted.load(std::memory_order_acquire);
+      },
+      .wait_display = [](void *context, std::uint32_t timeout) noexcept -> std::uint8_t {
+        using Result = beam::capture_session::Display;
+        auto &self = get(context);
+        const auto phase = self.source->lifecycle.wait(std::chrono::milliseconds(timeout));
+        if (phase == capture_phase::stopped) return std::uint8_t(Result::ended);
+        if (phase != capture_phase::ready) return std::uint8_t(Result::waiting);
+        self.display = self.source->ready_display();
+        return std::uint8_t(self.display ? Result::ready : Result::waiting);
+      },
+      .encode = [](void *context, std::int32_t *frame) noexcept -> std::uint8_t {
+        using Result = beam::capture_session::Encode;
+        auto &self = get(context);
+        auto display = std::move(self.display);
+        try {
+          const auto &encoder = *self.source->encoder_p;
+          if (self.target) {
+            if (self.legacy_physical) beam_set_active(self.target->active());
+            self.mail->event<bool>(mail::idr)->raise(true);
+          }
+          auto device = prepare_capture_encoder(*display, encoder, self.config, self.mail);
+          if (!device) return std::uint8_t(Result::fatal);
+          const auto done = encode_run(
+            *frame, self.mail, self.images, self.config, display, std::move(device),
+            self.source->lifecycle, encoder, self.channel, self.packets);
+          return std::uint8_t(done ? Result::finished : Result::failed);
+        } catch (...) {
+          return std::uint8_t(Result::fatal);
+        }
+      },
+      .source_ready = [](void *context) noexcept {
+        const auto ready = get(context).source->lifecycle.phase() == capture_phase::ready;
+        if (ready) BOOST_LOG(error) << "Video encoder failed while capture was ready; ending the session"sv;
+        return ready;
+      },
+    };
+  };
+#endif
+
   void capture_async(
     safe::mail_t mail,
     config_t &config,
-    void *channel_data
+    void *channel_data,
+    encoded_video_queue_t &packets
   ) {
     auto shutdown_event = mail->event<bool>(mail::shutdown);
 
@@ -2620,7 +3141,7 @@ namespace video {
     if (legacy_physical) {
       std::vector<std::string> names;
       int index = -1;
-      refresh_displays(chosen_encoder->platform_formats->dev_type, names, index, proc::proc.display_name);
+      refresh_displays(chosen_encoder->platform_formats->dev_type, names, index, proc::capture_display_name());
       std::lock_guard lock {beam_display_mutex};
       const auto &name = beam_display.requested.empty() ? names[index] : beam_display.requested;
       target = std::make_shared<beam::screens::capture_target_t>(name);
@@ -2635,12 +3156,17 @@ namespace video {
       });
       if (beam_legacy_targets.empty()) beam_display.finish({});
     });
+#ifdef BEAM_RUST_HOST
+    native_capture_binding_t binding {mail, config, channel_data, packets, target, legacy_physical, shutdown_event};
+    beam::capture_session::beam_capture_session_run(
+      &binding, &binding.callbacks, beam_captures.get(), target ? target->handle() : nullptr);
+#else
     int frame_nr = 1;
 
     while (!shutdown_event->peek()) {
       const auto selection = target ? target->selection() : beam::screens::capture_target_t::selection_t {};
       const auto &name = selection.name;
-      auto images = std::make_shared<img_event_t::element_type>();
+      auto images = std::make_shared<capture_images_t::element_type>();
       auto image_guard = util::fail_guard([&]() {
         if (target) target->unbind();
         images->stop();
@@ -2650,96 +3176,81 @@ namespace video {
           })) continue;
 
       auto owner = target ? beam_captures.acquire(name, [&]() {
-        return std::make_shared<beam_capture_owner_t>(name);
+        return target->revision() == selection.revision
+          ? std::make_shared<beam_capture_owner_t>(name)
+          : std::shared_ptr<beam_capture_owner_t> {};
       }) : nullptr;
+      if (target && target->revision() != selection.revision) continue;
       auto legacy_ref = target ? safe::shared_t<capture_thread_async_ctx_t>::ptr_t {} : capture_thread_async.ref();
       auto *ref = owner ? &owner->context : legacy_ref.get();
       if (!ref) return;
       ref->capture_ctx_queue->raise(capture_ctx_t {images, config});
-      if (!ref->capture_ctx_queue->running()) return;
-
-      auto touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
-      auto hdr_event = mail->event<hdr_info_t>(mail::hdr);
+      if (!ref->running()) return;
 
       // Encoding takes place on this thread
       platf::adjust_thread_priority(platf::thread_priority_e::high);
 
       while (!shutdown_event->peek() && images->running()) {
-        // Wait for the main capture event when the display is being reinitialized
-        if (ref->reinit_event.peek()) {
-          std::this_thread::sleep_for(20ms);
-          continue;
-        }
-        // Wait for the display to be ready
-        std::shared_ptr<platf::display_t> display;
-        {
-          auto lg = ref->display_wp.lock();
-          if (ref->display_wp->expired()) {
-            continue;
-          }
-
-          display = ref->display_wp->lock();
-        }
+        // Wake as soon as capture publishes the display. The timeout allows
+        // checking this subscriber's cancellation while other viewers wait.
+        const auto phase = ref->lifecycle.wait(20ms);
+        if (phase == capture_phase::stopped) break;
+        if (phase != capture_phase::ready || shutdown_event->peek() || !images->running()) continue;
+        auto display = ref->ready_display();
+        if (!display) continue;
 
         const auto &encoder = *ref->encoder_p;
         if (target) {
-          target->opened(name);
+          if (!target->opened(selection)) break;
           if (legacy_physical) beam_set_active(name);
           mail->event<bool>(mail::idr)->raise(true);
         }
 
-        auto encode_device = make_encode_device(*display, encoder, config);
+        auto encode_device = prepare_capture_encoder(*display, encoder, config, mail);
         if (!encode_device) {
           return;
         }
 
-        // absolute mouse coordinates require that the dimensions of the screen are known
-        touch_port_event->raise(make_port(display.get(), config));
-
-        // Update client with our current HDR display state
-        hdr_info_t hdr_info = std::make_unique<hdr_info_raw_t>(false);
-        if (colorspace_is_hdr(encode_device->colorspace)) {
-          if (display->get_hdr_metadata(hdr_info->metadata)) {
-            hdr_info->enabled = true;
-          } else {
-            BOOST_LOG(error) << "Couldn't get display hdr metadata when colorspace selection indicates it should have one";
-          }
-        }
-        hdr_event->raise(std::move(hdr_info));
-
-        encode_run(
+        if (!encode_run(
           frame_nr,
           mail,
           images,
           config,
           display,
           std::move(encode_device),
-          ref->reinit_event,
+          ref->lifecycle,
           *ref->encoder_p,
-          channel_data
-        );
+          channel_data,
+          packets
+        ) && ref->lifecycle.phase() == capture_phase::ready && images->running()) {
+          BOOST_LOG(error) << "Video encoder failed while capture was ready; ending the session"sv;
+          return;
+        }
       }
-      if (!target || target->selection().revision == selection.revision) return;
+      if (!target || target->revision() == selection.revision) return;
     }
+#endif
   }
 
-  void capture(
-    safe::mail_t mail,
-    config_t config,
-    void *channel_data
-  ) {
+#ifdef BEAM_RUST_HOST
+  void capture(safe::mail_t mail, config_t config, void *channel_data, beam::media_queue &packets) {
+#else
+  void capture(safe::mail_t mail, config_t config, void *channel_data) {
+    const auto queue = mail::man->queue<packet_t>(mail::video_packets);
+    auto &packets = *queue;
+#endif
     auto idr_events = mail->event<bool>(mail::idr);
 
     idr_events->raise(true);
     if (chosen_encoder->flags & PARALLEL_ENCODING) {
-      capture_async(std::move(mail), config, channel_data);
+      capture_async(std::move(mail), config, channel_data, packets);
     } else {
       safe::signal_t join_event;
       auto ref = capture_thread_sync.ref();
       ref->encode_session_ctx_queue.raise(sync_session_ctx_t {
         &join_event,
         mail->event<bool>(mail::shutdown),
-        mail::man->queue<packet_t>(mail::video_packets),
+        &packets,
         std::move(idr_events),
         mail->event<hdr_info_t>(mail::hdr),
         mail->event<input::touch_port_t>(mail::touch_port),
@@ -2778,14 +3289,14 @@ namespace video {
 
     session->request_idr_frame();
 
-    auto packets = mail::man->queue<packet_t>(mail::video_packets);
-    while (!packets->peek()) {
+    safe::queue_t<packet_t> packets;
+    while (!packets.peek()) {
       if (encode(1, *session, packets, nullptr, {})) {
         return -1;
       }
     }
 
-    auto packet = packets->pop();
+    auto packet = packets.pop();
     if (!packet->is_idr()) {
       BOOST_LOG(error) << "First packet type is not an IDR frame"sv;
 
@@ -2808,6 +3319,64 @@ namespace video {
 
     return flag;
   }
+
+#ifdef BEAM_RUST_HOST
+  std::vector<beam::auto_tune::smoke_sample_t> smoke_encoders(unsigned only_backend) {
+    std::lock_guard guard {probe_lock};
+    std::vector<beam::auto_tune::smoke_sample_t> samples;
+    if (!allow_encoder_probing()) return samples;
+
+    const auto output_name = display_device::map_output_name(config::video.output_name);
+    for (const auto *backend : encoders) {
+      const auto name = backend->name;
+      const unsigned id = name == "nvenc"sv ? 1 : name == "quicksync"sv ? 2 :
+        name == "amdvce"sv ? 3 : name == "software"sv ? 4 : 0;
+      if (!id || (only_backend && only_backend != id)) continue;
+
+      const std::uint32_t width = id == 4 ? 1280 : 1920;
+      const std::uint32_t height = id == 4 ? 720 : 1080;
+      auto encoder = *backend;
+      for (unsigned codec = 0; codec < 3; ++codec) {
+        auto &sample = samples.emplace_back(beam::auto_tune::smoke_sample_t {id, codec, 0, 0});
+        if (codec && (encoder.flags & H264_ONLY)) continue;
+        config_t mode {static_cast<int>(width), static_cast<int>(height), 60, 8000, 1, 0, 1, static_cast<int>(codec), 0, 0};
+        auto &format = codec == 0 ? encoder.h264 : codec == 1 ? encoder.hevc : encoder.av1;
+        format.capabilities.set();
+        std::shared_ptr<platf::display_t> display;
+        reset_display(display, encoder.platform_formats->dev_type, output_name, mode);
+        if (!display || !display->is_codec_supported(format.name, mode)) continue;
+        auto device = make_encode_device(*display, encoder, mode);
+        if (!device) continue;
+        auto session = make_encode_session(display.get(), encoder, mode, display->width, display->height, std::move(device));
+        if (!session) continue;
+        auto image = display->alloc_img();
+        if (!image || display->dummy_img(image.get())) continue;
+
+        safe::queue_t<packet_t> packets {8};
+        std::array<std::chrono::steady_clock::time_point, 13> submitted;
+        session->request_idr_frame();
+        for (int seq = 1; seq <= 12 && sample.frames < 6; ++seq) {
+          if (session->convert(*image)) break;
+          submitted[seq] = std::chrono::steady_clock::now();
+          if (encode(seq, *session, packets, nullptr, {})) break;
+          session->request_normal_frame();
+          while (packets.peek()) {
+            auto packet = packets.pop();
+            const auto frame = packet->frame_index();
+            if ((!sample.frames && !packet->is_idr()) || packet->data_size() == 0 || frame < 1 || frame > seq) break;
+            const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+              std::chrono::steady_clock::now() - submitted[frame]).count() + (seq - frame) * 1'000'000 / mode.framerate;
+            sample.worst_us = std::max(sample.worst_us, static_cast<std::uint32_t>(std::clamp<std::int64_t>(elapsed, 1, UINT32_MAX)));
+            ++sample.frames;
+          }
+        }
+        BOOST_LOG(info) << "Beam Auto-Config: " << name << " / " << format.name
+                        << ": " << sample.frames << " frames, max " << sample.worst_us << " us";
+      }
+    }
+    return samples;
+  }
+#endif
 
   bool validate_encoder(encoder_t &encoder, bool expect_failure) {
     const auto output_name {display_device::map_output_name(config::video.output_name)};
@@ -2992,9 +3561,32 @@ namespace video {
 
   /// Beam: launches and the early probe before the first session (beam/encoder_warmup.h)
   /// never test encoders at the same time.
-  static std::mutex probe_lock;
   static beam::encoder_capabilities::publication_t advertised_encoder_capabilities;
   static bool encoder_capabilities_initialized = false;  ///< Accessed only under probe_lock.
+
+#ifdef _WIN32
+  struct encoder_environment_t {
+    display_device::EnumeratedDeviceList displays;
+    std::string output;
+    std::string adapter;
+    std::string capture;
+    std::string encoder;
+    int hevc_mode;
+    int av1_mode;
+
+    bool operator==(const encoder_environment_t &) const = default;
+  };
+
+  // Accessed only under probe_lock. Kept only for a successful probe that ran
+  // against a known display environment and a current DXGI factory.
+  static std::optional<encoder_environment_t> validated_encoder_environment;
+
+  static encoder_environment_t encoder_environment(display_device::EnumeratedDeviceList displays) {
+    std::ranges::sort(displays, {}, &display_device::EnumeratedDevice::m_device_id);
+    return {std::move(displays), config::video.output_name, config::video.adapter_name, config::video.capture,
+            config::video.encoder, config::video.hevc_mode, config::video.av1_mode};
+  }
+#endif
 
   beam::encoder_capabilities::snapshot_t encoder_capabilities() {
     return advertised_encoder_capabilities.load();
@@ -3002,23 +3594,21 @@ namespace video {
 
   /// Read probing state only while probe_lock is held; HTTP readers use the publication above.
   static beam::encoder_capabilities::snapshot_t encoder_capabilities_unlocked() {
+    using beam::encoder_capabilities::backend_e;
+    auto backend = backend_e::unknown;
+    if (chosen_encoder == &software) backend = backend_e::software;
+    else if (chosen_encoder) {
+      const auto name = chosen_encoder->name;
+      if (name == "nvenc"sv) backend = backend_e::nvenc;
+      else if (name == "quicksync"sv) backend = backend_e::quicksync;
+      else if (name == "amdvce"sv || name == "amf"sv) backend = backend_e::amf;
+      else backend = backend_e::hardware;
+    }
     return {active_hevc_mode, active_av1_mode, last_encoder_probe_supported_ref_frames_invalidation,
-            last_encoder_probe_supported_yuv444_for_codec, beam_independent_displays_supported()};
+            last_encoder_probe_supported_yuv444_for_codec, beam_independent_displays_supported(), backend};
   }
 
   static int probe_encoders_unlocked() {
-    if (!allow_encoder_probing()) {
-      // Error already logged
-      return -1;
-    }
-
-    auto encoder_list = encoders;
-
-    // If we already have a good encoder, check to see if another probe is required
-    if (chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
-      return 0;
-    }
-
     // Restart encoder selection
     auto previous_encoder = chosen_encoder;
     chosen_encoder = nullptr;
@@ -3026,6 +3616,48 @@ namespace video {
     active_av1_mode = config::video.av1_mode;
     last_encoder_probe_supported_ref_frames_invalidation = false;
 
+#ifdef BEAM_RUST_HOST
+    const auto configured = std::ranges::find_if(encoders, [](const auto *encoder) {
+      return encoder->name == config::video.encoder;
+    }) - encoders.begin();
+    const auto previous = std::ranges::find(encoders, previous_encoder) - encoders.begin();
+    std::exception_ptr probe_error;
+    BOOST_LOG(info) << "// Testing for available encoders, this may generate errors. You can safely ignore those errors. //"sv;
+    const auto selected = beam_encoder_select(
+      encoders.size(), configured, previous, {active_hevc_mode, active_av1_mode}, &probe_error,
+      [](void *context, std::size_t index, bool expect_failure) noexcept -> beam_encoder_probe_result {
+        auto &error = *static_cast<std::exception_ptr *>(context);
+        if (error) return {};
+        auto &encoder = *encoders[index];
+        try {
+          if (!validate_encoder(encoder, expect_failure)) return {};
+          const auto supported_mode = [](const auto &codec) -> int {
+            if (!codec[encoder_t::PASSED]) return 1;
+            return codec[encoder_t::DYNAMIC_RANGE] ? 3 : 2;
+          };
+          return {{supported_mode(encoder.hevc), supported_mode(encoder.av1)}, true};
+        } catch (...) {
+          error = std::current_exception();
+          return {};
+        }
+      }
+    );
+    if (probe_error) std::rethrow_exception(probe_error);
+    if (!config::video.encoder.empty() && (selected.index == encoders.size() || selected.index != configured)) {
+      BOOST_LOG(error) << "Couldn't find any working encoder matching ["sv << config::video.encoder << ']';
+    }
+    if (selected.index < encoders.size()) {
+      chosen_encoder = encoders[selected.index];
+      const bool hevc_downgraded = active_hevc_mode >= 2 && selected.modes.hevc < active_hevc_mode;
+      const bool av1_downgraded = active_av1_mode >= 2 && selected.modes.av1 < active_av1_mode;
+      if (hevc_downgraded || av1_downgraded) {
+        BOOST_LOG(warning) << "Encoder ["sv << chosen_encoder->name << "] cannot meet the configured codec or HDR requirements"sv;
+      }
+      active_hevc_mode = selected.modes.hevc;
+      active_av1_mode = selected.modes.av1;
+    }
+#else
+    auto encoder_list = encoders;
     auto adjust_encoder_constraints = [&](encoder_t *encoder) {
       // If we can't satisfy both the encoder and codec requirement, prefer the encoder over codec support
       if (active_hevc_mode == 3 && !encoder->hevc[encoder_t::DYNAMIC_RANGE]) {
@@ -3130,6 +3762,7 @@ namespace video {
       });
     }
 
+#endif
     if (chosen_encoder == nullptr) {
       const auto output_name {display_device::map_output_name(config::video.output_name)};
       BOOST_LOG(fatal) << "Unable to find display or encoder during startup."sv;
@@ -3203,7 +3836,46 @@ namespace video {
       advertised_encoder_capabilities.publish_after_probe(0, encoder_capabilities_unlocked());
       encoder_capabilities_initialized = true;
     }
+#ifdef _WIN32
+    auto environment = encoder_environment(display_device::enumerate_devices());
+    if (!allow_encoder_probing(environment.displays)) {
+      validated_encoder_environment.reset();
+      return -1;
+    }
+
+    // Start tracking DXGI before the startup probe, so driver or adapter
+    // changes during probing also invalidate the result.
+    const bool graphics_changed = platf::needs_encoder_reenumeration();
+    const bool boot_complete = std::chrono::milliseconds(GetTickCount64()) >= beam::encoder_warmup::boot_settled;
+    const bool cacheable = boot_complete && !environment.displays.empty();
+#ifdef BEAM_RUST_HOST
+    const bool reuse_probe = chosen_encoder && beam_encoder_reuse_probe(
+      boot_complete, !environment.displays.empty(), graphics_changed, validated_encoder_environment == environment,
+      chosen_encoder->flags & ALWAYS_REPROBE, chosen_encoder->name == config::video.encoder);
+#else
+    const bool reuse_probe = cacheable && chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !graphics_changed &&
+                             validated_encoder_environment == environment;
+#endif
+    if (reuse_probe) {
+      BOOST_LOG(debug) << "Beam: reusing encoder probe for the current display configuration"sv;
+      return 0;
+    }
+    validated_encoder_environment.reset();
+#else
+    if (!allow_encoder_probing()) {
+      return -1;
+    }
+    if (chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
+      return 0;
+    }
+#endif
     const auto result = probe_encoders_unlocked();
+#ifdef _WIN32
+    if (result == 0 && cacheable && !platf::needs_encoder_reenumeration() &&
+        encoder_environment(display_device::enumerate_devices()) == environment) {
+      validated_encoder_environment = std::move(environment);
+    }
+#endif
     advertised_encoder_capabilities.publish_after_probe(result, encoder_capabilities_unlocked());
     return result;
   }
@@ -3320,16 +3992,17 @@ namespace video {
 
   int start_capture_async_named(capture_thread_async_ctx_t &capture_thread_ctx, const std::string &name) {
     capture_thread_ctx.encoder_p = chosen_encoder;
-    capture_thread_ctx.reinit_event.reset();
+    capture_thread_ctx.stop_requested.store(false, std::memory_order_relaxed);
 
+#ifdef BEAM_RUST_HOST
+    capture_thread_ctx.subscribers.reset(subscriptions::beam_capture_subscribers_create(&capture_subscriber_operations));
+#else
     capture_thread_ctx.capture_ctx_queue = std::make_shared<safe::queue_t<capture_ctx_t>>(30);
+#endif
 
     capture_thread_ctx.capture_thread = std::thread {
       captureThread,
-      capture_thread_ctx.capture_ctx_queue,
-      std::ref(capture_thread_ctx.display_wp),
-      std::ref(capture_thread_ctx.reinit_event),
-      std::ref(*capture_thread_ctx.encoder_p),
+      std::ref(capture_thread_ctx),
       name
     };
 
@@ -3341,7 +4014,7 @@ namespace video {
   }
 
   void end_capture_async(capture_thread_async_ctx_t &capture_thread_ctx) {
-    capture_thread_ctx.capture_ctx_queue->stop();
+    capture_thread_ctx.request_stop();
 
     capture_thread_ctx.capture_thread.join();
   }

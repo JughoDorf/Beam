@@ -12,6 +12,7 @@ class AutoUpdateChecker : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool automatic READ automatic WRITE setAutomatic NOTIFY stateChanged)
     Q_PROPERTY(bool includePreview READ includePreview WRITE setIncludePreview NOTIFY stateChanged)
+    Q_PROPERTY(bool automaticInstall READ automaticInstall WRITE setAutomaticInstall NOTIFY stateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(bool available READ available NOTIFY stateChanged)
     Q_PROPERTY(bool ready READ ready NOTIFY stateChanged)
@@ -25,8 +26,10 @@ public:
     bool supported() const;
     bool automatic() const;
     bool includePreview() const;
+    bool automaticInstall() const;
     void setAutomatic(bool value);
     void setIncludePreview(bool value);
+    void setAutomaticInstall(bool value);
     bool busy() const { return m_Reply != nullptr; }
     bool available() const { return !m_Release.version.isEmpty(); }
     bool ready() const { return !m_DownloadPath.isEmpty(); }
@@ -38,15 +41,19 @@ public:
     Q_INVOKABLE void download();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void showInstaller();
+    Q_INVOKABLE void installDownloaded();
     Q_INVOKABLE void setSessionActive(bool active);
 signals:
     void stateChanged();
 protected:
     virtual QNetworkAccessManager* createNetworkManager();
+    virtual QString installedServerVersion() const;
+    virtual bool launchInstaller(const QString& path);
 private:
     void check(bool manual);
     void clearTransfer();
     void message(const QString& text);
+    bool verifyDownloaded();
     QNetworkAccessManager* m_Nam = nullptr;
     QNetworkReply* m_Reply = nullptr;
     QByteArray m_Feed;

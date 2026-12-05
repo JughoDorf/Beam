@@ -11,20 +11,29 @@
 #include <list>
 
 // lib includes
+#include <boost/asio/steady_timer.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <nlohmann/json.hpp>
-#include <Simple-Web-Server/server_https.hpp>
+#include "src/beam/http_server_headers.h"
 
 // local includes
 #include "crypto.h"
 #include "rtsp.h"
 #include "thread_safe.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/pairing_rust.h"
+  #ifdef _WIN32
+    #include "src/beam/tls_stream.h"
+  #endif
+#endif
 
 using namespace std::chrono_literals;
 
 /**
  * @brief Contains all the functions and variables related to the nvhttp (GameStream) server.
  */
+namespace beam::users { struct user_t; }
+
 namespace nvhttp {
 
   using args_t = SimpleWeb::CaseInsensitiveMultimap;
@@ -55,11 +64,12 @@ namespace nvhttp {
 
   /**
    * @brief Start the nvhttp server.
+   * @return false if a required listener fails.
    * @examples
    * nvhttp::start();
    * @examples_end
    */
-  void start();
+  bool start();
 
   std::string
   get_arg(const args_t &args, const char *name, const char *default_value = nullptr);
@@ -78,6 +88,12 @@ namespace nvhttp {
    */
   void setup(const std::string &pkey, const std::string &cert);
 
+#if defined(BEAM_RUST_HOST) && defined(_WIN32)
+  class SunshineHTTPS: public beam::web::TlsStream {
+  public:
+    using TlsStream::TlsStream;
+  };
+#else
   class SunshineHTTPS: public SimpleWeb::HTTPS {
   public:
     SunshineHTTPS(boost::asio::io_context &io_context, boost::asio::ssl::context &ctx):
@@ -90,6 +106,7 @@ namespace nvhttp {
       shutdown(ec);
     }
   };
+#endif
 
   enum class PAIR_PHASE {
     NONE,  ///< Sunshine is not in a pairing phase
@@ -106,11 +123,15 @@ namespace nvhttp {
       std::string name = {};
     } client;
 
+#ifdef BEAM_RUST_HOST
+    beam::pairing::exchange_t exchange;
+#else
     std::unique_ptr<crypto::aes_t> cipher_key = {};
     std::vector<uint8_t> clienthash = {};
 
     std::string serversecret = {};
     std::string serverchallenge = {};
+#endif
 
     struct {
       util::Either<
@@ -128,12 +149,13 @@ namespace nvhttp {
     // Beam: a login with a user name and password, over HTTPS. The key derived from the
     // password takes the place of the PIN; the password itself never leaves the client.
     std::string beam_user = {};
+    std::string beam_pairing_revision = {};
     std::string beam_address = {};
     std::string pairing_id = {};
     nlohmann::json device_info = nlohmann::json::object();
     bool device_lookup_pending = false;
     bool moonlight = false;
-    std::chrono::steady_clock::time_point created = std::chrono::steady_clock::now();
+    std::unique_ptr<boost::asio::steady_timer> expiry;
   };
 
   /**
@@ -215,6 +237,7 @@ namespace nvhttp {
 
   /** Recheck account rights before a pending RTSP launch starts streaming. */
   bool beam_launch_allowed(rtsp_stream::launch_session_t &session);
+  bool beam_launch_is_current(const rtsp_stream::launch_session_t &session);
 
 
   /**
@@ -235,27 +258,17 @@ namespace nvhttp {
    */
   nlohmann::json get_all_clients();
 
-  /**
-   * @brief Beam: a user's rights changed: the rights of the devices logged in as that user
-   *        and of their streams follow (a stream on a screen no longer allowed ends; a
-   *        disabled user is logged out).
-   * @param name User name.
-   */
-  void beam_apply_user(const std::string &name);
-
-  /**
-   * @brief Beam: log out every device logged in as this user (new password, deleted user).
-   * @param name User name.
-   */
-  void beam_logout_user(const std::string &name);
+  std::string beam_save_user(const beam::users::user_t &user, std::string_view old_name, std::string_view password);
+  bool beam_remove_user(const std::string &name);
 
   /**
    * @brief Remove all paired clients.
+   * @return Whether the empty pairing list was saved successfully.
    * @examples
    * nvhttp::erase_all_clients();
    * @examples_end
    */
-  void erase_all_clients();
+  bool erase_all_clients();
 
   /**
    * @brief      Stops a session.

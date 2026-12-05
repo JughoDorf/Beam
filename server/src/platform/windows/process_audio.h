@@ -10,10 +10,13 @@ namespace platf {
   namespace process_audio {
     /** Eligible Windows build (updated Windows 10 2004+, Windows 11); activation checks API availability. */
     bool supported();
-    /** Executable names running in the server's interactive session; no paths or command lines. */
-    std::vector<std::string> applications();
-    /** The subset of applications() that currently own an audio session on a playback device. */
-    std::vector<std::string> audible_applications();
+    struct application_lists {
+      /** Executable names in the server's session. */
+      std::vector<std::string> running;
+      /** Subset owning audio sessions on playback devices. */
+      std::vector<std::string> audible;
+    };
+    application_lists applications();
     /** Original endpoint capture, guarded by read-only checks of an explicit split-device setup. */
     std::unique_ptr<mic_t> routed_microphone(const std::string &executable, const std::string &capture_device,
       std::function<std::unique_ptr<mic_t>()> unfiltered);

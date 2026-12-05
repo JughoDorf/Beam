@@ -6,13 +6,17 @@
 
 extern "C" {
 #include <moonlight-common-c/src/Limelight-internal.h>
+#ifndef BEAM_RUST_HOST
 #include <moonlight-common-c/src/Rtsp.h>
+#endif
 }
 
 // standard includes
 #include <array>
 #include <cctype>
 #include <format>
+#include <initializer_list>
+#include <new>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -32,6 +36,11 @@ extern "C" {
 #include "stream.h"
 #include "sync.h"
 #include "video.h"
+#ifdef BEAM_RUST_HOST
+  #include "beam/auto_tune.h"
+  #include "beam/pending_launch.h"
+  #include "beam/rtsp_rust.h"
+#endif
 
 namespace asio = boost::asio;
 
@@ -41,6 +50,7 @@ using asio::ip::udp;
 using namespace std::literals;
 
 namespace rtsp_stream {
+#ifndef BEAM_RUST_HOST
   void free_msg(PRTSP_MESSAGE msg) {
     freeMessage(msg);
 
@@ -77,19 +87,54 @@ namespace rtsp_stream {
   };
 
 #pragma pack(pop)
+  using msg_t = util::safe_ptr<RTSP_MESSAGE, free_msg>;
+  struct response_header {
+    const char *name;
+    const char *value;
+  };
+#else
+  using beam::rtsp::response_header;
+#endif
 
   class rtsp_server_t;
 
-  using msg_t = util::safe_ptr<RTSP_MESSAGE, free_msg>;
-  using cmd_func_t = std::function<void(rtsp_server_t *server, tcp::socket &, launch_session_t &, msg_t &&)>;
+  struct request_t {
+    std::string_view command, target, host, payload;
+    int sequence;
+  };
+#ifdef BEAM_RUST_HOST
+  boost::asio::ip::address endpoint_address(const beam::rtsp::address &address) {
+    if (address.ipv6) {
+      boost::asio::ip::address_v6::bytes_type bytes;
+      std::copy_n(address.bytes, bytes.size(), bytes.begin());
+      return boost::asio::ip::address_v6 {bytes, address.scope};
+    }
+    boost::asio::ip::address_v4::bytes_type bytes;
+    std::copy_n(address.bytes, bytes.size(), bytes.begin());
+    return boost::asio::ip::address_v4 {bytes};
+  }
+  struct connection_t {
+    beam::rtsp::reply *reply;
+    boost::asio::ip::address peer, local;
+  };
+  const auto &remote_address(connection_t &connection) { return connection.peer; }
+  const auto &local_address(connection_t &connection) { return connection.local; }
+#else
+  using connection_t = tcp::socket;
+  auto remote_address(connection_t &connection) { return connection.remote_endpoint().address(); }
+  auto local_address(connection_t &connection) { return connection.local_endpoint().address(); }
+#endif
+  using cmd_func_t = std::function<void(rtsp_server_t *server, connection_t &, launch_session_t &, const request_t &)>;
 
-  void print_msg(PRTSP_MESSAGE msg);
-  void cmd_not_found(tcp::socket &sock, launch_session_t &, msg_t &&req);
-  void respond(tcp::socket &sock, launch_session_t &session, POPTION_ITEM options, int statuscode, const char *status_msg, int seqn, const std::string_view &payload);
+  void cmd_not_found(connection_t &sock, launch_session_t &, const request_t &req);
+  void respond(connection_t &sock, launch_session_t &session, int statuscode, const char *status_msg,
+    int seqn, std::string_view payload = {}, std::initializer_list<response_header> headers = {});
 
+#ifndef BEAM_RUST_HOST
+  using request_handler_t = std::function<void(tcp::socket &, launch_session_t &, const request_t &)>;
   class socket_t: public std::enable_shared_from_this<socket_t> {
   public:
-    socket_t(boost::asio::io_context &io_context, std::function<void(tcp::socket &sock, launch_session_t &, msg_t &&)> &&handle_data_fn):
+    socket_t(boost::asio::io_context &io_context, request_handler_t &&handle_data_fn):
         handle_data_fn {std::move(handle_data_fn)},
         sock {io_context} {
     }
@@ -101,7 +146,7 @@ namespace rtsp_stream {
       if (begin == std::end(msg_buf) || (session->rtsp_cipher && begin + sizeof(encrypted_rtsp_header_t) >= std::end(msg_buf))) {
         BOOST_LOG(error) << "RTSP: read(): Exceeded maximum rtsp packet size: "sv << msg_buf.size();
 
-        respond(sock, *session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(sock, *session, 400, "BAD REQUEST", -1);
 
         boost::system::error_code ec;
         sock.close(ec);
@@ -146,7 +191,7 @@ namespace rtsp_stream {
       if (ec || bytes < sizeof(encrypted_rtsp_header_t)) {
         BOOST_LOG(error) << "RTSP: handle_read_encrypted_header(): Couldn't read from tcp socket: "sv << ec.message();
 
-        respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(socket->sock, *socket->session, 400, "BAD REQUEST", -1);
         return;
       }
 
@@ -154,7 +199,7 @@ namespace rtsp_stream {
       if (!header->is_encrypted()) {
         BOOST_LOG(error) << "RTSP: handle_read_encrypted_header(): Rejecting unencrypted RTSP message"sv;
 
-        respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(socket->sock, *socket->session, 400, "BAD REQUEST", -1);
         return;
       }
 
@@ -164,7 +209,7 @@ namespace rtsp_stream {
       if (socket->begin + sizeof(*header) + payload_length >= std::end(socket->msg_buf)) {
         BOOST_LOG(error) << "RTSP: handle_read_encrypted_header(): Exceeded maximum rtsp packet size: "sv << socket->msg_buf.size();
 
-        respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(socket->sock, *socket->session, 400, "BAD REQUEST", -1);
         return;
       }
 
@@ -199,7 +244,7 @@ namespace rtsp_stream {
       if (ec || bytes < payload_length) {
         BOOST_LOG(error) << "RTSP: handle_read_encrypted(): Couldn't read from tcp socket: "sv << ec.message();
 
-        respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(socket->sock, *socket->session, 400, "BAD REQUEST", -1);
         return;
       }
 
@@ -220,7 +265,7 @@ namespace rtsp_stream {
       if (socket->session->rtsp_cipher->decrypt(std::string_view {(const char *) header->tag, sizeof(header->tag) + bytes}, plaintext, &iv)) {
         BOOST_LOG(error) << "Failed to verify RTSP message tag"sv;
 
-        respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(socket->sock, *socket->session, 400, "BAD REQUEST", -1);
         return;
       }
 
@@ -228,13 +273,11 @@ namespace rtsp_stream {
       if (auto status = parseRtspMessage(req.get(), (char *) plaintext.data(), plaintext.size())) {
         BOOST_LOG(error) << "Malformed RTSP message: ["sv << status << ']';
 
-        respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(socket->sock, *socket->session, 400, "BAD REQUEST", -1);
         return;
       }
 
       sock_close.disable();
-
-      print_msg(req.get());
 
       socket->handle_data(std::move(req));
     }
@@ -246,7 +289,7 @@ namespace rtsp_stream {
       if (begin == std::end(msg_buf)) {
         BOOST_LOG(error) << "RTSP: read_plaintext_payload(): Exceeded maximum rtsp packet size: "sv << msg_buf.size();
 
-        respond(sock, *session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(sock, *session, 400, "BAD REQUEST", -1);
 
         boost::system::error_code ec;
         sock.close(ec);
@@ -294,7 +337,7 @@ namespace rtsp_stream {
       if (auto status = parseRtspMessage(req.get(), socket->msg_buf.data(), (std::size_t) (end - socket->msg_buf.data()))) {
         BOOST_LOG(error) << "Malformed RTSP message: ["sv << status << ']';
 
-        respond(socket->sock, *socket->session, nullptr, 400, "BAD REQUEST", 0, {});
+        respond(socket->sock, *socket->session, 400, "BAD REQUEST", -1);
         return;
       }
 
@@ -327,8 +370,6 @@ namespace rtsp_stream {
         }
 
         fg.disable();
-        print_msg(req.get());
-
         socket->handle_data(std::move(req));
       }
 
@@ -384,10 +425,15 @@ namespace rtsp_stream {
     }
 
     void handle_data(msg_t &&req) {
-      handle_data_fn(sock, *session, std::move(req));
+      if (req->type != TYPE_REQUEST) return;
+      std::string_view host;
+      for (auto option = req->options; option != nullptr; option = option->next) {
+        if ("Host"sv == option->option) host = option->content;
+      }
+      handle_data_fn(sock, *session, {req->message.request.command, req->message.request.target, host,
+        {req->payload, static_cast<std::size_t>(req->payloadLength)}, req->sequenceNumber});
     }
-
-    std::function<void(tcp::socket &sock, launch_session_t &, msg_t &&)> handle_data_fn;
+    request_handler_t handle_data_fn;
 
     tcp::socket sock;
 
@@ -398,6 +444,7 @@ namespace rtsp_stream {
 
     std::shared_ptr<launch_session_t> session;
   };
+#endif
 
   class rtsp_server_t {
   public:
@@ -406,6 +453,12 @@ namespace rtsp_stream {
     }
 
     int bind(net::af_e af, std::uint16_t port, boost::system::error_code &ec) {
+#ifdef BEAM_RUST_HOST
+      const auto result = beam::rtsp::beam_rtsp_server_bind(listener.get(), af == net::IPV4, port);
+      if (result == 0) return 0;
+      ec.assign(result, boost::system::system_category());
+      return -1;
+#else
       acceptor.open(af == net::IPV4 ? tcp::v4() : tcp::v6(), ec);
       if (ec) {
         return -1;
@@ -423,8 +476,8 @@ namespace rtsp_stream {
         return -1;
       }
 
-      next_socket = std::make_shared<socket_t>(io_context, [this](tcp::socket &sock, launch_session_t &session, msg_t &&msg) {
-        handle_msg(sock, session, std::move(msg));
+      next_socket = std::make_shared<socket_t>(io_context, [this](tcp::socket &sock, launch_session_t &session, const request_t &msg) {
+        handle_msg(sock, session, msg);
       });
 
       acceptor.async_accept(next_socket->sock, [this](const auto &ec) {
@@ -432,20 +485,24 @@ namespace rtsp_stream {
       });
 
       return 0;
+#endif
     }
 
-    void handle_msg(tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-      auto func = _map_cmd_cb.find(req->message.request.command);
+    void handle_msg(connection_t &sock, launch_session_t &session, const request_t &req) {
+      auto func = _map_cmd_cb.find(req.command);
       if (func != std::end(_map_cmd_cb)) {
-        func->second(this, sock, session, std::move(req));
+        func->second(this, sock, session, req);
       } else {
-        cmd_not_found(sock, session, std::move(req));
+        cmd_not_found(sock, session, req);
       }
 
+#ifndef BEAM_RUST_HOST
       boost::system::error_code ec;
       sock.shutdown(boost::asio::socket_base::shutdown_type::shutdown_both, ec);
+#endif
     }
 
+#ifndef BEAM_RUST_HOST
     void handle_accept(const boost::system::error_code &ec) {
       if (ec) {
         BOOST_LOG(error) << "Couldn't accept incoming connections: "sv << ec.message();
@@ -472,13 +529,14 @@ namespace rtsp_stream {
       }
 
       // Queue another asynchronous accept for the next incoming connection
-      next_socket = std::make_shared<socket_t>(io_context, [this](tcp::socket &sock, launch_session_t &session, msg_t &&msg) {
-        handle_msg(sock, session, std::move(msg));
+      next_socket = std::make_shared<socket_t>(io_context, [this](tcp::socket &sock, launch_session_t &session, const request_t &msg) {
+        handle_msg(sock, session, msg);
       });
       acceptor.async_accept(next_socket->sock, [this](const auto &ec) {
         handle_accept(ec);
       });
     }
+#endif
 
     void map(const std::string_view &type, cmd_func_t cb) {
       _map_cmd_cb.emplace(type, std::move(cb));
@@ -490,25 +548,35 @@ namespace rtsp_stream {
      *       the session will be discarded.
      * @param launch_session Streaming session information.
      */
-    void session_raise(std::shared_ptr<launch_session_t> launch_session) {
-      // If a launch event is still pending, don't overwrite it.
-      if (launch_event.view(0s)) {
-        return;
+    bool session_raise(std::shared_ptr<launch_session_t> launch_session) {
+#ifdef BEAM_RUST_HOST
+      if (!pending_launch.raise(std::move(launch_session), config::stream.ping_timeout)) {
+        return false;
+      }
+      beam::rtsp::beam_rtsp_server_wake(listener.get());
+#else
+      std::lock_guard lock {launch_mutex};
+      if (!launch_reserved || launch_event.view(0s)) {
+        return false;
       }
 
       // Raise the new launch session to prepare for the RTSP handshake
+      const auto launch_id = launch_session->id;
       launch_event.raise(std::move(launch_session));
 
       // Arm the timer to expire this launch session if the client times out
       raised_timer.expires_after(config::stream.ping_timeout);
-      raised_timer.async_wait([this](const boost::system::error_code &ec) {
+      raised_timer.async_wait([this, launch_id](const boost::system::error_code &ec) {
         if (!ec) {
-          auto discarded = launch_event.pop(0s);
-          if (discarded) {
-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
-          }
+          std::lock_guard lock {launch_mutex};
+          auto pending = launch_event.view(0s);
+          if (!pending || pending->id != launch_id) return;
+          launch_event.pop(0s);
+          BOOST_LOG(debug) << "Event timeout: "sv << pending->unique_id;
         }
       });
+#endif
+      return true;
     }
 
     /**
@@ -516,17 +584,16 @@ namespace rtsp_stream {
      * @param launch_session_id The ID of the session to clear.
      */
     void session_clear(uint32_t launch_session_id) {
-      // We currently only support a single pending RTSP session,
-      // so the ID should always match the one for that session.
+#ifdef BEAM_RUST_HOST
+      pending_launch.clear(launch_session_id);
+#else
+      std::lock_guard lock {launch_mutex};
       auto launch_session = launch_event.view(0s);
-      if (launch_session) {
-        if (launch_session->id != launch_session_id) {
-          BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
-        } else {
-          raised_timer.cancel();
-          launch_event.pop();
-        }
+      if (launch_session && launch_session->id == launch_session_id) {
+        raised_timer.cancel();
+        launch_event.pop(0s);
       }
+#endif
     }
 
     /**
@@ -534,11 +601,43 @@ namespace rtsp_stream {
      * @return Count of active sessions.
      */
     int session_count() {
+#ifdef BEAM_RUST_HOST
+      return beam::rtsp::beam_rtsp_sessions_count(sessions.get());
+#else
       auto lg = _session_slots.lock();
       return _session_slots->size();
+#endif
     }
 
-    safe::event_t<std::shared_ptr<launch_session_t>> launch_event;
+    bool reserve_launch() {
+#ifdef BEAM_RUST_HOST
+      return pending_launch.reserve();
+#else
+      std::lock_guard lock {launch_mutex};
+      if (launch_reserved || launch_event.view(0s)) return false;
+      launch_reserved = true;
+      return true;
+#endif
+    }
+
+    void release_launch() {
+#ifdef BEAM_RUST_HOST
+      pending_launch.release();
+#else
+      std::lock_guard lock {launch_mutex};
+      launch_reserved = false;
+#endif
+    }
+
+#ifdef BEAM_RUST_HOST
+    beam::rtsp::announce_result begin_announce(std::uint32_t id) {
+      return pending_launch.begin_announce(id);
+    }
+
+    void finish_announce(std::uint32_t id, bool started) {
+      pending_launch.finish_announce(id, started);
+    }
+#endif
 
     /**
      * @brief Clear launch sessions.
@@ -548,6 +647,9 @@ namespace rtsp_stream {
      * @examples_end
      */
     void clear(bool all = true) {
+#ifdef BEAM_RUST_HOST
+      beam::rtsp::beam_rtsp_sessions_clear(sessions.get(), all);
+#else
       auto lg = _session_slots.lock();
 
       for (auto i = _session_slots->begin(); i != _session_slots->end();) {
@@ -561,15 +663,7 @@ namespace rtsp_stream {
           i++;
         }
       }
-    }
-
-    /**
-     * @brief Removes the provided session from the set of sessions.
-     * @param session The session to remove.
-     */
-    void remove(const std::shared_ptr<stream::session_t> &session) {
-      auto lg = _session_slots.lock();
-      _session_slots->erase(session);
+#endif
     }
 
     /**
@@ -577,14 +671,35 @@ namespace rtsp_stream {
      * @param session The session to insert.
      */
     void insert(const std::shared_ptr<stream::session_t> &session) {
+#ifdef BEAM_RUST_HOST
+      auto owner = std::make_unique<media_ptr>(session);
+      const auto count = beam::rtsp::beam_rtsp_sessions_insert(sessions.get(),
+        reinterpret_cast<std::uintptr_t>(session.get()), owner.release(),
+        beam::server_info::view(stream::session::uuid(*session)),
+        beam::server_info::view(stream::session::channel(*session)));
+      beam::rtsp::beam_rtsp_server_wake(listener.get());
+#else
       auto lg = _session_slots.lock();
       _session_slots->emplace(session);
-      BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
+      const auto count = _session_slots->size();
+#endif
+      BOOST_LOG(info) << "New streaming session started [active sessions: "sv << count << ']';
     }
 
-    /**
-     * @brief Runs an iteration of the RTSP server loop
-     */
+#ifdef BEAM_RUST_HOST
+    void wake_session_cleanup() {
+      beam::rtsp::beam_rtsp_server_wake(listener.get());
+    }
+
+    int run() {
+      const auto broadcast_shutdown = mail::man->event<bool>(mail::broadcast_shutdown);
+      runtime_context context {this, broadcast_shutdown};
+      static const beam::rtsp::server_callbacks callbacks {
+        acquire_native, release_native, dispatch_native, maintain_native, cleanup_native
+      };
+      return beam::rtsp::beam_rtsp_server_run(listener.get(), &context, &callbacks);
+    }
+#else
     void iterate() {
       // If we have a session, we will return to the server loop every
       // 500ms to allow session cleanup to happen.
@@ -594,27 +709,46 @@ namespace rtsp_stream {
         io_context.run_one();
       }
     }
+#endif
 
     /**
      * @brief Stop the RTSP server.
      */
     void stop() {
+#ifdef BEAM_RUST_HOST
+      beam::rtsp::beam_rtsp_server_stop(listener.get());
+#else
       acceptor.close();
       io_context.stop();
       clear();
+#endif
     }
 
     std::vector<std::shared_ptr<stream::session_t>> find_sessions(std::string_view uuid) {
+#ifdef BEAM_RUST_HOST
+      std::vector<media_ptr> result;
+      const beam::rtsp::session_query query {beam::server_info::view(uuid)};
+      beam::rtsp::beam_rtsp_sessions_visit(sessions.get(), &query, &result,
+        [](void *output, void *owner, const char *, std::size_t) noexcept {
+          static_cast<decltype(result) *>(output)->push_back(*static_cast<media_ptr *>(owner));
+          return true;
+        });
+      return result;
+#else
       auto lg = _session_slots.lock();
       std::vector<std::shared_ptr<stream::session_t>> sessions;
       for (const auto &slot : *_session_slots) {
         if (slot && stream::session::uuid_match(*slot, uuid)) sessions.push_back(slot);
       }
       return sessions;
+#endif
     }
 
     std::shared_ptr<stream::session_t>
     find_session(const std::string_view& uuid) {
+#ifdef BEAM_RUST_HOST
+      return query_first({beam::server_info::view(uuid)});
+#else
       auto lg = _session_slots.lock();
 
       for (auto &slot : *_session_slots) {
@@ -624,40 +758,159 @@ namespace rtsp_stream {
       }
 
       return nullptr;
+#endif
     }
+
+#ifdef BEAM_RUST_HOST
+    std::shared_ptr<stream::session_t> find_channel_session(std::string_view uuid, std::string_view channel) {
+      return query_first({beam::server_info::view(uuid), beam::server_info::view(channel), true});
+    }
+#endif
 
     std::list<std::string>
     get_all_session_uuids() {
       std::list<std::string> uuids;
+#ifdef BEAM_RUST_HOST
+      beam::rtsp::beam_rtsp_sessions_visit(sessions.get(), nullptr, &uuids,
+        [](void *output, void *, const char *uuid, std::size_t length) noexcept {
+          static_cast<decltype(uuids) *>(output)->emplace_back(uuid, length);
+          return true;
+        });
+#else
       auto lg = _session_slots.lock();
       for (auto &slot : *_session_slots) {
         if (slot) {
-          uuids.push_back(stream::session::uuid(*slot));
+          uuids.emplace_back(stream::session::uuid(*slot));
         }
       }
+#endif
       return uuids;
     }
 
   private:
+#ifdef BEAM_RUST_HOST
+    using launch_ptr = std::shared_ptr<launch_session_t>;
+    using media_ptr = std::shared_ptr<stream::session_t>;
+
+    media_ptr query_first(const beam::rtsp::session_query &query) {
+      media_ptr result;
+      beam::rtsp::beam_rtsp_sessions_visit(sessions.get(), &query, &result,
+        [](void *output, void *owner, const char *, std::size_t) noexcept {
+          *static_cast<media_ptr *>(output) = *static_cast<media_ptr *>(owner);
+          return false;
+        });
+      return result;
+    }
+
+    static constexpr beam::rtsp::session_operations media_operations {
+      [](void *owner) noexcept { delete static_cast<media_ptr *>(owner); },
+      [](void *owner) noexcept {
+        return stream::session::state(**static_cast<media_ptr *>(owner)) == stream::session::state_e::STOPPING;
+      },
+      [](void *owner) noexcept {
+        auto &session = **static_cast<media_ptr *>(owner);
+        stream::session::stop(session);
+        stream::session::join(session);
+      }
+    };
+
+    struct runtime_context {
+      rtsp_server_t *server;
+      decltype(mail::man->event<bool>(mail::broadcast_shutdown)) broadcast_shutdown;
+    };
+
+    static bool acquire_native(void *opaque, beam::rtsp::launch_lease *lease) noexcept {
+      auto &ctx = *static_cast<runtime_context *>(opaque);
+      auto launch = ctx.server->pending_launch.view();
+      if (!launch) return false;
+      lease->encrypted = launch->rtsp_encrypted;
+      if (lease->encrypted) {
+        if (launch->gcm_key.size() != sizeof(lease->key)) return false;
+        std::copy_n(launch->gcm_key.data(), sizeof(lease->key), lease->key);
+      }
+      lease->owner = new (std::nothrow) launch_ptr(std::move(launch));
+      return lease->owner != nullptr;
+    }
+
+    static void release_native(void *owner) noexcept {
+      delete static_cast<launch_ptr *>(owner);
+    }
+
+    static void dispatch_native(void *opaque, void *owner, const beam::rtsp::address *peer,
+      const beam::rtsp::address *local, const char *buffer, const beam::rtsp::request *request,
+      beam::rtsp::reply *reply) noexcept {
+      try {
+        auto &ctx = *static_cast<runtime_context *>(opaque);
+        auto &session = **static_cast<launch_ptr *>(owner);
+        connection_t connection {reply, endpoint_address(*peer), endpoint_address(*local)};
+        if (request == nullptr) {
+          respond(connection, session, 400, "BAD REQUEST", -1);
+          return;
+        }
+        const auto field = [&](beam::rtsp::span span) -> std::string_view {
+          return {buffer + span.offset, span.length};
+        };
+        ctx.server->handle_msg(connection, session,
+          {field(request->command), field(request->target), field(request->host), field(request->payload), request->sequence});
+      } catch (const std::exception &exception) {
+        BOOST_LOG(error) << "RTSP request handler failed: "sv << exception.what();
+      } catch (...) {
+        BOOST_LOG(error) << "RTSP request handler failed"sv;
+      }
+    }
+
+    // Rust calls this from its blocking worker. Non-mutating RTSP requests
+    // use the launch snapshot while the session registry retires media.
+    static std::uint32_t maintain_native(void *opaque) noexcept {
+      try {
+        auto &ctx = *static_cast<runtime_context *>(opaque);
+        ctx.server->clear(ctx.broadcast_shutdown->peek());
+        const auto expiry = ctx.server->pending_launch.wait_ms();
+        return ctx.server->session_count() > 0 ? std::min(expiry, 500u) : expiry;
+      } catch (...) {
+        BOOST_LOG(error) << "RTSP session cleanup failed"sv;
+        return 500;
+      }
+    }
+
+    static void cleanup_native(void *opaque) noexcept {
+      auto &ctx = *static_cast<runtime_context *>(opaque);
+      ctx.server->clear();
+    }
+#endif
+
     std::unordered_map<std::string_view, cmd_func_t> _map_cmd_cb;
 
+#ifdef BEAM_RUST_HOST
+    std::unique_ptr<beam::rtsp::sessions, decltype(&beam::rtsp::beam_rtsp_sessions_free)> sessions {
+      beam::rtsp::beam_rtsp_sessions_new(&media_operations), beam::rtsp::beam_rtsp_sessions_free
+    };
+    std::unique_ptr<beam::rtsp::listener, decltype(&beam::rtsp::beam_rtsp_server_free)> listener {
+      beam::rtsp::beam_rtsp_server_new(), beam::rtsp::beam_rtsp_server_free
+    };
+    beam::rtsp::pending_launch_t pending_launch;
+#else
     sync_util::sync_t<std::set<std::shared_ptr<stream::session_t>>> _session_slots;
-
     boost::asio::io_context io_context;
     tcp::acceptor acceptor {io_context};
+    safe::event_t<std::shared_ptr<launch_session_t>> launch_event;
+    std::mutex launch_mutex;
+    bool launch_reserved = false;
     boost::asio::steady_timer raised_timer {io_context};
-
     std::shared_ptr<socket_t> next_socket;
+#endif
   };
 
   rtsp_server_t server {};
 
-  bool launch_session_pending() {
-    return bool(server.launch_event.view(0s));
+  launch_reservation_t::launch_reservation_t(): acquired {server.reserve_launch()} {}
+
+  launch_reservation_t::~launch_reservation_t() {
+    if (acquired) server.release_launch();
   }
 
-  void launch_session_raise(std::shared_ptr<launch_session_t> launch_session) {
-    server.session_raise(std::move(launch_session));
+  bool launch_reservation_t::raise(std::shared_ptr<launch_session_t> session) const {
+    return acquired && server.session_raise(std::move(session));
   }
 
   void launch_session_clear(uint32_t launch_session_id) {
@@ -671,6 +924,20 @@ namespace rtsp_stream {
     return server.session_count();
   }
 
+  int session_count_snapshot() {
+#ifdef BEAM_RUST_HOST
+    return server.session_count();
+#else
+    return session_count();
+#endif
+  }
+
+#ifdef BEAM_RUST_HOST
+  void wake_session_cleanup() {
+    server.wake_session_cleanup();
+  }
+#endif
+
   std::shared_ptr<stream::session_t> find_session(const std::string_view& uuid) {
     return server.find_session(uuid);
   }
@@ -680,10 +947,14 @@ namespace rtsp_stream {
   }
 
   std::shared_ptr<stream::session_t> find_channel_session(std::string_view uuid, std::string_view channel) {
+#ifdef BEAM_RUST_HOST
+    return server.find_channel_session(uuid, channel);
+#else
     for (const auto &session : find_sessions(uuid)) {
       if (stream::session::channel_match(*session, channel)) return session;
     }
     return {};
+#endif
   }
 
   std::list<std::string> get_all_session_uuids() {
@@ -694,7 +965,8 @@ namespace rtsp_stream {
     server.clear(true);
   }
 
-  int send(tcp::socket &sock, const std::string_view &sv) {
+#ifndef BEAM_RUST_HOST
+  int send(connection_t &sock, const std::string_view &sv) {
     std::size_t bytes_send = 0;
 
     while (bytes_send != sv.size()) {
@@ -709,7 +981,19 @@ namespace rtsp_stream {
 
     return 0;
   }
+#endif
 
+#ifdef BEAM_RUST_HOST
+  void respond(connection_t &sock, launch_session_t &session, int statuscode, const char *status_msg,
+    int seqn, std::string_view payload, std::initializer_list<response_header> headers) {
+    if (session.rtsp_encrypted && session.gcm_key.size() != 16) return;
+    const auto key = session.rtsp_encrypted ? session.gcm_key.data() : nullptr;
+    if (!beam::rtsp::beam_rtsp_reply_write(sock.reply, statuscode, status_msg, seqn, headers.begin(), headers.size(),
+          payload.data(), payload.size(), key, &session.rtsp_iv_counter)) {
+      BOOST_LOG(error) << "Could not serialize or encrypt RTSP response"sv;
+    }
+  }
+#else
   void respond(tcp::socket &sock, launch_session_t &session, msg_t &resp) {
     auto payload = std::make_pair(resp->payload, resp->payloadLength);
 
@@ -731,7 +1015,7 @@ namespace rtsp_stream {
       << "---End Response---"sv << std::endl;
 
     // Encrypt the RTSP message if encryption is enabled
-    if (session.rtsp_cipher) {
+    if (session.rtsp_encrypted) {
       // We use the deterministic IV construction algorithm specified in NIST SP 800-38D
       // Section 8.2.1. The sequence number is our "invocation" field and the 'RH' in the
       // high bytes is the "fixed" field. Because each client provides their own unique
@@ -778,49 +1062,42 @@ namespace rtsp_stream {
     }
   }
 
-  void respond(tcp::socket &sock, launch_session_t &session, POPTION_ITEM options, int statuscode, const char *status_msg, int seqn, const std::string_view &payload) {
+  void respond(tcp::socket &sock, launch_session_t &session, int statuscode, const char *status_msg,
+    int seqn, std::string_view payload, std::initializer_list<response_header> headers) {
+    std::array<OPTION_ITEM, 4> options {};
+    const auto sequence = std::to_string(seqn);
+    std::size_t count = 0;
+    const auto add_option = [&](const response_header &header) {
+      auto &option = options[count++];
+      option.option = const_cast<char *>(header.name);
+      option.content = const_cast<char *>(header.value);
+      if (count > 1) options[count - 2].next = &option;
+    };
+    if (headers.size() > options.size() - (seqn >= 0)) return;
+    if (seqn >= 0) add_option({"CSeq", sequence.c_str()});
+    for (const auto &header : headers) add_option(header);
     msg_t resp {new msg_t::element_type};
-    createRtspResponse(resp.get(), nullptr, 0, const_cast<char *>("RTSP/1.0"), statuscode, const_cast<char *>(status_msg), seqn, options, const_cast<char *>(payload.data()), (int) payload.size());
-
+    createRtspResponse(resp.get(), nullptr, 0, const_cast<char *>("RTSP/1.0"), statuscode, const_cast<char *>(status_msg),
+      seqn, count ? options.data() : nullptr, const_cast<char *>(payload.data()), static_cast<int>(payload.size()));
     respond(sock, session, resp);
   }
+#endif
 
-  void cmd_not_found(tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-    respond(sock, session, nullptr, 404, "NOT FOUND", req->sequenceNumber, {});
+  void cmd_not_found(connection_t &sock, launch_session_t &session, const request_t &req) {
+    respond(sock, session, 404, "NOT FOUND", -1);
   }
 
-  void cmd_option(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-    OPTION_ITEM option {};
-
-    // I know these string literals will not be modified
-    option.option = const_cast<char *>("CSeq");
-
-    auto seqn_str = std::to_string(req->sequenceNumber);
-    option.content = const_cast<char *>(seqn_str.c_str());
-
-    respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
+  void cmd_option(rtsp_server_t *server, connection_t &sock, launch_session_t &session, const request_t &req) {
+    respond(sock, session, 200, "OK", req.sequence);
   }
 
-  void cmd_describe(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-    OPTION_ITEM option {};
-
-    // I know these string literals will not be modified
-    option.option = const_cast<char *>("CSeq");
-
-    auto seqn_str = std::to_string(req->sequenceNumber);
-    option.content = const_cast<char *>(seqn_str.c_str());
-
-    std::stringstream ss;
-
-    // Tell the client about our supported features
-    ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
-
+  void cmd_describe(rtsp_server_t *server, connection_t &sock, launch_session_t &session, const request_t &req) {
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;
     uint32_t encryption_flags_requested = SS_ENC_CONTROL_V2;
 
     // Determine the encryption desired for this remote endpoint
-    auto encryption_mode = net::encryption_mode_for_address(sock.remote_endpoint().address());
+    auto encryption_mode = net::encryption_mode_for_address(remote_address(sock));
     if (encryption_mode != config::ENCRYPTION_MODE_NEVER) {
       // Advertise support for video encryption if it's not disabled
       encryption_flags_supported |= SS_ENC_VIDEO;
@@ -832,7 +1109,33 @@ namespace rtsp_stream {
       }
     }
 
-    // Report supported and required encryption flags
+#ifdef BEAM_RUST_HOST
+    const auto capabilities = video::encoder_capabilities();
+    const beam::rtsp::describe_video video_description {static_cast<std::uint32_t>(platf::get_capabilities()),
+      encryption_flags_supported, encryption_flags_requested,
+      capabilities.ref_frames_invalidation, capabilities.hevc_mode != 1, capabilities.av1_mode != 1};
+    static_assert(audio::MAX_STREAM_CONFIG == 6);
+    std::array<beam::rtsp::describe_audio, audio::MAX_STREAM_CONFIG> audio_description {};
+    for (std::size_t i = 0; i < audio_description.size(); ++i) {
+      const auto &stream = audio::stream_configs[i];
+      auto &description = audio_description[i];
+      description.channels = stream.channelCount;
+      description.streams = stream.streams;
+      description.coupled = stream.coupledStreams;
+      description.rotate_mapping = i == audio::SURROUND51 || i == audio::SURROUND71;
+      std::copy_n(stream.mapping, description.channels, description.mapping);
+    }
+    std::array<char, beam::rtsp::request_capacity> body {};
+    const auto size = beam::rtsp::beam_rtsp_describe(body.data(), body.size(), &video_description, audio_description.data(),
+      session.surround_params.data(), session.surround_params.size());
+    if (!size) {
+      respond(sock, session, 500, "Internal Server Error", req.sequence);
+      return;
+    }
+    respond(sock, session, 200, "OK", req.sequence, {body.data(), size});
+#else
+    std::stringstream ss;
+    ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
     ss << "a=x-ss-general.encryptionSupported:" << encryption_flags_supported << std::endl;
     ss << "a=x-ss-general.encryptionRequested:" << encryption_flags_requested << std::endl;
 
@@ -867,7 +1170,7 @@ namespace rtsp_stream {
        */
       if (x == audio::SURROUND51 || x == audio::SURROUND71) {
         std::copy_n(mapping_p, stream_config.channelCount, mapping);
-        std::rotate(mapping + 3, mapping + 4, mapping + audio::MAX_STREAM_CONFIG);
+        std::rotate(mapping + 3, mapping + 4, mapping + stream_config.channelCount);
 
         mapping_p = mapping;
       }
@@ -881,26 +1184,14 @@ namespace rtsp_stream {
       ss << std::endl;
     }
 
-    respond(sock, session, &option, 200, "OK", req->sequenceNumber, ss.str());
+    respond(sock, session, 200, "OK", req.sequence, ss.str());
+#endif
   }
 
-  void cmd_setup(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-    OPTION_ITEM options[4] {};
-
-    auto &seqn = options[0];
-    auto &session_option = options[1];
-    auto &port_option = options[2];
-    auto &payload_option = options[3];
-
-    seqn.option = const_cast<char *>("CSeq");
-
-    auto seqn_str = std::to_string(req->sequenceNumber);
-    seqn.content = const_cast<char *>(seqn_str.c_str());
-
-    std::string_view target {req->message.request.target};
-    auto begin = std::find(std::begin(target), std::end(target), '=') + 1;
-    auto end = std::find(begin, std::end(target), '/');
-    std::string_view type {begin, (size_t) std::distance(begin, end)};
+  void cmd_setup(rtsp_server_t *server, connection_t &sock, launch_session_t &session, const request_t &req) {
+    const auto separator = req.target.find('=');
+    const auto stream_target = separator == std::string_view::npos ? ""sv : req.target.substr(separator + 1);
+    const auto type = stream_target.substr(0, stream_target.find('/'));
 
     std::uint16_t port;
     if (type == "audio"sv) {
@@ -910,55 +1201,46 @@ namespace rtsp_stream {
     } else if (type == "control"sv) {
       port = net::map_port(stream::CONTROL_PORT);
     } else {
-      cmd_not_found(sock, session, std::move(req));
+      cmd_not_found(sock, session, req);
 
       return;
     }
 
-    seqn.next = &session_option;
-
-    session_option.option = const_cast<char *>("Session");
-    session_option.content = const_cast<char *>("DEADBEEFCAFE;timeout = 90");
-
-    session_option.next = &port_option;
-
-    // Moonlight merely requires 'server_port=<port>'
-    auto port_value = std::format("server_port={}", static_cast<int>(port));
-
-    port_option.option = const_cast<char *>("Transport");
-    port_option.content = port_value.data();
-
-    // Send identifiers that will be echoed in the other connections
-    auto connect_data = std::to_string(session.control_connect_data);
-    if (type == "control"sv) {
-      payload_option.option = const_cast<char *>("X-SS-Connect-Data");
-      payload_option.content = connect_data.data();
-    } else {
-      payload_option.option = const_cast<char *>("X-SS-Ping-Payload");
-      payload_option.content = session.av_ping_payload.data();
-    }
-
-    port_option.next = &payload_option;
-
-    respond(sock, session, &seqn, 200, "OK", req->sequenceNumber, {});
+    const auto port_value = std::format("server_port={}", port);
+    const auto connect_data = std::to_string(session.control_connect_data);
+    const auto connection = type == "control"sv
+      ? response_header {"X-SS-Connect-Data", connect_data.c_str()}
+      : response_header {"X-SS-Ping-Payload", session.av_ping_payload.c_str()};
+    respond(sock, session, 200, "OK", req.sequence, {}, {
+      {"Session", "DEADBEEFCAFE;timeout = 90"},
+      {"Transport", port_value.c_str()},
+      connection,
+    });
   }
 
-  void cmd_announce(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-    OPTION_ITEM option {};
-
-    // I know these string literals will not be modified
-    option.option = const_cast<char *>("CSeq");
-
-    auto seqn_str = std::to_string(req->sequenceNumber);
-    option.content = const_cast<char *>(seqn_str.c_str());
-
+  void cmd_announce(rtsp_server_t *server, connection_t &sock, launch_session_t &session, const request_t &req) {
+#ifdef BEAM_RUST_HOST
+    switch (server->begin_announce(session.id)) {
+      case beam::rtsp::announce_result::already_started:
+        respond(sock, session, 200, "OK", req.sequence);
+        return;
+      case beam::rtsp::announce_result::unavailable:
+        respond(sock, session, 454, "Session Not Found", req.sequence);
+        return;
+      case beam::rtsp::announce_result::start:
+        break;
+    }
+    bool started = false;
+    const auto finish = util::fail_guard([&] { server->finish_announce(session.id, started); });
+#endif
     if (!nvhttp::beam_launch_allowed(session)) {
-      respond(sock, session, &option, 403, "FORBIDDEN", req->sequenceNumber, {});
+      respond(sock, session, 403, "FORBIDDEN", req.sequence);
       return;
     }
 
-    std::string_view payload {req->payload, (size_t) req->payloadLength};
+    const auto payload = req.payload;
 
+#ifndef BEAM_RUST_HOST
     std::vector<std::string_view> lines;
 
     auto whitespace = [](char ch) {
@@ -988,14 +1270,11 @@ namespace rtsp_stream {
       if (type == "s="sv) {
         client = line.substr(2);
       } else if (type == "a=") {
-        auto pos = line.find(':');
-
-        auto name = line.substr(2, pos - 2);
+        const auto pos = line.find(':', 2);
+        if (pos == std::string_view::npos || pos == 2 || pos + 1 == line.size()) continue;
+        const auto name = line.substr(2, pos - 2);
         auto val = line.substr(pos + 1);
-
-        if (val[val.size() - 1] == ' ') {
-          val = val.substr(0, val.size() - 1);
-        }
+        if (val.back() == ' ') val.remove_suffix(1);
         args.emplace(name, val);
       }
     }
@@ -1015,12 +1294,47 @@ namespace rtsp_stream {
     args.try_emplace("x-ss-general.encryptionEnabled"sv, "0"sv);
     args.try_emplace("x-ss-video[0].chromaSamplingType"sv, "0"sv);
     args.try_emplace("x-ss-video[0].intraRefresh"sv, "0"sv);
+#endif
 
     stream::config_t config;
 
     std::int64_t configuredBitrateKbps;
     config.audio.flags[audio::config_t::HOST_AUDIO] = session.host_audio;
     try {
+#ifdef BEAM_RUST_HOST
+      beam::rtsp::announce_settings settings;
+      if (!beam::rtsp::beam_rtsp_announce(payload.data(), payload.size(), &settings)) {
+        respond(sock, session, 400, "BAD REQUEST", req.sequence);
+        return;
+      }
+      config.audio.channels = settings.channels;
+      config.audio.mask = settings.channel_mask;
+      config.audio.packetDuration = settings.audio_packet_duration;
+      config.audio.flags[audio::config_t::HIGH_QUALITY] = settings.audio_quality;
+      config.controlProtocolType = settings.control_protocol;
+      config.packetsize = settings.packet_size;
+      config.minRequiredFecPackets = settings.min_fec_packets;
+      config.mlFeatureFlags = settings.moonlight_flags;
+      config.audioQosType = settings.audio_qos;
+      config.videoQosType = settings.video_qos;
+      config.encryptionFlagsEnabled = settings.encryption;
+      if (settings.legacy_flags & 0x20) {
+        config.encryptionFlagsEnabled |= SS_ENC_AUDIO;
+      }
+      config.monitor.height = settings.height;
+      config.monitor.width = settings.width;
+      config.monitor.framerate = settings.fps;
+      config.monitor.bitrate = settings.bitrate;
+      config.monitor.slicesPerFrame = settings.slices;
+      config.monitor.numRefFrames = settings.reference_frames;
+      config.monitor.encoderCscMode = settings.colorspace;
+      config.monitor.videoFormat = settings.video_format;
+      config.monitor.dynamicRange = settings.dynamic_range;
+      config.monitor.chromaSamplingType = settings.chroma;
+      config.monitor.enableIntraRefresh = settings.intra_refresh;
+      configuredBitrateKbps = settings.configured_bitrate;
+      BOOST_LOG(debug) << "Beam Rust RTSP session settings active"sv;
+#else
       config.audio.channels = util::from_view(args.at("x-nv-audio.surround.numChannels"sv));
       config.audio.mask = util::from_view(args.at("x-nv-audio.surround.channelMask"sv));
       config.audio.packetDuration = util::from_view(args.at("x-nv-aqos.packetDuration"sv));
@@ -1052,7 +1366,10 @@ namespace rtsp_stream {
       config.monitor.dynamicRange = util::from_view(args.at("x-nv-video[0].dynamicRangeMode"sv));
       config.monitor.chromaSamplingType = util::from_view(args.at("x-ss-video[0].chromaSamplingType"sv));
       config.monitor.enableIntraRefresh = util::from_view(args.at("x-ss-video[0].intraRefresh"sv));
+      configuredBitrateKbps = util::from_view(args.at("x-ml-video.configuredBitrateKbps"sv));
+#endif
 
+#ifndef BEAM_RUST_HOST
       if (config::video.limit_framerate) {
         config.monitor.encodingFramerate = session.fps;
       } else {
@@ -1068,11 +1385,6 @@ namespace rtsp_stream {
       if (config.monitor.framerate > 4000) {
         config.monitor.framerate = std::round((float)config.monitor.framerate / 1000);
       }
-
-      config.monitor.input_only = session.input_only;
-      config.monitor.beam_target = session.beam_target;
-
-      configuredBitrateKbps = util::from_view(args.at("x-ml-video.configuredBitrateKbps"sv));
 
       if (!configuredBitrateKbps) {
         configuredBitrateKbps = config.monitor.bitrate;
@@ -1095,23 +1407,35 @@ namespace rtsp_stream {
         BOOST_LOG(info) << "Warp factor [" << warp_factor << "] engaged";
       }
 
+#endif
     } catch (std::out_of_range &) {
-      respond(sock, session, &option, 400, "BAD REQUEST", req->sequenceNumber, {});
+      respond(sock, session, 400, "BAD REQUEST", req.sequence);
       return;
     }
+
+    config.monitor.input_only = session.input_only;
+    config.monitor.beam_target = session.beam_target;
 
     // When using stereo audio, the audio quality is (strangely) indicated by whether the Host field
     // in the RTSP message matches a local interface's IP address. Fortunately, Moonlight always sends
     // 0.0.0.0 when it wants low quality, so it is easy to check without enumerating interfaces.
     if (config.audio.channels == 2) {
-      for (auto option = req->options; option != nullptr; option = option->next) {
-        if ("Host"sv == option->option) {
-          std::string_view content {option->content};
-          BOOST_LOG(debug) << "Found Host: "sv << content;
-          config.audio.flags[audio::config_t::HIGH_QUALITY] = (content.find("0.0.0.0"sv) == std::string::npos);
-        }
+      if (!req.host.empty()) {
+        BOOST_LOG(debug) << "Found Host: "sv << req.host;
+        config.audio.flags[audio::config_t::HIGH_QUALITY] = (req.host.find("0.0.0.0"sv) == std::string::npos);
       }
     } else if (session.surround_params.length() > 3) {
+#ifdef BEAM_RUST_HOST
+      beam::rtsp::audio_layout layout {};
+      const auto valid = beam::rtsp::beam_rtsp_surround_layout(config.audio.channels,
+        session.surround_params.data(), session.surround_params.size(), &layout);
+      if (valid) {
+        config.audio.customStreamParams.channelCount = layout.channels;
+        config.audio.customStreamParams.streams = layout.streams;
+        config.audio.customStreamParams.coupledStreams = layout.coupled;
+        std::copy_n(layout.mapping, layout.channels, config.audio.customStreamParams.mapping);
+      }
+#else
       // Channels
       std::uint8_t c = session.surround_params[0] - '0';
       // Streams
@@ -1132,12 +1456,52 @@ namespace rtsp_stream {
           }
         }
       }
+#endif
       config.audio.flags[audio::config_t::CUSTOM_SURROUND_PARAMS] = valid;
     }
 
     config.audio.input_only = session.input_only;
+#ifdef BEAM_RUST_HOST
+    int software_fps_cap = 0;
+    if (config::video.beam_auto_tune && config::video.limit_framerate && config::video.minimum_fps_target == 0.0 &&
+        !session.input_only && video::encoder_capabilities().backend == beam::encoder_capabilities::backend_e::software) {
+      software_fps_cap = beam_auto_tune_software_fps(config.monitor.width, config.monitor.height);
+    }
+    const auto encoder = video::encoder_capabilities().backend;
+    const auto recovery_ceiling = !session.beam_auxiliary &&
+      (encoder == beam::encoder_capabilities::backend_e::quicksync ||
+      encoder == beam::encoder_capabilities::backend_e::nvenc) ? session.beam_recovery_kbps : 0;
+    const beam::rtsp::rate_request rate_request {
+      config.monitor.framerate, session.fps, config.monitor.bitrate, static_cast<int>(configuredBitrateKbps),
+      config::video.max_bitrate, config::stream.fec_percentage, config.audio.channels, software_fps_cap, recovery_ceiling,
+      config::video.limit_framerate, config.audio.flags[audio::config_t::HIGH_QUALITY],
+    };
+    beam::rtsp::stream_rate rate {};
+    if (!beam::rtsp::beam_rtsp_rate(&rate_request, &rate)) {
+      respond(sock, session, 400, "Invalid stream rate", req.sequence);
+      return;
+    }
+    if (software_fps_cap && (config.monitor.framerate > rate.fps ||
+        session.fps > rate.encoder_fps_milli)) {
+      BOOST_LOG(info) << "Beam: automatic CPU encoder limit "sv << software_fps_cap << " FPS"sv;
+    }
+    BOOST_LOG(info) << "Client Requested bitrate is [" << rate.requested_kbps << "kbps]";
+    BOOST_LOG(info) << "Host Streaming bitrate is [" << rate.budget_kbps << "kbps]";
+    if (rate.warp_factor >= 2) {
+      BOOST_LOG(info) << "Warp factor [" << rate.warp_factor << "] engaged";
+    }
+    BOOST_LOG(debug) << "Final adjusted video encoding bitrate is "sv << rate.encoder_kbps << " Kbps"sv;
+    config.monitor.framerate = rate.fps;
+    config.monitor.encodingFramerate = rate.encoder_fps_milli;
+    config.monitor.bitrate = rate.encoder_kbps;
+    const std::int64_t beamConfiguredBitrateKbps = rate.budget_kbps;
+    const auto beamRecoveryCeilingKbps = rate.ceiling_kbps;
+    const auto audioBitrateAdjustment = rate.audio_kbps;
+#else
     // Preserve the user's total budget before the original FEC/audio adjustment.
     const auto beamConfiguredBitrateKbps = configuredBitrateKbps;
+    const auto beamRecoveryCeilingKbps = beamConfiguredBitrateKbps;
+    const auto audioBitrateAdjustment = (config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * config.audio.channels;
 
     // If the client sent a configured bitrate, we will choose the actual bitrate ourselves
     // by using FEC percentage and audio quality settings. If the calculated bitrate ends up
@@ -1154,7 +1518,6 @@ namespace rtsp_stream {
 
       // Adjust the bitrate to account for audio traffic bandwidth usage (capped at 20% reduction).
       // The bitrate per channel is 256 Kbps for high quality mode and 96 Kbps for normal quality.
-      auto audioBitrateAdjustment = (config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * config.audio.channels;
       configuredBitrateKbps -= std::min((std::int64_t) audioBitrateAdjustment, configuredBitrateKbps / 5);
 
       // Reduce it by another 500Kbps to account for A/V packet overhead and control data
@@ -1165,65 +1528,77 @@ namespace rtsp_stream {
       config.monitor.bitrate = configuredBitrateKbps;
     }
 
+#endif
+
     if (beamConfiguredBitrateKbps > 0 && !config.monitor.input_only) {
       config.monitor.beam_network = std::make_shared<beam::network::state_t>(
-        int(std::min<int64_t>(beamConfiguredBitrateKbps, 1000000)), config.monitor.framerate,
+        int(std::min<int64_t>(beamRecoveryCeilingKbps, 1000000)), config.monitor.framerate,
         config::stream.fec_percentage,
-        (config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * config.audio.channels,
-        crypto::rand_alphabet(32, "0123456789abcdef"), config::stream.network_encoder_guard, config::stream.network_quality_guard);
+        audioBitrateAdjustment,
+        crypto::rand_alphabet(32, "0123456789abcdef"), config::stream.network_encoder_guard, config::stream.network_quality_guard,
+        int(std::min<int64_t>(beamConfiguredBitrateKbps, 1000000)));
     }
 
     if (config.monitor.videoFormat == 1 && video::active_hevc_mode == 1) {
       BOOST_LOG(warning) << "HEVC is disabled, yet the client requested HEVC"sv;
 
-      respond(sock, session, &option, 400, "BAD REQUEST", req->sequenceNumber, {});
+      respond(sock, session, 400, "BAD REQUEST", req.sequence);
       return;
     }
 
     if (config.monitor.videoFormat == 2 && video::active_av1_mode == 1) {
       BOOST_LOG(warning) << "AV1 is disabled, yet the client requested AV1"sv;
 
-      respond(sock, session, &option, 400, "BAD REQUEST", req->sequenceNumber, {});
+      respond(sock, session, 400, "BAD REQUEST", req.sequence);
       return;
     }
 
     // Check that any required encryption is enabled
-    auto encryption_mode = net::encryption_mode_for_address(sock.remote_endpoint().address());
+    auto encryption_mode = net::encryption_mode_for_address(remote_address(sock));
     if (encryption_mode == config::ENCRYPTION_MODE_MANDATORY &&
         (config.encryptionFlagsEnabled & (SS_ENC_VIDEO | SS_ENC_AUDIO)) != (SS_ENC_VIDEO | SS_ENC_AUDIO)) {
       BOOST_LOG(error) << "Rejecting client that cannot comply with mandatory encryption requirement"sv;
 
-      respond(sock, session, &option, 403, "Forbidden", req->sequenceNumber, {});
+      respond(sock, session, 403, "Forbidden", req.sequence);
       return;
     }
 
     auto stream_session = stream::session::alloc(config, session);
-    server->insert(stream_session);
-
-    if (stream::session::start(*stream_session, sock.remote_endpoint().address().to_string())) {
-      BOOST_LOG(error) << "Failed to start a streaming session"sv;
-
-      server->remove(stream_session);
-      respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
+    if (!stream_session) {
+      respond(sock, session, 400, "Invalid stream encryption parameters", req.sequence);
       return;
     }
+    if (stream::session::start(*stream_session, remote_address(sock), local_address(sock))) {
+      BOOST_LOG(error) << "Failed to start a streaming session"sv;
 
-    respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
+#ifdef BEAM_RUST_HOST
+      // Media startup failed terminally. Release this launch for a fresh
+      // attempt after the cause is fixed. The RTSP request owns its snapshot.
+      server->session_clear(session.id);
+#endif
+      respond(sock, session, 500, "Internal Server Error", req.sequence);
+      return;
+    }
+    server->insert(stream_session);
+    // Registration and account edits can race while media is starting. If the
+    // edit already finished, it could not see this session in the registry.
+    if (!nvhttp::beam_launch_is_current(session)) {
+      stream::session::stop(*stream_session);
+      respond(sock, session, 403, "FORBIDDEN", req.sequence);
+      return;
+    }
+#ifdef BEAM_RUST_HOST
+    started = true;
+#endif
+
+    respond(sock, session, 200, "OK", req.sequence);
   }
 
-  void cmd_play(rtsp_server_t *server, tcp::socket &sock, launch_session_t &session, msg_t &&req) {
-    OPTION_ITEM option {};
-
-    // I know these string literals will not be modified
-    option.option = const_cast<char *>("CSeq");
-
-    auto seqn_str = std::to_string(req->sequenceNumber);
-    option.content = const_cast<char *>(seqn_str.c_str());
-
-    respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
+  void cmd_play(rtsp_server_t *server, connection_t &sock, launch_session_t &session, const request_t &req) {
+    respond(sock, session, 200, "OK", req.sequence);
   }
 
-  void start() {
+  bool start() {
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
 
     server.map("OPTIONS"sv, &cmd_option);
@@ -1237,9 +1612,17 @@ namespace rtsp_stream {
       BOOST_LOG(fatal) << "Couldn't bind RTSP server to port ["sv << net::map_port(rtsp_stream::RTSP_SETUP_PORT) << "], " << ec.message();
       shutdown_event->raise(true);
 
-      return;
+      return false;
     }
 
+#ifdef BEAM_RUST_HOST
+    const auto result = server.run();
+    if (result != 0) {
+      BOOST_LOG(error) << "RTSP listener stopped with error "sv << result;
+      shutdown_event->raise(true);
+      return false;
+    }
+#else
     std::thread rtsp_thread {[&shutdown_event] {
       auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
 
@@ -1263,48 +1646,14 @@ namespace rtsp_stream {
     // Stop the server and join the server thread
     server.stop();
     rtsp_thread.join();
+#endif
+    return true;
   }
 
-  void print_msg(PRTSP_MESSAGE msg) {
-    std::string_view type = msg->type == TYPE_RESPONSE ? "RESPONSE"sv : "REQUEST"sv;
-
-    std::string_view payload {msg->payload, (size_t) msg->payloadLength};
-    std::string_view protocol {msg->protocol};
-    auto seqnm = msg->sequenceNumber;
-    std::string_view messageBuffer {msg->messageBuffer};
-
-    BOOST_LOG(debug) << "type ["sv << type << ']';
-    BOOST_LOG(debug) << "sequence number ["sv << seqnm << ']';
-    BOOST_LOG(debug) << "protocol :: "sv << protocol;
-    BOOST_LOG(debug) << "payload :: "sv << payload;
-
-    if (msg->type == TYPE_RESPONSE) {
-      auto &resp = msg->message.response;
-
-      auto statuscode = resp.statusCode;
-      std::string_view status {resp.statusString};
-
-      BOOST_LOG(debug) << "statuscode :: "sv << statuscode;
-      BOOST_LOG(debug) << "status :: "sv << status;
-    } else {
-      auto &req = msg->message.request;
-
-      std::string_view command {req.command};
-      std::string_view target {req.target};
-
-      BOOST_LOG(debug) << "command :: "sv << command;
-      BOOST_LOG(debug) << "target :: "sv << target;
-    }
-
-    for (auto option = msg->options; option != nullptr; option = option->next) {
-      std::string_view content {option->content};
-      std::string_view name {option->option};
-
-      BOOST_LOG(debug) << name << " :: "sv << content;
-    }
-
-    BOOST_LOG(debug) << "---Begin MessageBuffer---"sv << std::endl
-                     << messageBuffer << std::endl
-                     << "---End MessageBuffer---"sv << std::endl;
+#ifdef BEAM_RUST_HOST
+  void request_stop() {
+    server.stop();
   }
+#endif
+
 }  // namespace rtsp_stream

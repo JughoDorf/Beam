@@ -143,45 +143,6 @@ get_error_string(LONG error_code) {
 }
 
 bool
-query_display_config(std::vector<DISPLAYCONFIG_PATH_INFO>& paths, std::vector<DISPLAYCONFIG_MODE_INFO>& modes, bool active_only) {
-	LONG result = ERROR_SUCCESS;
-
-	// When we want to enable/disable displays, we need to get all paths as they will not be active.
-	// This will require some additional filtering of duplicate and otherwise useless paths.
-	UINT32 flags = active_only ? QDC_ONLY_ACTIVE_PATHS : QDC_ALL_PATHS;
-	flags |= QDC_VIRTUAL_MODE_AWARE;  // supported from W10 onwards
-
-	do {
-		UINT32 path_count { 0 };
-		UINT32 mode_count { 0 };
-
-		result = GetDisplayConfigBufferSizes(flags, &path_count, &mode_count);
-		if (result != ERROR_SUCCESS) {
-			BOOST_LOG(error) << get_error_string(result) << " failed to get display paths and modes!";
-			return false;
-		}
-
-		paths.resize(path_count);
-		modes.resize(mode_count);
-		result = QueryDisplayConfig(flags, &path_count, paths.data(), &mode_count, modes.data(), nullptr);
-
-		// The function may have returned fewer paths/modes than estimated
-		paths.resize(path_count);
-		modes.resize(mode_count);
-
-		// It's possible that between the call to GetDisplayConfigBufferSizes and QueryDisplayConfig
-		// that the display state changed, so loop on the case of ERROR_INSUFFICIENT_BUFFER.
-	} while (result == ERROR_INSUFFICIENT_BUFFER);
-
-	if (result != ERROR_SUCCESS) {
-		BOOST_LOG(error) << get_error_string(result) << " failed to query display paths and modes!";
-		return false;
-	}
-
-	return true;
-}
-
-bool
 is_user_session_locked() {
 	LPWSTR buffer { nullptr };
 	const auto cleanup_guard {
@@ -210,28 +171,4 @@ is_user_session_locked() {
 	}
 
 	return false;
-}
-
-bool
-test_no_access_to_ccd_api() {
-	std::vector<DISPLAYCONFIG_PATH_INFO> paths;
-	std::vector<DISPLAYCONFIG_MODE_INFO> modes;
-	if (!query_display_config(paths, modes, true)) {
-		BOOST_LOG(debug) << "test_no_access_to_ccd_api failed in query_display_config.";
-		return true;
-	}
-
-	// Here we are supplying the retrieved display data back to SetDisplayConfig (with VALIDATE flag only, so that we make no actual changes).
-	// Unless something is really broken on Windows, this call should never fail under normal circumstances - the configuration is 100% correct, since it was
-	// provided by Windows.
-	const UINT32 flags { SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_VIRTUAL_MODE_AWARE };
-	const LONG result { SetDisplayConfig(paths.size(), paths.data(), modes.size(), modes.data(), flags) };
-
-	BOOST_LOG(debug) << "test_no_access_to_ccd_api result: " << get_error_string(result);
-	return result == ERROR_ACCESS_DENIED;
-}
-
-bool
-is_changing_settings_going_to_fail() {
-	return is_user_session_locked() || test_no_access_to_ccd_api();
 }

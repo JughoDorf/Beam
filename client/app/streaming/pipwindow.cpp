@@ -13,7 +13,7 @@
 #include <SDL_syswm.h>
 
 namespace {
-constexpr LONG Magic = 0x42505033; // BPP3. Layout is versioned, local to this build.
+constexpr LONG Magic = 0x42505034; // BPP4. Layout is versioned, local to this build.
 constexpr wchar_t PaneClass[] = L"BeamIndependentPipPane1";
 struct alignas(8) Mailbox {
     LONG magic;
@@ -21,7 +21,7 @@ struct alignas(8) Mailbox {
     uint64_t main, pane;
     alignas(8) volatile LONG64 child;
     volatile LONG ready, stopped, detached, screen;
-    volatile LONG swap, focus, detachRequest, detachCommand, closeRequest;
+    volatile LONG swap, focus, detachCommand, detachAtPoint, detachX, detachY;
     volatile LONG commandApp, commandSerial, ackSerial, ackSuccess;
     volatile LONG moveX, moveY, moveSerial;
     volatile LONG visible, alpha;
@@ -49,13 +49,12 @@ struct BeamPipWindow::Impl {
     int alpha = 184;
     DWORD deadline = 0, started = GetTickCount();
     LONG lastMove = 0, lastCommand = 0;
-    bool paintedReady = false;
     HTHUMBNAIL thumbnail = nullptr;
     RECT thumbnailRect{};
     bool thumbnailVisible = false;
-    int caption = 28, border = 2, grip = 16, dpi = 96, margin = 16, radius = 12;
+    int minimumWidth = 180, grip = 16, dpi = 96, margin = 16, radius = 12;
     int gesture = 0;
-    bool hovered = false, snapping = false;
+    bool snapping = false;
     DWORD snapStarted = 0;
     int regionW = 0, regionH = 0;
     POINT origin{}, down{};
@@ -63,7 +62,7 @@ struct BeamPipWindow::Impl {
     BeamPipGeometry::Corner resizeCorner = BeamPipGeometry::Corner::BottomRight;
     BeamPipGeometry::Box gestureBox{}, snapFrom{};
     BeamPipGeometry::Box box{};
-    HFONT font = nullptr;
+    std::optional<SDL_Point> drop;
     HWINEVENTHOOK hook = nullptr;
 
     ~Impl()
@@ -71,15 +70,15 @@ struct BeamPipWindow::Impl {
         if (hook) UnhookWinEvent(hook);
         if (owner) { auto& list = followers(); list.erase(std::remove(list.begin(), list.end(), this), list.end()); }
         if (thumbnail) DwmUnregisterThumbnail(thumbnail);
-        if (owner && shared && !detached) InterlockedExchange(&shared->stopped, 1);
+        const bool ownsPreview = owner && shared && !detached && !read(shared->detachCommand);
+        if (ownsPreview) InterlockedExchange(&shared->stopped, 1);
         // The job contains only the helper we launched, never other Beam windows.
         if (job) CloseHandle(job);
-        if (owner && !detached && process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT)
+        if (ownsPreview && process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT)
             TerminateProcess(process, 0); // Fallback if a containing job prevented assignment.
         if (process) CloseHandle(process);
         if (ownerProcess) CloseHandle(ownerProcess);
         if (owner && IsWindow(pane)) DestroyWindow(pane);
-        if (font) DeleteObject(font);
         if (shared) UnmapViewOfFile(shared);
         if (mapping) CloseHandle(mapping);
     }
@@ -92,9 +91,14 @@ struct BeamPipWindow::Impl {
     {
         if (IsIconic(main)) return; // Preserve the preview bounds while minimized.
         RECT area{}; GetClientRect(main, &area);
-        box = BeamPipGeometry::fit(box, area.right, area.bottom, caption);
+        const auto previous = box;
+        box = BeamPipGeometry::fit(box, area.right, area.bottom, minimumWidth);
+        if (gesture == 3) {
+            box.x = previous.x;
+            box.y = previous.y;
+        }
         if (!gesture) {
-            const auto target = BeamPipGeometry::dock(box, dockCorner, area.right, area.bottom, caption, margin);
+            const auto target = BeamPipGeometry::dock(box, dockCorner, area.right, area.bottom, minimumWidth, margin);
             if (snapping) {
                 const DWORD elapsed = GetTickCount()-snapStarted;
                 if (elapsed >= 160) { snapping = false; box = target; }
@@ -102,7 +106,7 @@ struct BeamPipWindow::Impl {
                     const double t = elapsed/160.0, eased = 1.0-(1.0-t)*(1.0-t)*(1.0-t);
                     box.x = snapFrom.x+static_cast<int>((target.x-snapFrom.x)*eased);
                     box.y = snapFrom.y+static_cast<int>((target.y-snapFrom.y)*eased);
-                    box = BeamPipGeometry::fit(box, area.right, area.bottom, caption);
+                    box = BeamPipGeometry::fit(box, area.right, area.bottom, minimumWidth);
                 }
             } else box = target;
         }
@@ -118,17 +122,9 @@ struct BeamPipWindow::Impl {
             InvalidateRect(pane, nullptr, FALSE);
         }
         if (thumbnail) {
-            RECT destination{border, border, box.w-border, std::max(border+1, box.h-caption)};
-            SIZE source{};
-            if (SUCCEEDED(DwmQueryThumbnailSourceSize(thumbnail, &source)) && source.cx > 0 && source.cy > 0) {
-                // Scale only the compositor destination, never the decoder surface.
-                const int availableW = destination.right-destination.left;
-                const int availableH = destination.bottom-destination.top;
-                const int width = std::min<int>(availableW, availableH*source.cx/source.cy);
-                const int height = std::min<int>(availableH, availableW*source.cy/source.cx);
-                destination.left += (availableW-width)/2; destination.right = destination.left+width;
-                destination.top += (availableH-height)/2; destination.bottom = destination.top+height;
-            }
+            // The helper is fixed at 960x540. Scale its 16:9 compositor
+            // output to the entire preview without resizing the decoder.
+            const RECT destination{0, 0, box.w, box.h};
             if (!EqualRect(&destination, &thumbnailRect)) {
                 DWM_THUMBNAIL_PROPERTIES props{};
                 props.dwFlags = DWM_TNP_RECTDESTINATION;
@@ -141,21 +137,10 @@ struct BeamPipWindow::Impl {
     void updateDpi()
     {
         dpi = GetDpiForWindow(main);
-        caption = 28*dpi/96; border = std::max(1, 2*dpi/96); grip = 16*dpi/96;
+        minimumWidth = 180*dpi/96; grip = 16*dpi/96;
         margin = 16*dpi/96; radius = 12*dpi/96;
         regionW = regionH = 0;
-        if (font) DeleteObject(font);
-        font = CreateFontW(-13*dpi/96, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
     }
-    int buttonAt(int x, int y) const
-    {
-        if (!captionButtons() || y < box.h-caption || y >= box.h || x >= box.w-grip) return 0;
-        if (x >= box.w-grip-caption) return 2; // Close.
-        if (x >= box.w-grip-caption*2) return 1; // Detach.
-        return 0;
-    }
-    bool captionButtons() const { return hovered && box.w >= caption*2+grip*2+40*dpi/96; }
     void finishGesture(bool chooseCorner)
     {
         if (!gesture) return;
@@ -184,8 +169,22 @@ struct BeamPipWindow::Impl {
                      SWP_NOACTIVATE | SWP_FRAMECHANGED);
         SDL_SetWindowBordered(sdl, SDL_TRUE);
         SDL_SetWindowResizable(sdl, SDL_TRUE);
-        SDL_SetWindowSize(sdl, 900, 600);
-        SDL_SetWindowPosition(sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        const POINT target{read(shared->detachX), read(shared->detachY)};
+        MONITORINFO monitor{sizeof(monitor)};
+        if (read(shared->detachAtPoint) &&
+            GetMonitorInfoW(MonitorFromPoint(target, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const RECT work = monitor.rcWork;
+            SDL_SetWindowSize(sdl, std::clamp<int>(work.right-work.left-32, 1, 900),
+                             std::clamp<int>(work.bottom-work.top-64, 1, 600));
+            RECT frame{}; GetWindowRect(child, &frame);
+            const LONG width = frame.right-frame.left, height = frame.bottom-frame.top;
+            SDL_SetWindowPosition(sdl,
+                std::clamp(target.x-width/2, work.left, std::max(work.left, work.right-width)),
+                std::clamp(target.y, work.top, std::max(work.top, work.bottom-height)));
+        } else {
+            SDL_SetWindowSize(sdl, 900, 600);
+            SDL_SetWindowPosition(sdl, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        }
         SDL_ShowWindow(sdl);
         // SDL considers the source already shown, while its saved native style
         // came from hidden startup. Restore visibility and normal taskbar ownership.
@@ -221,55 +220,15 @@ struct BeamPipWindow::Impl {
         switch (msg) {
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: {
-            PAINTSTRUCT paint{}; HDC dc = BeginPaint(hwnd, &paint);
-            RECT r{}; GetClientRect(hwnd, &r);
-            HBRUSH brush = CreateSolidBrush(RGB(23, 27, 35)); FillRect(dc, &r, brush); DeleteObject(brush);
-            SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(233, 240, 252));
-            HGDIOBJ oldFont = SelectObject(dc, self->font);
-            const int cy = r.bottom-self->caption/2, unit = std::max(1, self->dpi/96);
-            HPEN pen = CreatePen(PS_SOLID, std::max(1, 2*self->dpi/96), RGB(210, 225, 245));
-            HGDIOBJ oldPen = SelectObject(dc, pen), oldBrush = SelectObject(dc, GetStockObject(NULL_BRUSH));
-            const int iconX = self->grip;
-            Rectangle(dc, iconX, cy-5*unit, iconX+12*unit, cy+3*unit);
-            MoveToEx(dc, iconX+6*unit, cy+3*unit, nullptr); LineTo(dc, iconX+6*unit, cy+6*unit);
-            MoveToEx(dc, iconX+3*unit, cy+6*unit, nullptr); LineTo(dc, iconX+9*unit, cy+6*unit);
-            RECT text{iconX+18*unit, r.bottom-self->caption,
-                      std::max(iconX+18*unit, self->box.w-self->grip-(self->captionButtons() ? self->caption*2 : 0)), r.bottom};
-            DrawTextW(dc, L"BeamPiP", -1, &text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-            if (self->captionButtons()) {
-                int c = r.right-self->grip-self->caption/2, d = self->caption/6;
-                MoveToEx(dc, c-d, cy-d, nullptr); LineTo(dc, c+d, cy+d);
-                MoveToEx(dc, c+d, cy-d, nullptr); LineTo(dc, c-d, cy+d);
-                c -= self->caption;
-                MoveToEx(dc, c-d, cy+d, nullptr); LineTo(dc, c+d, cy-d); LineTo(dc, c-d, cy-d);
-                MoveToEx(dc, c+d, cy-d, nullptr); LineTo(dc, c+d, cy+d);
-                // Small corner strokes advertise all four resize handles.
-                for (int corner = 0; corner < 4; ++corner) {
-                    const auto which = static_cast<BeamPipGeometry::Corner>(corner);
-                    const int x = BeamPipGeometry::left(which) ? 5*unit : r.right-5*unit;
-                    const int y = BeamPipGeometry::top(which) ? 5*unit : r.bottom-5*unit;
-                    const int sx = BeamPipGeometry::left(which) ? 1 : -1;
-                    const int sy = BeamPipGeometry::top(which) ? 1 : -1;
-                    MoveToEx(dc, x, y+5*unit*sy, nullptr); LineTo(dc, x, y); LineTo(dc, x+5*unit*sx, y);
-                }
-            }
-            SelectObject(dc, oldBrush); SelectObject(dc, oldPen); DeleteObject(pen); SelectObject(dc, oldFont);
-            if (!read(self->shared->ready)) {
-                RECT body{8, 8, r.right-8, std::max(9L, r.bottom-self->caption)};
-                DrawTextW(dc, L"Подключение…", -1, &body, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-            EndPaint(hwnd, &paint); return 0;
+            PAINTSTRUCT paint{};
+            HDC dc = BeginPaint(hwnd, &paint);
+            FillRect(dc, &paint.rcPaint, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+            EndPaint(hwnd, &paint);
+            return 0;
         }
         case WM_LBUTTONDOWN: {
             const int x = GET_X_LPARAM(lp), y = GET_Y_LPARAM(lp);
             const int corner = BeamPipGeometry::cornerAt(x, y, self->box.w, self->box.h, self->grip);
-            const int button = corner < 0 ? self->buttonAt(x, y) : 0;
-            if (button == 2) {
-                InterlockedExchange(&self->shared->closeRequest, 1); return 0;
-            }
-            if (button == 1) {
-                InterlockedExchange(&self->shared->detachRequest, 1); return 0;
-            }
             self->snapping = false;
             self->gesture = corner >= 0 ? 2 : 3;
             if (corner >= 0) self->resizeCorner = static_cast<BeamPipGeometry::Corner>(corner);
@@ -280,10 +239,6 @@ struct BeamPipWindow::Impl {
             SetCapture(hwnd); return 0;
         }
         case WM_MOUSEMOVE:
-            if (!self->hovered) {
-                self->hovered = true; InvalidateRect(hwnd, nullptr, FALSE);
-                TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0}; TrackMouseEvent(&tracking);
-            }
             if (self->gesture) {
                 POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ClientToScreen(hwnd, &point);
                 RECT area{}; GetClientRect(self->main, &area);
@@ -294,17 +249,20 @@ struct BeamPipWindow::Impl {
                     self->box.y = self->origin.y + point.y - self->down.y;
                 } else {
                     self->box = BeamPipGeometry::resizeCorner(self->gestureBox, self->resizeCorner,
-                        point.x-self->down.x, point.y-self->down.y, area.right, area.bottom, self->caption);
+                        point.x-self->down.x, point.y-self->down.y, area.right, area.bottom, self->minimumWidth);
                 }
-                self->box = BeamPipGeometry::fit(self->box, area.right, area.bottom, self->caption);
-                self->place(); InvalidateRect(hwnd, nullptr, FALSE);
+                self->place();
             }
             return 0;
-        case WM_MOUSELEAVE:
-            if (!self->gesture) { self->hovered = false; InvalidateRect(hwnd, nullptr, FALSE); }
-            return 0;
         case WM_LBUTTONUP:
-            if (self->gesture == 3 && !self->moved) {
+            if (self->gesture == 3 && self->moved) {
+                POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ClientToScreen(hwnd, &point);
+                POINT local = point; ScreenToClient(self->main, &local);
+                RECT area{}; GetClientRect(self->main, &area);
+                if (BeamPipGeometry::outsideSession(local.x, local.y, area.right, area.bottom, self->margin))
+                    self->drop = SDL_Point{point.x, point.y};
+            } else if (self->gesture == 3) {
                 InterlockedExchange(&self->shared->swap, 1); InterlockedExchange(&self->shared->focus, 1);
             }
             self->finishGesture(self->gesture != 2); return 0;
@@ -313,7 +271,7 @@ struct BeamPipWindow::Impl {
             if (LOWORD(lp) == HTCLIENT) {
                 POINT point{}; GetCursorPos(&point); ScreenToClient(hwnd, &point);
                 const int corner = BeamPipGeometry::cornerAt(point.x, point.y, self->box.w, self->box.h, self->grip);
-                const wchar_t* cursor = corner < 0 ? (self->buttonAt(point.x, point.y) ? IDC_HAND : IDC_SIZEALL)
+                const wchar_t* cursor = corner < 0 ? IDC_SIZEALL
                     : (corner == 0 || corner == 3 ? IDC_SIZENWSE : IDC_SIZENESW);
                 SetCursor(LoadCursorW(nullptr, cursor)); return TRUE;
             }
@@ -446,10 +404,10 @@ BeamPipWindow::Update BeamPipWindow::poll()
         if (!IsWindow(m->main) || (ready() && !IsWindow(m->childWindow())) ||
             (m->process && WaitForSingleObject(m->process, 0) != WAIT_TIMEOUT) ||
             (!ready() && GetTickCount()-m->started > 45000)) { result.ended = true; return result; }
-        if (InterlockedExchange(&m->shared->closeRequest, 0)) close();
         if (m->closing) { result.ended = GetTickCount()-m->deadline < 0x80000000; return result; }
-        if (InterlockedExchange(&m->shared->detachRequest, 0)) detach();
         if (read(m->shared->detachCommand)) return result;
+        result.drop = m->drop;
+        m->drop.reset();
         if (GetDpiForWindow(m->main) != static_cast<UINT>(m->dpi)) {
             m->updateDpi(); InvalidateRect(m->pane, nullptr, FALSE);
         }
@@ -475,7 +433,7 @@ BeamPipWindow::Update BeamPipWindow::poll()
         // Follow main-window movement and visibility without resizing the source.
         m->place();
         // The owned top-level pane follows the main window's Z order automatically.
-        const bool visible = m->requestedVisible && IsWindowVisible(m->main) && !IsIconic(m->main);
+        const bool visible = m->requestedVisible && m->thumbnail && IsWindowVisible(m->main) && !IsIconic(m->main);
         if (!visible && m->gesture) m->finishGesture(m->gesture != 2);
         if ((IsWindowVisible(m->pane) != FALSE) != visible) ShowWindow(m->pane, visible ? SW_SHOWNA : SW_HIDE);
         if (visible) {
@@ -500,7 +458,6 @@ BeamPipWindow::Update BeamPipWindow::poll()
         POINT cursor{}; GetCursorPos(&cursor); ScreenToClient(m->main, &cursor);
         const bool hovered = m->gesture || (visible && cursor.x >= m->box.x && cursor.y >= m->box.y &&
             cursor.x < m->box.x+m->box.w && cursor.y < m->box.y+m->box.h);
-        if (m->hovered != hovered) { m->hovered = hovered; InvalidateRect(m->pane, nullptr, FALSE); }
         const int targetAlpha = hovered ? 255 : 184;
         const int nextAlpha = m->alpha + std::clamp(targetAlpha-m->alpha, -12, 12);
         if (nextAlpha != m->alpha) {
@@ -508,14 +465,13 @@ BeamPipWindow::Update BeamPipWindow::poll()
             InterlockedExchange(&m->shared->alpha, nextAlpha);
             SetLayeredWindowAttributes(m->pane, RGB(1, 2, 3), static_cast<BYTE>(nextAlpha), LWA_ALPHA);
         }
-        if (ready() && !m->paintedReady) { m->paintedReady = true; InvalidateRect(m->pane, nullptr, FALSE); }
         result.ackSerial = read(m->shared->ackSerial); result.ackSuccess = read(m->shared->ackSuccess) != 0;
     } else {
-        if (!IsWindow(m->pane) || !IsWindow(m->child) || read(m->shared->stopped) ||
-            WaitForSingleObject(m->ownerProcess, 0) != WAIT_TIMEOUT) { result.ended = true; return result; }
-        if (read(m->shared->detachCommand)) {
+        if (IsWindow(m->child) && read(m->shared->detachCommand)) {
             m->restoreChild(); result.detached = true; return result;
         }
+        if (!IsWindow(m->pane) || !IsWindow(m->child) || read(m->shared->stopped) ||
+            WaitForSingleObject(m->ownerProcess, 0) != WAIT_TIMEOUT) { result.ended = true; return result; }
         const LONG serial = read(m->shared->commandSerial);
         if (serial != m->lastCommand) {
             m->lastCommand = serial; result.commandSerial = serial; result.commandApp = read(m->shared->commandApp);
@@ -581,9 +537,9 @@ void BeamPipWindow::requestSwap()
 {
     if (m->owner && ready() && !m->closing) InterlockedExchange(&m->shared->swap, 1);
 }
-void BeamPipWindow::detach()
+void BeamPipWindow::detach(std::optional<SDL_Point> drop)
 {
-    if (!m->owner || !ready() || m->closing) return;
+    if (!m->owner || !ready() || m->closing || read(m->shared->detachCommand)) return;
     // Release the compositor's source reference before the helper restores a
     // resizable swapchain. Otherwise ResizeBuffers can wait on the thumbnail.
     if (m->thumbnail) {
@@ -592,14 +548,22 @@ void BeamPipWindow::detach()
     }
     ShowWindow(m->pane, SW_HIDE);
     // Release job ownership before telling the child it can outlive this session.
-    m->releaseJob(); InterlockedExchange(&m->shared->detachCommand, 1);
+    if (drop) {
+        InterlockedExchange(&m->shared->detachX, drop->x);
+        InterlockedExchange(&m->shared->detachY, drop->y);
+        InterlockedExchange(&m->shared->detachAtPoint, 1);
+    }
+    m->releaseJob();
+    InterlockedExchange(&m->shared->detachCommand, 1);
 }
 void BeamPipWindow::setVisible(bool visible)
 {
     if (m->owner && !m->closing) {
         m->requestedVisible = visible;
-        if ((IsWindowVisible(m->pane) != FALSE) != visible) ShowWindow(m->pane, visible ? SW_SHOWNA : SW_HIDE);
-        InterlockedExchange(&m->shared->visible, visible ? 1 : 0);
+        if (!visible) {
+            ShowWindow(m->pane, SW_HIDE);
+            InterlockedExchange(&m->shared->visible, 0);
+        }
     }
 }
 #else
@@ -619,7 +583,7 @@ bool BeamPipWindow::handleEvent(const SDL_Event&) { return false; }
 uint32_t BeamPipWindow::switchScreen(int) { return 0; }
 void BeamPipWindow::acknowledge(uint32_t, bool) {}
 void BeamPipWindow::close() {}
-void BeamPipWindow::detach() {}
+void BeamPipWindow::detach(std::optional<SDL_Point>) {}
 void BeamPipWindow::requestSwap() {}
 void BeamPipWindow::setVisible(bool) {}
 #endif

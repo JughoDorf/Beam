@@ -19,7 +19,8 @@ using namespace std::chrono_literals;
 namespace confighttp {
   constexpr auto PORT_HTTPS = 1;
   constexpr auto SESSION_EXPIRE_DURATION = 24h * 15;
-  void start();
+  /** Runs through shutdown and returns false on listener failure. */
+  bool start();
 }  // namespace confighttp
 
 // mime types map

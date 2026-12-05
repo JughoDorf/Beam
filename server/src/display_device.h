@@ -101,6 +101,15 @@ namespace display_device {
    */
   void revert_configuration();
 
+  /** @brief Cancel retries belonging to the previous display configuration. */
+  void cancel_pending();
+
+  /** @brief Start tracking display changes for a new application. */
+  void begin_app();
+
+  /** @brief Preserve the current display state before the virtual driver changes it. */
+  bool checkpoint_virtual_display();
+
   /** @brief Restore synchronously before removing a temporary virtual display. */
   bool revert_configuration_now();
 

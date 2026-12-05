@@ -7,10 +7,12 @@
 #include "nvenc_intra_refresh.h"
 
 // standard includes
+#include <exception>
 #include <format>
 
 // local includes
 #include "src/config.h"
+#include "src/beam/nvenc_frame_rust.h"
 #include "src/logging.h"
 #include "src/utility.h"
 
@@ -512,62 +514,111 @@ namespace nvenc {
     assert(registered_input_buffer);
     assert(output_bitstream);
 
-    if (!synchronize_input_buffer()) {
-      BOOST_LOG(error) << "NvEnc: failed to synchronize input buffer";
-      return {};
-    }
-
-    NV_ENC_MAP_INPUT_RESOURCE mapped_input_buffer = {min_struct_version(NV_ENC_MAP_INPUT_RESOURCE_VER)};
-    mapped_input_buffer.registeredResource = registered_input_buffer;
-
-    if (nvenc_failed(nvenc->nvEncMapInputResource(encoder, &mapped_input_buffer))) {
-      BOOST_LOG(error) << "NvEnc: NvEncMapInputResource() failed: " << last_nvenc_error_string;
-      return {};
-    }
-    auto unmap_guard = util::fail_guard([&] {
-      if (nvenc_failed(nvenc->nvEncUnmapInputResource(encoder, mapped_input_buffer.mappedResource))) {
-        BOOST_LOG(error) << "NvEnc: NvEncUnmapInputResource() failed: " << last_nvenc_error_string;
-      }
-    });
-
-    NV_ENC_PIC_PARAMS pic_params = {min_struct_version(NV_ENC_PIC_PARAMS_VER, 4, 6)};
-    pic_params.inputWidth = encoder_params.width;
-    pic_params.inputHeight = encoder_params.height;
-    pic_params.encodePicFlags = force_idr ? NV_ENC_PIC_FLAG_FORCEIDR : 0;
-    pic_params.inputTimeStamp = frame_index;
-    pic_params.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
-    pic_params.inputBuffer = mapped_input_buffer.mappedResource;
-    pic_params.bufferFmt = mapped_input_buffer.mappedBufferFmt;
-    pic_params.outputBitstream = output_bitstream;
-    pic_params.completionEvent = async_event_handle;
-
-    if (nvenc_failed(nvenc->nvEncEncodePicture(encoder, &pic_params))) {
-      BOOST_LOG(error) << "NvEnc: NvEncEncodePicture() failed: " << last_nvenc_error_string;
-      return {};
-    }
-
-    NV_ENC_LOCK_BITSTREAM lock_bitstream = {min_struct_version(NV_ENC_LOCK_BITSTREAM_VER, 1, 2)};
-    lock_bitstream.outputBitstream = output_bitstream;
-    lock_bitstream.doNotWait = async_event_handle ? 1 : 0;
-
-    if (async_event_handle && !wait_for_async_event(100)) {
-      BOOST_LOG(error) << "NvEnc: frame " << frame_index << " encode wait timeout";
-      return {};
-    }
-
-    if (nvenc_failed(nvenc->nvEncLockBitstream(encoder, &lock_bitstream))) {
-      BOOST_LOG(error) << "NvEnc: NvEncLockBitstream() failed: " << last_nvenc_error_string;
-      return {};
-    }
-
-    auto data_pointer = (uint8_t *) lock_bitstream.bitstreamBufferPtr;
-    nvenc_encoded_frame encoded_frame {
-      {data_pointer, data_pointer + lock_bitstream.bitstreamSizeInBytes},
-      lock_bitstream.outputTimeStamp,
-      lock_bitstream.pictureType == NV_ENC_PIC_TYPE_IDR,
-      encoder_state.rfi_needs_confirmation,
+    using namespace beam::nvenc_frame;
+    struct FrameCall {
+      nvenc_base &self;
+      nvenc_encoded_frame output;
+      std::exception_ptr error;
+    } call {*this, {}, {}};
+    static const operations ops {
+      [](void *context) noexcept {
+        auto &self = static_cast<FrameCall *>(context)->self;
+        if (self.synchronize_input_buffer()) return true;
+        BOOST_LOG(error) << "NvEnc: failed to synchronize input buffer";
+        return false;
+      },
+      [](void *context, mapped_input *input) noexcept {
+        auto &self = static_cast<FrameCall *>(context)->self;
+        NV_ENC_MAP_INPUT_RESOURCE mapped = {self.min_struct_version(NV_ENC_MAP_INPUT_RESOURCE_VER)};
+        mapped.registeredResource = self.registered_input_buffer;
+        if (self.nvenc_failed(self.nvenc->nvEncMapInputResource(self.encoder, &mapped))) {
+          BOOST_LOG(error) << "NvEnc: NvEncMapInputResource() failed: " << self.last_nvenc_error_string;
+          return false;
+        }
+        *input = {mapped.mappedResource, static_cast<std::uint32_t>(mapped.mappedBufferFmt)};
+        return true;
+      },
+      [](void *context, const mapped_input *input, std::uint64_t index, bool request_idr) noexcept {
+        auto &self = static_cast<FrameCall *>(context)->self;
+        NV_ENC_PIC_PARAMS params = {self.min_struct_version(NV_ENC_PIC_PARAMS_VER, 4, 6)};
+        params.inputWidth = self.encoder_params.width;
+        params.inputHeight = self.encoder_params.height;
+        params.encodePicFlags = request_idr ? NV_ENC_PIC_FLAG_FORCEIDR : 0;
+        params.inputTimeStamp = index;
+        params.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+        params.inputBuffer = input->resource;
+        params.bufferFmt = static_cast<NV_ENC_BUFFER_FORMAT>(input->format);
+        params.outputBitstream = self.output_bitstream;
+        params.completionEvent = self.async_event_handle;
+        if (self.nvenc_failed(self.nvenc->nvEncEncodePicture(self.encoder, &params))) {
+          BOOST_LOG(error) << "NvEnc: NvEncEncodePicture() failed: " << self.last_nvenc_error_string;
+          return false;
+        }
+        return true;
+      },
+      [](void *context, std::uint64_t index) noexcept {
+        auto &self = static_cast<FrameCall *>(context)->self;
+        if (!self.async_event_handle || self.wait_for_async_event(100)) return true;
+        BOOST_LOG(error) << "NvEnc: frame " << index << " encode wait timeout";
+        return false;
+      },
+      [](void *context, bitstream *output) noexcept {
+        auto &self = static_cast<FrameCall *>(context)->self;
+        NV_ENC_LOCK_BITSTREAM locked = {self.min_struct_version(NV_ENC_LOCK_BITSTREAM_VER, 1, 2)};
+        locked.outputBitstream = self.output_bitstream;
+        locked.doNotWait = self.async_event_handle ? 1 : 0;
+        if (self.nvenc_failed(self.nvenc->nvEncLockBitstream(self.encoder, &locked))) {
+          BOOST_LOG(error) << "NvEnc: NvEncLockBitstream() failed: " << self.last_nvenc_error_string;
+          return false;
+        }
+        *output = {locked.outputBitstream, static_cast<const std::uint8_t *>(locked.bitstreamBufferPtr),
+                   locked.bitstreamSizeInBytes, locked.outputTimeStamp, locked.pictureType == NV_ENC_PIC_TYPE_IDR};
+        return true;
+      },
+      [](void *context, const bitstream *output) noexcept {
+        auto &call = *static_cast<FrameCall *>(context);
+        try {
+          call.output.data.assign(output->data, output->data + output->size);
+        } catch (...) {
+          call.error = std::current_exception();
+          return false;
+        }
+        call.output.frame_index = output->index;
+        call.output.idr = output->idr;
+        return true;
+      },
+      [](void *context, void *output) noexcept {
+        auto &self = static_cast<FrameCall *>(context)->self;
+        if (self.nvenc_failed(self.nvenc->nvEncUnlockBitstream(self.encoder, output))) {
+          BOOST_LOG(error) << "NvEnc: NvEncUnlockBitstream() failed: " << self.last_nvenc_error_string;
+        }
+      },
+      [](void *context, void *input) noexcept {
+        auto &self = static_cast<FrameCall *>(context)->self;
+        if (self.nvenc_failed(self.nvenc->nvEncUnmapInputResource(self.encoder, input))) {
+          BOOST_LOG(error) << "NvEnc: NvEncUnmapInputResource() failed: " << self.last_nvenc_error_string;
+        }
+      },
     };
+#ifdef BEAM_RUST_HOST
+    const bool encoded = beam_nvenc_run_frame(&call, &ops, frame_index, force_idr);
+#else
+    const bool encoded = [&] {
+      mapped_input input {};
+      if (!ops.synchronize(&call) || !ops.map(&call, &input) || !input.resource) return false;
+      auto unmap = util::fail_guard([&] { ops.unmap(&call, input.resource); });
+      if (!ops.submit(&call, &input, frame_index, force_idr) || !ops.wait(&call, frame_index)) return false;
+      bitstream output {};
+      if (!ops.lock(&call, &output)) return false;
+      auto unlock = util::fail_guard([&] { ops.unlock(&call, output.buffer); });
+      return output.size && output.data && ops.copy(&call, &output);
+    }();
+#endif
+    if (call.error) std::rethrow_exception(call.error);
+    if (!encoded) return {};
 
+    auto encoded_frame = std::move(call.output);
+    encoded_frame.after_ref_frame_invalidation = encoder_state.rfi_needs_confirmation;
     if (encoder_state.rfi_needs_confirmation) {
       // Invalidation request has been fulfilled, and video network packet will be marked as such
       encoder_state.rfi_needs_confirmation = false;
@@ -577,10 +628,6 @@ namespace nvenc {
 
     if (encoded_frame.idr) {
       BOOST_LOG(debug) << "NvEnc: idr frame " << encoded_frame.frame_index;
-    }
-
-    if (nvenc_failed(nvenc->nvEncUnlockBitstream(encoder, lock_bitstream.outputBitstream))) {
-      BOOST_LOG(error) << "NvEnc: NvEncUnlockBitstream() failed: " << last_nvenc_error_string;
     }
 
     encoder_state.frame_size_logger.collect_and_log(encoded_frame.data.size() / 1000.);

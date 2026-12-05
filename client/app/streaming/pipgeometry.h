@@ -11,15 +11,13 @@ enum class Corner { TopLeft, TopRight, BottomLeft, BottomRight };
 inline bool left(Corner corner) { return corner == Corner::TopLeft || corner == Corner::BottomLeft; }
 inline bool top(Corner corner) { return corner == Corner::TopLeft || corner == Corner::TopRight; }
 
-/** Fit a 16:9 video plus its compact caption, including very small owners. */
-inline Box fit(Box box, int width, int height, int caption)
+/** Fit the 16:9 video within the session's client area. */
+inline Box fit(Box box, int width, int height, int minimumWidth)
 {
     width = std::max(1, width); height = std::max(1, height);
-    caption = std::clamp(caption, 0, height-1);
-    const int maximum = std::max(1, std::min(width, (height-caption)*16/9));
-    const int minimum = std::max(1, 180*caption/28);
-    box.w = std::clamp(box.w, std::min(minimum, maximum), maximum);
-    box.h = std::min(height, std::max(1, box.w*9/16)+caption);
+    const int maximum = std::max(1, std::min(width, height*16/9));
+    box.w = std::clamp(box.w, std::clamp(minimumWidth, 1, maximum), maximum);
+    box.h = std::min(height, std::max(1, box.w*9/16));
     box.x = std::clamp(box.x, 0, width-box.w);
     box.y = std::clamp(box.y, 0, height-box.h);
     return box;
@@ -32,9 +30,9 @@ inline Corner nearest(Box box, int width, int height)
                  : (isLeft ? Corner::BottomLeft : Corner::BottomRight);
 }
 
-inline Box dock(Box box, Corner corner, int width, int height, int caption, int margin)
+inline Box dock(Box box, Corner corner, int width, int height, int minimumWidth, int margin)
 {
-    box = fit(box, width, height, caption);
+    box = fit(box, width, height, minimumWidth);
     const int mx = std::clamp(margin, 0, (std::max(1, width)-box.w)/2);
     const int my = std::clamp(margin, 0, (std::max(1, height)-box.h)/2);
     box.x = left(corner) ? mx : width-box.w-mx;
@@ -43,23 +41,26 @@ inline Box dock(Box box, Corner corner, int width, int height, int caption, int 
 }
 
 /** Resize from a corner while holding the opposite one fixed. */
-inline Box resizeCorner(Box start, Corner corner, int dx, int dy, int width, int height, int caption)
+inline Box resizeCorner(Box start, Corner corner, int dx, int dy, int width, int height, int minimumWidth)
 {
-    start = fit(start, width, height, caption);
+    start = fit(start, width, height, minimumWidth);
     const int availableW = left(corner) ? start.x+start.w : width-start.x;
     const int availableH = top(corner) ? start.y+start.h : height-start.y;
-    const int safeCaption = std::clamp(caption, 0, std::max(0, availableH-1));
-    const int maximum = std::max(1, std::min(availableW, (availableH-safeCaption)*16/9));
+    const int maximum = std::max(1, std::min(availableW, availableH*16/9));
     const int horizontal = left(corner) ? -dx : dx;
     const int vertical = (top(corner) ? -dy : dy)*16/9;
     const int delta = std::abs(horizontal) >= std::abs(vertical) ? horizontal : vertical;
     Box resized = start;
-    const int minimum = std::max(1, 180*safeCaption/28);
-    resized.w = std::clamp(start.w+delta, std::min(minimum, maximum), maximum);
-    resized.h = std::max(1, resized.w*9/16)+safeCaption;
+    resized.w = std::clamp(start.w+delta, std::clamp(minimumWidth, 1, maximum), maximum);
+    resized.h = std::max(1, resized.w*9/16);
     if (left(corner)) resized.x = start.x+start.w-resized.w;
     if (top(corner)) resized.y = start.y+start.h-resized.h;
     return resized;
+}
+
+inline bool outsideSession(int x, int y, int width, int height, int tolerance)
+{
+    return x < -tolerance || y < -tolerance || x >= width+tolerance || y >= height+tolerance;
 }
 
 /** Only two intersecting edge strips form a resize handle; edges alone move. */
@@ -75,7 +76,7 @@ inline int cornerAt(int x, int y, int width, int height, int grip)
 inline Box initial(int width, int height, int scale = 100)
 {
     const int w = std::min(width * 2 / 5, 384 * scale / 100);
-    return dock({0, 0, w, 1}, Corner::TopRight, width, height, 28*scale/100, 16*scale/100);
+    return dock({0, 0, w, 1}, Corner::TopRight, width, height, 180*scale/100, 16*scale/100);
 }
 
 }

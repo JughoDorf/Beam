@@ -13,6 +13,8 @@
 #endif
 
 // standard includes
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <unordered_map>
 
@@ -43,8 +45,11 @@ namespace proc {
   using file_t = util::safe_ptr_v2<FILE, int, fclose>;
 
 #ifdef _WIN32
-  extern VDISPLAY::DRIVER_STATUS vDisplayDriverStatus;
+  struct hdr_task_t;
 #endif
+
+  std::string capture_display_name();
+  void set_capture_display_name(std::string name);
 
   typedef config::prep_cmd_t cmd_t;
 
@@ -104,10 +109,7 @@ namespace proc {
   public:
     KITTY_DEFAULT_CONSTR_MOVE_THROW(proc_t)
 
-    std::string display_name;
     std::string initial_display;
-    std::string mode_changed_display;
-    bool initial_hdr = false;
     bool virtual_display = false;
     bool allow_client_commands = false;
 
@@ -141,16 +143,20 @@ namespace proc {
     void terminate(bool immediate = false, bool needs_refresh = true);
 
   private:
+    static std::uint8_t invoke_app_command(void *context, std::uint8_t step, std::size_t index) noexcept;
     int _app_id = 0;
     std::string _app_name;
 
     boost::process::v1::environment _env;
 
-    std::shared_ptr<rtsp_stream::launch_session_t> _launch_session;
     std::shared_ptr<config::input_t> _saved_input_config;
+#ifdef _WIN32
+    VDISPLAY::monitor_ptr _virtual_monitor;
+    std::shared_ptr<hdr_task_t> _hdr;
+#endif
 
     std::vector<ctx_t> _apps;
-    ctx_t _app;
+    ctx_t _app {};
     std::chrono::steady_clock::time_point _app_launch_time;
 
     // If no command associated with _app_id, yet it's still running
@@ -160,8 +166,7 @@ namespace proc {
     boost::process::v1::group _process_group;
 
     file_t _pipe;
-    std::vector<cmd_t>::const_iterator _app_prep_it;
-    std::vector<cmd_t>::const_iterator _app_prep_begin;
+    std::size_t _prepared_commands = 0;
   };
 
   boost::filesystem::path
@@ -175,7 +180,9 @@ namespace proc {
 
   std::string validate_app_image_path(std::string app_image_path);
   void refresh(const std::string &file_name, bool needs_terminate = true);
+#ifndef BEAM_RUST_HOST
   void migrate_apps(nlohmann::json* fileTree_p, nlohmann::json* inputTree_p);
+#endif
   std::optional<proc::proc_t> parse(const std::string &file_name);
 
   /**

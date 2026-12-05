@@ -13,6 +13,7 @@
 #include <winnt.h>
 
 namespace platf {
+  bool is_running_as_system();
   void print_status(const std::string_view &prefix, HRESULT status);
   HDESK syncThreadDesktop();
 

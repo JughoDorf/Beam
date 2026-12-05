@@ -17,10 +17,10 @@ public:
             QStringLiteral("LocalIP"), QStringLiteral("HttpsPort"), QStringLiteral("ExternalPort"),
             QStringLiteral("ExternalIP"), QStringLiteral("state"), QStringLiteral("PairStatus"),
             QStringLiteral("currentgame"), QStringLiteral("appversion"), QStringLiteral("GfeVersion"),
-            QStringLiteral("gputype"), QStringLiteral("BeamServer"), QStringLiteral("BeamUser"),
+            QStringLiteral("gputype"), QStringLiteral("BeamServer"), QStringLiteral("BeamVersion"), QStringLiteral("BeamUser"),
             QStringLiteral("BeamControl"), QStringLiteral("BeamGamepad"), QStringLiteral("BeamIndependentDisplays"),
             QStringLiteral("BeamPreviewSupported"), QStringLiteral("BeamActiveSessions"),
-            QStringLiteral("BeamDrawingSupported"), QStringLiteral("BeamDrawing"), QStringLiteral("BeamDrawingSeconds")
+            QStringLiteral("BeamDrawingSupported"), QStringLiteral("BeamDrawing"), QStringLiteral("BeamDrawingProtocol")
         };
         m_Values.reserve(fields.size());
         QXmlStreamReader reader(xml);

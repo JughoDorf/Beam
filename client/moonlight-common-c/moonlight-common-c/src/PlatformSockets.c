@@ -1,4 +1,11 @@
 #include "Limelight-internal.h"
+#ifdef BEAM_RUST_MEDIA_RECEIVE
+#include "media_receive.h"
+#endif
+#ifdef BEAM_RUST_LOW_LATENCY
+extern void beam_low_latency_enter(void);
+extern void beam_low_latency_exit(void);
+#endif
 
 #define TEST_PORT_TIMEOUT_SEC 3
 
@@ -18,10 +25,9 @@
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
 #endif
 
+#if defined(LC_WINDOWS_DESKTOP) && !defined(BEAM_RUST_LOW_LATENCY)
 static HMODULE WlanApiLibraryHandle;
 static HANDLE WlanHandle;
-
-#if defined(LC_WINDOWS_DESKTOP)
 DWORD (WINAPI *pfnWlanOpenHandle)(DWORD dwClientVersion, PVOID pReserved, PDWORD pdwNegotiatedVersion, PHANDLE phClientHandle);
 DWORD (WINAPI *pfnWlanCloseHandle)(HANDLE hClientHandle, PVOID pReserved);
 DWORD (WINAPI *pfnWlanEnumInterfaces)(HANDLE hClientHandle, PVOID pReserved, PWLAN_INTERFACE_INFO_LIST *ppInterfaceList);
@@ -289,6 +295,18 @@ static void setSocketQos(SOCKET s, int socketQosType) {
 }
 
 SOCKET bindUdpSocket(int addressFamily, struct sockaddr_storage* localAddr, SOCKADDR_LEN addrLen, int bufferSize, int socketQosType) {
+#ifdef BEAM_RUST_MEDIA_RECEIVE
+    SOCKET s = beam_rust_udp_bind(addressFamily, localAddr, addrLen, bufferSize);
+    if (s == INVALID_SOCKET) {
+        const int err = LastSocketError();
+        Limelog("UDP bind failed: %d\n", err);
+        SetLastSocketError(err);
+    }
+    else if (socketQosType != SOCK_QOS_TYPE_BEST_EFFORT) {
+        setSocketQos(s, socketQosType);
+    }
+    return s;
+#else
     SOCKET s;
     LC_SOCKADDR bindAddr;
     int err;
@@ -404,6 +422,7 @@ SOCKET bindUdpSocket(int addressFamily, struct sockaddr_storage* localAddr, SOCK
     }
 
     return s;
+#endif
 }
 
 int setSocketNonBlocking(SOCKET s, bool enabled) {
@@ -906,7 +925,9 @@ bool isNat64SynthesizedAddress(struct sockaddr_storage* address) {
 
 // Enable platform-specific low latency options (best-effort)
 void enterLowLatencyMode(void) {
-#if defined(LC_WINDOWS_DESKTOP)
+#ifdef BEAM_RUST_LOW_LATENCY
+    beam_low_latency_enter();
+#elif defined(LC_WINDOWS_DESKTOP)
     DWORD negotiatedVersion;
     PWLAN_INTERFACE_INFO_LIST wlanInterfaceList;
     DWORD i;
@@ -980,7 +1001,9 @@ void enterLowLatencyMode(void) {
 }
 
 void exitLowLatencyMode(void) {
-#if defined(LC_WINDOWS_DESKTOP)
+#ifdef BEAM_RUST_LOW_LATENCY
+    beam_low_latency_exit();
+#elif defined(LC_WINDOWS_DESKTOP)
     // Closing our WLAN client handle will undo our optimizations
     if (WlanHandle != NULL) {
         pfnWlanCloseHandle(WlanHandle, NULL);

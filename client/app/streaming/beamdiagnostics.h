@@ -14,7 +14,8 @@ struct VideoWindow {
     double networkDropPercent = 0, pacingDropPercent = 0;
     double decodeMs = 0, queueMs = 0, renderMs = 0, reassemblyMs = 0;
     double hostMeanMs = 0, hostMaxMs = 0;
-    uint32_t targetFps = 0, receivedFrames = 0, decodedFrames = 0, hostLatencyFrames = 0;
+    double receivedVideoMbps = 0;
+    uint32_t targetFps = 0, receivedFrames = 0, decodedFrames = 0, renderedFrames = 0, hostLatencyFrames = 0;
     uint32_t rttMs = 0, rttVarianceMs = 0;
     bool networkAdaptationRequested = false, networkAdaptationActive = false;
     int networkAdaptationSupported = -1, networkBudgetKbps = 0, networkVideoKbps = 0, networkFrameLimitFps = 0;

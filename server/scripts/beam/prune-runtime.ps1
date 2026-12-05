@@ -1,5 +1,5 @@
 # Compact Windows packages without changing streaming binaries or user state.
-param([Parameter(Mandatory=$true)][string]$StageRoot)
+param([Parameter(Mandatory=$true)][string]$StageRoot, [switch]$RustClient)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $sourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -93,9 +93,12 @@ foreach ($component in $components) {
 # Deployed but never loaded on Windows: FFmpeg's demuxer library; libssl (Qt uses Schannel and
 # ships no OpenSSL TLS plugin; libcrypto stays); VC++ runtime parts no binary imports
 # (C++/CX, Concurrency Runtime, C++20 atomic wait, C11 threads, codecvt IDs).
-$unusedDlls = @('avformat-63.dll','libssl-3-x64.dll','vccorlib140.dll','concrt140.dll',
+$unusedDlls = @('avformat-63.dll','vccorlib140.dll','concrt140.dll',
     'msvcp140_atomic_wait.dll','vcruntime140_threads.dll','msvcp140_codecvt_ids.dll')
-if (Test-Path -LiteralPath (Get-StagedPath 'client/tls/qopensslbackend.dll')) {throw 'The OpenSSL TLS plugin would load libssl'}
+if (!$RustClient) {
+    $unusedDlls += 'libssl-3-x64.dll'
+    if (Test-Path -LiteralPath (Get-StagedPath 'client/tls/qopensslbackend.dll')) {throw 'The OpenSSL TLS plugin would load libssl'}
+}
 $binaries = Get-ChildItem -LiteralPath (Get-StagedPath 'client') -File -Recurse | Where-Object {$_.Extension -in '.exe','.dll'}
 foreach ($binary in $binaries | Where-Object {$_.Name -notin $unusedDlls}) {
     foreach ($import in [BeamPackageImports]::Read($binary.FullName)) {
@@ -113,9 +116,12 @@ foreach ($relative in $removeDirectories) {
     if (Test-Path -LiteralPath $path) {Remove-Item -LiteralPath $path -Recurse -Force}
 }
 # qmltypes provide IDE type metadata, not QML runtime definitions (keep qmldir/QML).
-foreach ($file in Get-ChildItem -LiteralPath (Get-StagedPath 'client/qml') -File -Recurse -Filter '*.qmltypes') {
-    $relative=$file.FullName.Substring($stage.Length+1)
-    Remove-Item -LiteralPath (Get-StagedPath $relative) -Force
+$qml = Get-StagedPath 'client/qml'
+if (Test-Path -LiteralPath $qml -PathType Container) {
+    foreach ($file in Get-ChildItem -LiteralPath $qml -File -Recurse -Filter '*.qmltypes') {
+        $relative=$file.FullName.Substring($stage.Length+1)
+        Remove-Item -LiteralPath (Get-StagedPath $relative) -Force
+    }
 }
 foreach ($name in $unusedDlls) {
     $path=Get-StagedPath ('client/'+$name)

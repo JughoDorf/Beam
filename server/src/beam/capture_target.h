@@ -4,15 +4,35 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <cstdint>
 #include <condition_variable>
+#include <exception>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
+
+#ifdef BEAM_RUST_HOST
+extern "C" {
+  void *beam_capture_target_create(const char *, std::size_t);
+  void beam_capture_target_free(void *);
+  std::uint64_t beam_capture_target_read(const void *, bool, void *, void (*)(void *, const char *, std::size_t) noexcept);
+  void beam_capture_target_request(const void *, const char *, std::size_t);
+  std::uint64_t beam_capture_target_revision(const void *);
+  bool beam_capture_target_bind(const void *, std::uint64_t, void *, void (*)(void *) noexcept, void (*)(void *) noexcept);
+  bool beam_capture_target_opened(const void *, std::uint64_t);
+  void beam_capture_target_unbind(const void *);
+
+  void *beam_capture_registry_create();
+  void beam_capture_registry_free(void *);
+  void *beam_capture_registry_acquire(const void *, const char *, std::size_t, void *, void *(*)(void *) noexcept, void (*)(void *) noexcept);
+  void beam_capture_registry_release(const void *, const char *, std::size_t);
+}
+#endif
 
 namespace beam::screens {
   /** A channel is a selector within an authenticated device, never a credential. */
@@ -29,6 +49,57 @@ namespace beam::screens {
   class capture_target_t {
   public:
     struct selection_t { std::string name; std::uint64_t revision; };
+#ifdef BEAM_RUST_HOST
+    explicit capture_target_t(const std::string &name):
+      target_ {beam_capture_target_create(name.data(), name.size()), beam_capture_target_free} {}
+
+    const void *handle() const noexcept { return target_.get(); }
+    selection_t selection() const { return read(false); }
+    std::string requested() const { return read(false).name; }
+    std::string active() const { return read(true).name; }
+    std::uint64_t revision() const { return beam_capture_target_revision(target_.get()); }
+
+    void request(const std::string &name) {
+      beam_capture_target_request(target_.get(), name.data(), name.size());
+    }
+
+    bool bind(const selection_t &selection, std::function<void()> interrupt) {
+      auto *callback = new std::function<void()>(std::move(interrupt));
+      return beam_capture_target_bind(target_.get(), selection.revision, callback, [](void *context) noexcept {
+        const auto &fn = *static_cast<const std::function<void()> *>(context);
+        if (fn) fn();
+      }, [](void *context) noexcept {
+        delete static_cast<std::function<void()> *>(context);
+      });
+    }
+
+    bool opened(const selection_t &selection) {
+      return beam_capture_target_opened(target_.get(), selection.revision);
+    }
+
+    void unbind() { beam_capture_target_unbind(target_.get()); }
+
+  private:
+    selection_t read(bool active) const {
+      struct read_context {
+        std::string name;
+        std::exception_ptr error;
+      } context;
+      const auto revision = beam_capture_target_read(target_.get(), active, &context,
+        [](void *opaque, const char *name, std::size_t size) noexcept {
+          auto &context = *static_cast<read_context *>(opaque);
+          try {
+            if (size) context.name.assign(name, size);
+          } catch (...) {
+            context.error = std::current_exception();
+          }
+        });
+      if (context.error) std::rethrow_exception(context.error);
+      return {std::move(context.name), revision};
+    }
+
+    std::unique_ptr<void, decltype(&beam_capture_target_free)> target_;
+#else
     explicit capture_target_t(std::string name): requested_ {std::move(name)} {}
 
     selection_t selection() const {
@@ -44,6 +115,11 @@ namespace beam::screens {
     std::string active() const {
       std::lock_guard lock {mutex_};
       return active_;
+    }
+
+    std::uint64_t revision() const {
+      std::lock_guard lock {mutex_};
+      return revision_;
     }
 
     void request(std::string name) {
@@ -62,9 +138,11 @@ namespace beam::screens {
       return true;
     }
 
-    void opened(const std::string &name) {
+    bool opened(const selection_t &selection) {
       std::lock_guard lock {mutex_};
-      active_ = name;
+      if (revision_ != selection.revision) return false;
+      active_ = selection.name;
+      return true;
     }
 
     void unbind() {
@@ -78,12 +156,49 @@ namespace beam::screens {
     std::string requested_, active_;
     std::uint64_t revision_ = 0;
     std::function<void()> interrupt_;
+#endif
   };
 
   /** Same-monitor viewers reuse capture. Last-lease teardown finishes before the
    * next capture of that monitor starts, while unrelated monitors remain available. */
   template<class T>
   class capture_registry_t {
+#ifdef BEAM_RUST_HOST
+  public:
+    template<class Factory>
+    std::shared_ptr<T> acquire(const std::string &name, Factory create) {
+      struct open_context {
+        Factory &create;
+        std::exception_ptr error {};
+      } opening {create};
+      using holder_t = std::shared_ptr<T>;
+      // Build the deleter first. A throwing allocation after acquire must
+      // release the reference to the monitor again.
+      auto release = [state = state_, name](T *) noexcept {
+        beam_capture_registry_release(state.get(), name.data(), name.size());
+      };
+      const auto holder = static_cast<holder_t *>(beam_capture_registry_acquire(
+        state_.get(), name.data(), name.size(), &opening,
+        [](void *opaque) noexcept -> void * {
+          auto &opening = *static_cast<open_context *>(opaque);
+          try {
+            auto capture = opening.create();
+            if (capture) return new holder_t {std::move(capture)};
+          } catch (...) {
+            opening.error = std::current_exception();
+          }
+          return nullptr;
+        },
+        [](void *opaque) noexcept { delete static_cast<holder_t *>(opaque); }
+      ));
+      if (opening.error) std::rethrow_exception(opening.error);
+      if (!holder) return {};
+      return {holder->get(), std::move(release)};
+    }
+
+  private:
+    std::shared_ptr<void> state_ {beam_capture_registry_create(), beam_capture_registry_free};
+#else
     struct entry_t {
       std::shared_ptr<T> capture;
       std::size_t leases = 0;
@@ -124,5 +239,6 @@ namespace beam::screens {
 
   private:
     std::shared_ptr<state_t> state_ = std::make_shared<state_t>();
+#endif
   };
 }

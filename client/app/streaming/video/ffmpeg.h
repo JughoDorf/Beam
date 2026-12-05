@@ -4,7 +4,9 @@
 #include <QQueue>
 #include <set>
 
+#ifdef DISPLAY_BITRATE
 #include "../bandwidth.h"
+#endif
 #include "decoder.h"
 #include "ffmpeg-renderers/renderer.h"
 #include "ffmpeg-renderers/pacer/pacer.h"
@@ -113,9 +115,10 @@ private:
     IFFmpegRenderer* m_FrontendRenderer;
     int m_ConsecutiveFailedDecodes;
     Pacer* m_Pacer;
+#ifdef DISPLAY_BITRATE
     BandwidthTracker m_BwTracker;
+#endif
     VIDEO_STATS m_ActiveWndVideoStats;
-    VIDEO_STATS m_LastWndVideoStats;
     VIDEO_STATS m_GlobalVideoStats;
     std::set<IFFmpegRenderer::RendererType> m_FailedRenderers;
 

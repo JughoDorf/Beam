@@ -21,11 +21,22 @@ target_link_libraries(audio-info
         ${PLATFORM_LIBRARIES})
 target_compile_options(audio-info PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 
-add_executable(sunshinesvc sunshinesvc.cpp)
-# Beam: the service helper is tools\beam-service.exe
-set_target_properties(sunshinesvc PROPERTIES CXX_STANDARD 23 OUTPUT_NAME "beam-service")
-target_link_libraries(sunshinesvc
-        ${CMAKE_THREAD_LIBS_INIT}
-        wtsapi32
-        ${PLATFORM_LIBRARIES})
-target_compile_options(sunshinesvc PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+if(BEAM_RUST_HOST_TARGET_DIR)
+    set(service_binary "${BEAM_RUST_HOST_TARGET_DIR}/x86_64-pc-windows-gnu/release/beam-service.exe")
+    add_custom_command(
+            OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/beam-service.exe"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${service_binary}" "${CMAKE_CURRENT_BINARY_DIR}/beam-service.exe"
+            DEPENDS "${service_binary}"
+            VERBATIM)
+    add_custom_target(sunshinesvc ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/beam-service.exe")
+    install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/beam-service.exe" DESTINATION "tools" COMPONENT application)
+else()
+    add_executable(sunshinesvc sunshinesvc.cpp)
+    set_target_properties(sunshinesvc PROPERTIES CXX_STANDARD 23 OUTPUT_NAME "beam-service")
+    target_link_libraries(sunshinesvc
+            ${CMAKE_THREAD_LIBS_INIT}
+            wtsapi32
+            ${PLATFORM_LIBRARIES})
+    target_compile_options(sunshinesvc PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+    install(TARGETS sunshinesvc RUNTIME DESTINATION "tools" COMPONENT application)
+endif()

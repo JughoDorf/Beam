@@ -56,7 +56,7 @@ int main()
     assert(pane && GetParent(pane) == native(main));
     assert(!GetParent(native(video))); // No foreign-process parent or attached input queues.
     owner->setVisible(false); assert(!(GetWindowLongPtrW(pane, GWL_STYLE) & WS_VISIBLE));
-    owner->setVisible(true); assert(GetWindowLongPtrW(pane, GWL_STYLE) & WS_VISIBLE);
+    owner->setVisible(true); assert(!(GetWindowLongPtrW(pane, GWL_STYLE) & WS_VISIBLE)); // Keep startup hidden.
     assert(!(GetWindowLongPtrW(native(video), GWL_STYLE) & WS_CHILD));
     assert(GetWindowLongPtrW(native(video), GWL_EXSTYLE) & WS_EX_NOACTIVATE);
     assert(GetWindowLongPtrW(native(video), GWL_EXSTYLE) & WS_EX_TOOLWINDOW);
@@ -102,7 +102,7 @@ int main()
     assert(!PtInRegion(region, 0, 0) && PtInRegion(region, bounds.right/2, bounds.bottom/2)); DeleteObject(region);
     RECT before{}, after{}, client{};
     const int scale = GetDpiForWindow(native(main));
-    const int margin = 16*scale/96, caption = 28*scale/96, grip = 16*scale/96;
+    const int margin = 16*scale/96;
     auto settle = [&]() { for (int i = 0; i < 45; ++i) { pump(); owner->poll(); child->poll(); SDL_Delay(5); } };
     for (int corner = 0; corner < 4; ++corner) {
         GetWindowRect(pane, &before); POINT position{before.left, before.top}; ScreenToClient(native(main), &position);
@@ -190,12 +190,18 @@ int main()
     e.type = SDL_CONTROLLERBUTTONDOWN; assert(child->handleEvent(e));
     e.type = SDL_WINDOWEVENT; assert(!child->handleEvent(e));
 
-    // Hover-only caption buttons are reachable and do not turn into swap/resize gestures.
+    // Releasing a drag outside the owner restores the same helper as a separate window.
     GetClientRect(pane, &client);
-    const int detachX = client.right-grip-caption-caption/2, buttonY = client.bottom-caption/2;
-    SendMessageW(pane, WM_MOUSEMOVE, 0, MAKELPARAM(detachX, buttonY));
-    SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(detachX, buttonY));
-    assert(!owner->poll().swap);
+    RECT mainArea{}; GetClientRect(native(main), &mainArea);
+    POINT drop{mainArea.right+margin*3, mainArea.bottom/2}; ClientToScreen(native(main), &drop);
+    SendMessageW(pane, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(client.right/2, client.bottom/2));
+    POINT pointer = drop; ScreenToClient(pane, &pointer);
+    SendMessageW(pane, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(pointer.x, pointer.y));
+    pointer = drop; ScreenToClient(pane, &pointer);
+    SendMessageW(pane, WM_LBUTTONUP, 0, MAKELPARAM(pointer.x, pointer.y));
+    const auto dropped = owner->poll();
+    assert(!dropped.swap && dropped.drop && dropped.drop->x == drop.x && dropped.drop->y == drop.y);
+    owner->detach(dropped.drop);
     assert(child->poll().detached); assert(!GetParent(native(video)));
     assert(!(GetWindowLongPtrW(native(video), GWL_STYLE) & WS_CHILD)); assert(owner->poll().detached);
     const auto restoredStyle = GetWindowLongPtrW(native(video), GWL_STYLE);
@@ -215,5 +221,5 @@ int main()
     child = BeamPipWindow::attach(video, token); assert(child);
     owner->close(); assert(child->poll().ended); child.reset(); owner.reset();
     SDL_DestroyWindow(video); SDL_DestroyWindow(main); SDL_Quit();
-    std::cout << "PiP native UI: rounded popup, opacity, IPC, four docks/corner handles, edge movement, resize stress, caption controls, detach and close PASS\n";
+    std::cout << "PiP native UI: rounded popup, opacity, IPC, four docks/corner handles, resize stress, drag outside and close PASS\n";
 }

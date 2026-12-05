@@ -1,18 +1,31 @@
 ; Standalone Beam client installer. No server, driver or service operations.
 Unicode true
+CRCCheck force
 SetFont "Segoe UI" 9
 ManifestDPIAware true
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
-RequestExecutionLevel admin
+!ifdef BEAM_PER_USER
+  RequestExecutionLevel user
+  !define BEAM_SHELL_SCOPE current
+  !define BEAM_SHORTCUT_NAME "Beam Client"
+!else
+  RequestExecutionLevel admin
+  !define BEAM_SHELL_SCOPE all
+  !define BEAM_SHORTCUT_NAME "Beam"
+!endif
 !ifndef VERSION
-  !define VERSION "2.4.0"
+  !define VERSION "2.5.0"
 !endif
 !ifndef STAGE
   !error "STAGE is required"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "BeamClientSetup-${VERSION}.exe"
+  !ifdef BEAM_PER_USER
+    !define OUTFILE "BeamClientUserSetup-${VERSION}.exe"
+  !else
+    !define OUTFILE "BeamClientSetup-${VERSION}.exe"
+  !endif
 !endif
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BeamClient"
 !include "MUI2.nsh"
@@ -22,13 +35,19 @@ RequestExecutionLevel admin
 !include "Sections.nsh"
 ; The combined package stages the verified EasyTier module next to the client; the
 ; standalone client package does not, and then this installer has no such component.
-!if /FileExists "${STAGE}\easytier\beam-easytier-host.exe"
-  !define WITH_EASYTIER
-  !define EASYTIER_STAGE "${STAGE}\easytier"
+!ifndef BEAM_PER_USER
+  !if /FileExists "${STAGE}\easytier\beam-easytier-host.exe"
+    !define WITH_EASYTIER
+    !define EASYTIER_STAGE "${STAGE}\easytier"
+  !endif
 !endif
 Name "Beam Client ${VERSION}"
 OutFile "${OUTFILE}"
-InstallDir "$PROGRAMFILES64\Beam"
+!ifdef BEAM_PER_USER
+  InstallDir "$LOCALAPPDATA\Programs\Beam"
+!else
+  InstallDir "$PROGRAMFILES64\Beam"
+!endif
 BrandingText "Project Beam"
 !define MUI_ICON "${STAGE}\beam.ico"
 !define MUI_UNICON "${STAGE}\beam.ico"
@@ -68,7 +87,7 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
-  SetShellVarContext all
+  SetShellVarContext ${BEAM_SHELL_SCOPE}
   !ifdef WITH_EASYTIER
     Call ApplyClientOptions
   !endif
@@ -89,7 +108,9 @@ Section "Клиент Beam" SecClient
   Delete "$INSTDIR\Client\avformat-63.dll"
   ; Keep upgrades as small as a fresh install: the package's PE import check
   ; verifies these obsolete vendor DLLs are unused before pruning them.
-  Delete "$INSTDIR\Client\libssl-3-x64.dll"
+  !ifndef BEAM_RUST_CLIENT
+    Delete "$INSTDIR\Client\libssl-3-x64.dll"
+  !endif
   Delete "$INSTDIR\Client\vccorlib140.dll"
   Delete "$INSTDIR\Client\concrt140.dll"
   Delete "$INSTDIR\Client\msvcp140_atomic_wait.dll"
@@ -104,31 +125,44 @@ Section "Клиент Beam" SecClient
     SetErrorLevel 2
     Quit
   ${EndIf}
+  !ifdef BEAM_RUST_CLIENT
+    ; These libraries belong to the previous Windows client runtime. Remove
+    ; them only after the new payload, including its TLS DLL, is in place.
+    Delete "$INSTDIR\Client\Qt6*.dll"
+    Delete "$INSTDIR\Client\SDL2.dll"
+    Delete "$INSTDIR\Client\SDL2_ttf.dll"
+    Delete "$INSTDIR\Client\libplacebo-372.dll"
+    Delete "$INSTDIR\Client\swscale-10.dll"
+    Delete "$INSTDIR\Client\discord-rpc.dll"
+    Delete "$INSTDIR\Client\AntiHooking.dll"
+  !endif
   SetOutPath "$INSTDIR"
   Delete "$INSTDIR\beam-client-*.ico"
   Delete "$INSTDIR\beam-client.ico"
   File "/oname=beam-client-${VERSION}.ico" "${STAGE}\beam.ico"
   WriteUninstaller "$INSTDIR\uninstall-client.exe"
-  CreateDirectory "$SMPROGRAMS\Beam"
-  CreateShortCut "$SMPROGRAMS\Beam\Beam.lnk" "$INSTDIR\Client\Beam.exe" "" "$INSTDIR\beam-client-${VERSION}.ico" 0
-  CreateShortCut "$SMPROGRAMS\Beam\Удалить клиент Beam.lnk" "$INSTDIR\uninstall-client.exe"
-  CreateShortCut "$DESKTOP\Beam.lnk" "$INSTDIR\Client\Beam.exe" "" "$INSTDIR\beam-client-${VERSION}.ico" 0
+  CreateDirectory "$SMPROGRAMS\${BEAM_SHORTCUT_NAME}"
+  CreateShortCut "$SMPROGRAMS\${BEAM_SHORTCUT_NAME}\${BEAM_SHORTCUT_NAME}.lnk" "$INSTDIR\Client\Beam.exe" "" "$INSTDIR\beam-client-${VERSION}.ico" 0
+  CreateShortCut "$SMPROGRAMS\${BEAM_SHORTCUT_NAME}\Удалить клиент Beam.lnk" "$INSTDIR\uninstall-client.exe"
+  CreateShortCut "$DESKTOP\${BEAM_SHORTCUT_NAME}.lnk" "$INSTDIR\Client\Beam.exe" "" "$INSTDIR\beam-client-${VERSION}.ico" 0
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  !ifndef BEAM_PER_USER
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Client"'
   Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="Beam Client" dir=in action=allow program="$INSTDIR\Client\Beam.exe" enable=yes profile=any'
   Pop $0
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Beam Client"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "Publisher" "Project Beam"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Client"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-client-${VERSION}.ico",0'
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-client.exe"'
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall-client.exe" /S'
-  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
-  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
+  !endif
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayName" "Beam Client"
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "Publisher" "Project Beam"
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR\Client"
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\beam-client-${VERSION}.ico",0'
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall-client.exe"'
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall-client.exe" /S'
+  WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR\Client" "/S=0K" $0 $1 $2
-  WriteRegDWORD HKLM "${UNINSTALL_KEY}" "EstimatedSize" $0
+  WriteRegDWORD SHCTX "${UNINSTALL_KEY}" "EstimatedSize" $0
 SectionEnd
 
 !ifdef WITH_EASYTIER
@@ -165,25 +199,29 @@ FunctionEnd
 
 Function un.onInit
   SetRegView 64
-  SetShellVarContext all
+  SetShellVarContext ${BEAM_SHELL_SCOPE}
 FunctionEnd
 
 Section "Uninstall"
+  !ifndef BEAM_PER_USER
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Client"'
   Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="Beam Connect Client"'
   Pop $0
+  !endif
   RMDir /r "$INSTDIR\Client"
-  Delete "$SMPROGRAMS\Beam\Beam.lnk"
-  Delete "$SMPROGRAMS\Beam\Удалить клиент Beam.lnk"
-  RMDir "$SMPROGRAMS\Beam"
-  Delete "$DESKTOP\Beam.lnk"
+  Delete "$SMPROGRAMS\${BEAM_SHORTCUT_NAME}\${BEAM_SHORTCUT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${BEAM_SHORTCUT_NAME}\Удалить клиент Beam.lnk"
+  RMDir "$SMPROGRAMS\${BEAM_SHORTCUT_NAME}"
+  Delete "$DESKTOP\${BEAM_SHORTCUT_NAME}.lnk"
   Delete "$INSTDIR\uninstall-client.exe"
   Delete "$INSTDIR\beam-client.ico"
   Delete "$INSTDIR\beam-client-*.ico"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
-  !insertmacro RemoveUnusedBeamConnect
-  !insertmacro UpdateBeamConnectSize
+  !ifndef BEAM_PER_USER
+    !insertmacro RemoveUnusedBeamConnect
+    !insertmacro UpdateBeamConnectSize
+  !endif
   RMDir "$INSTDIR"
-  DeleteRegKey HKLM "${UNINSTALL_KEY}"
+  DeleteRegKey SHCTX "${UNINSTALL_KEY}"
 SectionEnd

@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <set>
+#include <new>
 
 #ifdef _WIN32
   // platform includes
@@ -21,11 +21,145 @@
 #include "src/display_device.h"
 #include "src/platform/common.h"
 #include "src/process.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/display_catalogue_rust.h"
+#endif
 #ifdef _WIN32
   #include "src/platform/windows/virtual_display.h"
 #endif
 
 namespace beam::displays {
+  namespace {
+    /** @brief Whether the virtual screen driver (SudoVDA) is working. */
+    bool virtual_available() {
+#ifdef _WIN32
+      return VDISPLAY::ensureDriver() == VDISPLAY::DRIVER_STATUS::OK;
+#else
+      return false;
+#endif
+    }
+  }  // namespace
+
+#ifdef BEAM_RUST_HOST
+  namespace {
+    rust::Access access_view(const users::user_t &user) {
+      return {&user.displays, user.displays.size(), [](const void *ids, std::size_t index) noexcept {
+        const auto &allowed = *static_cast<const std::vector<std::string> *>(ids);
+        return server_info::view(allowed[index]);
+      }, user.enabled, user.control};
+    }
+
+    double refresh_value(const display_device::FloatingPoint &rate) {
+      if (const auto *floating = std::get_if<double>(&rate)) {
+        return *floating;
+      }
+      const auto &rational = std::get<display_device::Rational>(rate);
+      return rational.m_denominator ? static_cast<double>(rational.m_numerator) / rational.m_denominator : 0.0;
+    }
+
+    std::string copy_text(server_info::Text text) {
+      return text.len ? std::string(text.data, text.len) : std::string {};
+    }
+
+    std::vector<display_t> query(rust::Request request) {
+      // libdisplaydevice supplies the Windows device IDs used in saved profiles.
+      // Its snapshot stays alive until Rust finishes visiting the catalogue.
+      const auto devices = request.mode == rust::Mode::virtual_entry
+        ? display_device::EnumeratedDeviceList {}
+        : display_device::enumerate_devices();
+      std::vector<rust::Device> input;
+      input.reserve(devices.size());
+      for (const auto &device : devices) {
+        if (const auto &info = device.m_info) {
+          input.push_back({
+            .id = server_info::view(device.m_device_id),
+            .capture = server_info::view(device.m_display_name),
+            .refresh = refresh_value(info->m_refresh_rate),
+            .width = static_cast<int>(info->m_resolution.m_width),
+            .height = static_cast<int>(info->m_resolution.m_height),
+            .x = info->m_origin_point.m_x,
+            .y = info->m_origin_point.m_y,
+            .primary = info->m_primary,
+          });
+        }
+      }
+      const bool active_virtual = request.mode != rust::Mode::virtual_entry && proc::proc.virtual_display;
+      const auto virtual_name = active_virtual ? proc::capture_display_name() : std::string {};
+      if (active_virtual) {
+        request.virtual_source = server_info::view(virtual_name);
+      }
+      std::vector<display_t> result;
+      const bool ok = rust::beam_display_catalogue(input.data(), input.size(), &request, &result,
+        [](void *context, const rust::Display *entry) noexcept {
+          auto &displays = *static_cast<std::vector<display_t> *>(context);
+          try {
+            displays.push_back({
+              .id = copy_text(entry->id),
+              .capture_name = copy_text(entry->capture),
+              .name = copy_text(entry->name),
+              .number = entry->number,
+              .width = entry->width,
+              .height = entry->height,
+              .refresh = entry->refresh,
+              .primary = entry->primary,
+              .app_id = entry->app,
+              .x = entry->x,
+              .y = entry->y,
+              .is_virtual = entry->virtual_screen,
+            });
+            return true;
+          } catch (...) {
+            return false;
+          }
+        });
+      if (!ok) {
+        throw std::bad_alloc {};
+      }
+      return result;
+    }
+
+    std::optional<display_t> find_display(rust::Request request) {
+      auto displays = query(request);
+      if (displays.empty()) {
+        return std::nullopt;
+      }
+      return std::move(displays.front());
+    }
+  }  // namespace
+
+  std::vector<display_t> list() {
+    return query({.mode = rust::Mode::physical});
+  }
+
+  display_t virtual_entry() {
+    return find_display({.mode = rust::Mode::virtual_entry}).value();
+  }
+
+  bool allowed(const users::user_t &user, const display_t &display) {
+    const auto access = access_view(user);
+    return rust::beam_display_allowed(&access, server_info::view(display.id), display.is_virtual);
+  }
+
+  std::vector<display_t> list_for(const users::user_t &user) {
+    if (!user.enabled) {
+      return {};
+    }
+    const auto access = access_view(user);
+    return query({.mode = rust::Mode::for_user, .access = &access, .virtual_ready = user.control && virtual_available()});
+  }
+
+  std::optional<display_t> find_app(int app_id) {
+    return find_display({.mode = rust::Mode::by_app, .app = app_id});
+  }
+
+  std::optional<display_t> find_capture(std::string_view capture_name) {
+    return find_display({.mode = rust::Mode::by_capture, .capture = server_info::view(capture_name)});
+  }
+
+  int app_id_of(std::string_view device_id) {
+    return rust::beam_display_app_id(server_info::view(device_id));
+  }
+#else
   std::vector<display_t> list() {
     struct entry_t {
       display_t display;
@@ -36,13 +170,14 @@ namespace beam::displays {
 
 
     std::vector<entry_t> entries;
+    const auto virtual_name = proc::proc.virtual_display ? proc::capture_display_name() : std::string {};
     for (const auto &device : display_device::enumerate_devices()) {
       // Only active displays can be captured.
       if (!device.m_info || device.m_display_name.empty()) {
         continue;
       }
       // The virtual screen Beam created for the stream has its own entry
-      if (proc::proc.virtual_display && device.m_display_name == proc::proc.display_name) {
+      if (device.m_display_name == virtual_name) {
         continue;
       }
 
@@ -97,19 +232,6 @@ namespace beam::displays {
     return entry;
   }
 
-  namespace {
-    /**
-     * @brief Whether the virtual screen driver (SudoVDA) is working.
-     */
-    bool virtual_available() {
-#ifdef _WIN32
-      return proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK;
-#else
-      return false;
-#endif
-    }
-  }  // namespace
-
   bool allowed(const users::user_t &user, const display_t &display) {
     if (!user.enabled) {
       return false;
@@ -130,7 +252,7 @@ namespace beam::displays {
         result.push_back(display);
       }
     }
-    if (user.control && virtual_available()) {
+    if (user.enabled && user.control && virtual_available()) {
       result.push_back(virtual_entry());
     }
     return result;
@@ -150,9 +272,10 @@ namespace beam::displays {
   }
 
   std::optional<display_t> find_capture(std::string_view capture_name) {
-    if (proc::proc.virtual_display && (capture_name.empty() || capture_name == VIRTUAL_ID || capture_name == proc::proc.display_name)) {
+    const auto virtual_name = proc::proc.virtual_display ? proc::capture_display_name() : std::string {};
+    if (!virtual_name.empty() && (capture_name.empty() || capture_name == VIRTUAL_ID || capture_name == virtual_name)) {
       for (const auto &device : display_device::enumerate_devices()) {
-        if (!device.m_info || device.m_display_name != proc::proc.display_name) continue;
+        if (!device.m_info || device.m_display_name != virtual_name) continue;
         auto display = virtual_entry();
         display.capture_name = device.m_display_name;
         display.width = static_cast<int>(device.m_info->m_resolution.m_width);
@@ -184,4 +307,5 @@ namespace beam::displays {
     const auto id = static_cast<int>(hash & 0x7FFFFFFF);
     return id ? id : 1;
   }
+#endif
 }  // namespace beam::displays

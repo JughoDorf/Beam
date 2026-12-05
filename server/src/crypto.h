@@ -122,6 +122,7 @@ namespace crypto {
     nlohmann::json beam_device = nlohmann::json::object();  ///< Reported/network identity at PIN pairing; independent of the editable name.
     bool beam_moonlight = false;  ///< Device paired by PIN, independently of its assigned account.
     bool beam_guest = false;  ///< Beam: a certificate not paired yet (it may only log in)
+    std::string beam_pairing_revision;  ///< Account revision that authorized this device.
   };
 
   using p_named_cert_t = std::shared_ptr<named_cert_t>;

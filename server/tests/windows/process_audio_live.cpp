@@ -19,8 +19,10 @@
 #include <stdexcept>
 
 using namespace beam::process_loopback;
+#ifndef BEAM_RUST_HOST
 static_assert(sizeof(activation_params) == sizeof(AUDIOCLIENT_ACTIVATION_PARAMS));
 static_assert(offsetof(activation_params, pid) == offsetof(AUDIOCLIENT_ACTIVATION_PARAMS, ProcessLoopbackParams));
+#endif
 static_assert(AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK == 1 && PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE == 1);
 // The process snapshot reads the documented members of winternl.h's SYSTEM_PROCESS_INFORMATION.
 using beam::process_snapshot::entry;
@@ -241,6 +243,17 @@ int main(int argc, char **argv) {
     require(after[0] > 0.0001, "other application still audible");
     require(after[1] < before[1]*0.03 && after[2] < before[2]*0.03, "root AND child signals excluded");
     input.stop();
+#ifdef BEAM_RUST_HOST
+    {
+      child retiring(executable() + L" idle " + std::to_wstring(GetCurrentProcessId()));
+      require(SUCCEEDED(input.start(retiring.info.dwProcessId, 2)), "retiring process activates");
+      require(TerminateProcess(retiring.info.hProcess, 0), "terminate owned idle process");
+      require(WaitForSingleObject(retiring.info.hProcess, 2000) == WAIT_OBJECT_0, "idle process exited");
+      std::vector<float> out(480 * 2);
+      require(input.sample(out) == HRESULT_FROM_WIN32(ERROR_NOT_FOUND), "ended process cannot return audio");
+      input.stop();
+    }
+#endif
     DWORD handles_before = 0, handles_after = 0;
     GetProcessHandleCount(GetCurrentProcess(), &handles_before);
     std::vector<unsigned> activation;

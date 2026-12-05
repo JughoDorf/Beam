@@ -16,8 +16,7 @@
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
 #include <curl/curl.h>
-#include <Simple-Web-Server/server_http.hpp>
-#include <Simple-Web-Server/server_https.hpp>
+#include "src/beam/http_server_headers.h"
 
 // local includes
 #include "config.h"
@@ -31,6 +30,9 @@
 #include "process.h"
 #include "rtsp.h"
 #include "utility.h"
+#ifdef BEAM_RUST_STATE_FILE
+  #include "src/beam/state_file_rust.h"
+#endif
 
 namespace http {
   using namespace std::literals;
@@ -71,6 +73,7 @@ namespace http {
   int save_user_creds(const std::string &file, const std::string &username, const std::string &password, bool run_our_mouth) {
     nlohmann::json outputTree;
 
+#ifndef BEAM_RUST_STATE_FILE
     if (fs::exists(file)) {
       try {
         std::ifstream in(file);
@@ -80,14 +83,23 @@ namespace http {
         return -1;
       }
     }
+#endif
 
     auto salt = crypto::rand_alphabet(16);
     outputTree["username"] = username;
     outputTree["salt"] = salt;
     outputTree["password"] = util::hex(crypto::hash(password + salt)).to_string();
     try {
+#ifdef BEAM_RUST_STATE_FILE
+      if (!beam::state_file::update(file, outputTree)) {
+        BOOST_LOG(error) << "Couldn't save web credentials"sv;
+        return -1;
+      }
+#else
       std::ofstream out(file);
+      out.exceptions(std::ios::failbit | std::ios::badbit);
       out << outputTree.dump(4);  // Pretty-print with an indent of 4 spaces.
+#endif
     } catch (std::exception &e) {
       BOOST_LOG(error) << "error writing to the credentials file, perhaps try this again as an administrator? Details: "sv << e.what();
       return -1;

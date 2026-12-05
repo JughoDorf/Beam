@@ -141,7 +141,7 @@ namespace safe {
     }
 
   private:
-    bool _continue {true};
+    std::atomic<bool> _continue {true};
     status_t _status {util::false_v<status_t>};
 
     std::condition_variable _cv;
@@ -440,8 +440,9 @@ namespace safe {
       std::lock_guard lg {_lock};
 
       if (!_count) {
-        new (_object_buf.data()) element_type;
-        if (_construct(*reinterpret_cast<element_type *>(_object_buf.data()))) {
+        auto *value = new (_object_buf.data()) element_type;
+        if (_construct(*value)) {
+          value->~element_type();
           return ptr_t {nullptr};
         }
       }

@@ -8,21 +8,32 @@
 #include <Windows.h>
 
 // standard includes
+#include <array>
 #include <cmath>
 #include <thread>
 
 // lib includes
 #include <ViGEm/Client.h>
+#ifdef BEAM_RUST_HOST
+  #include <winioctl.h>
+  #include <ViGEm/km/BusShared.h>
+#endif
 
 // local includes
-#include "keylayout.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/vigem_rust.h"
+  #include "src/beam/win32_input_rust.h"
+  #include "src/beam/win32_pointer_rust.h"
+#else
+  #include "keylayout.h"
+#endif
 #include "misc.h"
 #include "src/config.h"
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
 
-#ifdef __MINGW32__
+#if defined(__MINGW32__) && !defined(BEAM_RUST_HOST)
 // DECLARE_HANDLE(HSYNTHETICPOINTERDEVICE);
 WINUSERAPI HSYNTHETICPOINTERDEVICE WINAPI CreateSyntheticPointerDevice(POINTER_INPUT_TYPE pointerType, ULONG maxCount, POINTER_FEEDBACK_MODE mode);
 WINUSERAPI BOOL WINAPI InjectSyntheticPointerInput(HSYNTHETICPOINTERDEVICE device, CONST POINTER_TYPE_INFO *pointerInfo, UINT32 count);
@@ -30,8 +41,25 @@ WINUSERAPI VOID WINAPI DestroySyntheticPointerDevice(HSYNTHETICPOINTERDEVICE dev
 #endif
 
 namespace platf {
+  void request_secure_attention() {
+    // Per-user hosts cannot signal an unrelated installed service.
+    if (!is_running_as_system()) {
+      BOOST_LOG(warning) << "Ctrl+Alt+Del requires Beam Server running as a service";
+      return;
+    }
+    const auto manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    const auto service = manager ? OpenServiceW(manager, L"BeamServer", SERVICE_USER_DEFINED_CONTROL) : nullptr;
+    SERVICE_STATUS status {};
+    if (!service || !ControlService(service, 128, &status)) {
+      BOOST_LOG(warning) << "Secure attention service request failed: " << GetLastError();
+    }
+    if (service) CloseServiceHandle(service);
+    if (manager) CloseServiceHandle(manager);
+  }
+
   using namespace std::literals;
 
+#ifndef BEAM_RUST_HOST
   thread_local HDESK _lastKnownInputDesktop = nullptr;
 
   constexpr touch_port_t target_touch_port {
@@ -40,7 +68,120 @@ namespace platf {
     65535,
     65535
   };
+#endif
 
+#ifdef BEAM_RUST_HOST
+  static_assert(MAX_GAMEPADS == 16);
+  static_assert(Xbox360Wired == 0 && DualShock4Wired == 2);
+  static_assert(sizeof(gamepad_state_t) == 16 && offsetof(gamepad_state_t, lsX) == 6);
+  static_assert(VIGEM_COMMON_VERSION == 1);
+  static_assert(IOCTL_VIGEM_PLUGIN_TARGET == 0x2aa004 && sizeof(VIGEM_PLUGIN_TARGET) == 16);
+  static_assert(IOCTL_VIGEM_UNPLUG_TARGET == 0x2aa008 && sizeof(VIGEM_UNPLUG_TARGET) == 8);
+  static_assert(IOCTL_VIGEM_CHECK_VERSION == 0x2aa00c && sizeof(VIGEM_CHECK_VERSION) == 8);
+  static_assert(IOCTL_VIGEM_WAIT_DEVICE_READY == 0x2aa010 && sizeof(VIGEM_WAIT_DEVICE_READY) == 8);
+  static_assert(IOCTL_XUSB_SUBMIT_REPORT == 0x2aa808 && sizeof(XUSB_SUBMIT_REPORT) == 20);
+  static_assert(IOCTL_DS4_SUBMIT_REPORT == 0x2aa80c && sizeof(DS4_SUBMIT_REPORT_EX) == 71);
+  static_assert(IOCTL_XUSB_REQUEST_NOTIFICATION == 0x2ae804 && sizeof(XUSB_REQUEST_NOTIFICATION) == 12);
+  static_assert(offsetof(XUSB_REQUEST_NOTIFICATION, LargeMotor) == 8);
+  static_assert(IOCTL_DS4_REQUEST_NOTIFICATION == 0x2aa810 && sizeof(DS4_REQUEST_NOTIFICATION) == 16);
+  static_assert(offsetof(DS4_REQUEST_NOTIFICATION, Report.LightbarColor) == 10);
+
+  struct gamepad_context_t {
+    feedback_queue_t feedback_queue;
+    std::uint8_t client_relative_index {};
+    thread_pool_util::ThreadPool::task_id_t repeat_task {};
+  };
+
+  extern "C" {
+    static void forward_vigem_feedback(void *cookie, const beam_vigem_feedback *feedback) {
+      const auto &pad = *static_cast<gamepad_context_t *>(cookie);
+      if (feedback->error) {
+        BOOST_LOG(warning) << "ViGEmBus feedback read failed [0x"sv << util::hex(feedback->error).to_string_view() << ']';
+      }
+      if (feedback->flags & beam_vigem_rumble) {
+        BOOST_LOG(debug) << "ViGEmBus feedback rumble "sv << feedback->low << '/' << feedback->high;
+        pad.feedback_queue->raise(gamepad_feedback_msg_t::make_rumble(
+          pad.client_relative_index, feedback->low, feedback->high));
+      }
+      if (feedback->flags & beam_vigem_rgb) {
+        const auto &rgb = feedback->rgb;
+        BOOST_LOG(debug) << "ViGEmBus feedback RGB "sv << static_cast<int>(rgb[0]) << '/'
+                         << static_cast<int>(rgb[1]) << '/' << static_cast<int>(rgb[2]);
+        pad.feedback_queue->raise(gamepad_feedback_msg_t::make_rgb_led(
+          pad.client_relative_index, rgb[0], rgb[1], rgb[2]));
+      }
+    }
+  }
+
+  class vigem_t {
+  public:
+    int init() {
+      if (beam_vigem_probe() != 0) {
+        BOOST_LOG(fatal) << "ViGEmBus is not installed or running. You must install ViGEmBus for gamepad support!"sv;
+      }
+      return 0;
+    }
+
+    int alloc_gamepad_internal(const gamepad_id_t &id, feedback_queue_t &feedback_queue, VIGEM_TARGET_TYPE type) {
+      auto &pad = gamepads[id.globalIndex];
+      pad.client_relative_index = id.clientRelativeIndex;
+      pad.feedback_queue = feedback_queue;
+      if (!beam_vigem_active(bus.get())) {
+        BOOST_LOG(debug) << "Connecting to ViGEmBus driver"sv;
+      }
+
+      std::uint32_t feedback_error {};
+      const bool ds4 = type == DualShock4Wired;
+      const auto driver_error = beam_vigem_add(bus.get(), id.globalIndex, ds4, config::input.forward_rumble,
+                                              forward_vigem_feedback, &pad, &feedback_error);
+      if (driver_error) {
+        pad.feedback_queue.reset();
+        BOOST_LOG(error) << "Couldn't add Gamepad to ViGEm connection ["sv << util::hex(driver_error).to_string_view() << ']';
+        return -1;
+      }
+      if (feedback_error) {
+        BOOST_LOG(warning) << "Couldn't start ViGEmBus feedback ["sv << util::hex(feedback_error).to_string_view() << ']';
+      }
+      if (ds4) {
+        feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(pad.client_relative_index, LI_MOTION_TYPE_ACCEL, 100));
+        feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(pad.client_relative_index, LI_MOTION_TYPE_GYRO, 100));
+      }
+      return 0;
+    }
+
+    void cancel_refresh(int nr) {
+      auto &task = gamepads[nr].repeat_task;
+      if (task) {
+        task_pool.cancel(task);
+        task = nullptr;
+      }
+    }
+
+    void free_target(int nr) {
+      cancel_refresh(nr);
+      const auto error = beam_vigem_remove(bus.get(), nr);
+      gamepads[nr].feedback_queue.reset();
+      if (error) {
+        BOOST_LOG(warning) << "Couldn't detach gamepad from ViGEm ["sv << util::hex(error).to_string_view() << ']';
+      }
+      if (!beam_vigem_active(bus.get())) {
+        BOOST_LOG(debug) << "Disconnecting from ViGEmBus driver"sv;
+      }
+    }
+
+    ~vigem_t() {
+      for (int nr = 0; nr < MAX_GAMEPADS; ++nr) {
+        cancel_refresh(nr);
+      }
+      // Rust joins each feedback reader before its native queue reference is released.
+      bus.reset();
+    }
+
+    std::array<gamepad_context_t, MAX_GAMEPADS> gamepads {};
+    std::unique_ptr<beam_vigem_bus, decltype(&beam_vigem_free)> bus {beam_vigem_create(), beam_vigem_free};
+  };
+
+#else
   using client_t = util::safe_ptr<_VIGEM_CLIENT_T, vigem_free>;
   using target_t = util::safe_ptr<_VIGEM_TARGET_T, vigem_target_free>;
 
@@ -80,11 +221,11 @@ namespace platf {
     // Map from pointer ID to pointer index
     std::map<uint32_t, uint8_t> pointer_id_map;
     uint8_t available_pointers;
+    std::chrono::steady_clock::time_point last_report_ts;
 
     uint8_t client_relative_index;
 
     thread_pool_util::ThreadPool::task_id_t repeat_task {};
-    std::chrono::steady_clock::time_point last_report_ts;
 
     gamepad_feedback_msg_t last_rumble;
     gamepad_feedback_msg_t last_rgb_led;
@@ -195,6 +336,7 @@ namespace platf {
     }
   }
 
+
   class vigem_t {
   public:
     int init() {
@@ -241,32 +383,24 @@ namespace platf {
         }
       }
 
-      if (gp_type == Xbox360Wired) {
-        gamepad.gp.reset(vigem_target_x360_alloc());
-        XUSB_REPORT_INIT(&gamepad.report.x360);
-      } else {
-        gamepad.gp.reset(vigem_target_ds4_alloc());
-
-        // There is no equivalent DS4_REPORT_EX_INIT()
-        gamepad.report.ds4 = ds4_report_init_ex;
-
-        // Set initial accelerometer and gyro state
-        ds4_update_motion(gamepad, LI_MOTION_TYPE_ACCEL, 0.0f, EARTH_G, 0.0f);
-        ds4_update_motion(gamepad, LI_MOTION_TYPE_GYRO, 0.0f, 0.0f, 0.0f);
-
-        // Request motion events from the client at 100 Hz
-        feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(gamepad.client_relative_index, LI_MOTION_TYPE_ACCEL, 100));
-        feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(gamepad.client_relative_index, LI_MOTION_TYPE_GYRO, 100));
-
-        // We support pointer index 0 and 1
-        gamepad.available_pointers = 0x3;
-      }
-
+      gamepad.gp.reset(gp_type == Xbox360Wired ? vigem_target_x360_alloc() : vigem_target_ds4_alloc());
       auto status = vigem_target_add(client.get(), gamepad.gp.get());
       if (!VIGEM_SUCCESS(status)) {
         BOOST_LOG(error) << "Couldn't add Gamepad to ViGEm connection ["sv << util::hex(status).to_string_view() << ']';
-
+        gamepad.gp.reset();
         return -1;
+      }
+      if (gp_type == DualShock4Wired) {
+        gamepad.report.ds4 = ds4_report_init_ex;
+        ds4_update_motion(gamepad, LI_MOTION_TYPE_ACCEL, 0.0f, EARTH_G, 0.0f);
+        ds4_update_motion(gamepad, LI_MOTION_TYPE_GYRO, 0.0f, 0.0f, 0.0f);
+        gamepad.available_pointers = 0x3;
+        // Request motion events once the driver accepted the virtual controller.
+        feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(gamepad.client_relative_index, LI_MOTION_TYPE_ACCEL, 100));
+        feedback_queue->raise(gamepad_feedback_msg_t::make_motion_event_state(gamepad.client_relative_index, LI_MOTION_TYPE_GYRO, 100));
+      }
+      else {
+        XUSB_REPORT_INIT(&gamepad.report.x360);
       }
 
       gamepad.feedback_queue = std::move(feedback_queue);
@@ -440,6 +574,8 @@ namespace platf {
     task_pool.push(&vigem_t::set_rgb_led, (vigem_t *) userdata, target, led_color.Red, led_color.Green, led_color.Blue);
   }
 
+#endif
+
   struct input_raw_t {
     ~input_raw_t() {
       delete vigem;
@@ -447,9 +583,13 @@ namespace platf {
 
     vigem_t *vigem;
 
+#ifdef BEAM_RUST_HOST
+    std::shared_ptr<beam_win32_desktop> desktop {beam_win32_desktop_create(), beam_win32_desktop_free};
+#else
     decltype(CreateSyntheticPointerDevice) *fnCreateSyntheticPointerDevice;
     decltype(InjectSyntheticPointerInput) *fnInjectSyntheticPointerInput;
     decltype(DestroySyntheticPointerDevice) *fnDestroySyntheticPointerDevice;
+#endif
   };
 
   input_t input() {
@@ -462,14 +602,32 @@ namespace platf {
       raw.vigem = nullptr;
     }
 
+#ifdef BEAM_RUST_HOST
+    // Resolve the optional APIs during startup, before the first RTSP description.
+    beam_win32_pointer_available();
+#else
     // Get pointers to virtual touch/pen input functions (Win10 1809+)
     raw.fnCreateSyntheticPointerDevice = (decltype(CreateSyntheticPointerDevice) *) GetProcAddress(GetModuleHandleA("user32.dll"), "CreateSyntheticPointerDevice");
     raw.fnInjectSyntheticPointerInput = (decltype(InjectSyntheticPointerInput) *) GetProcAddress(GetModuleHandleA("user32.dll"), "InjectSyntheticPointerInput");
     raw.fnDestroySyntheticPointerDevice = (decltype(DestroySyntheticPointerDevice) *) GetProcAddress(GetModuleHandleA("user32.dll"), "DestroySyntheticPointerDevice");
+#endif
 
     return result;
   }
 
+#ifdef BEAM_RUST_HOST
+  static_assert(SS_KBE_FLAG_NON_NORMALIZED == 1);
+
+  static beam_win32_desktop *input_desktop(input_t &input) {
+    return static_cast<input_raw_t *>(input.get())->desktop.get();
+  }
+
+  static void report_send(bool sent) {
+    if (!sent) {
+      BOOST_LOG(error) << "Couldn't send input"sv;
+    }
+  }
+#else
   /**
    * @brief Calls SendInput() and switches input desktops if required.
    * @param i The `INPUT` struct to send.
@@ -486,7 +644,9 @@ namespace platf {
       BOOST_LOG(error) << "Couldn't send input"sv;
     }
   }
+#endif
 
+#ifndef BEAM_RUST_HOST
   /**
    * @brief Calls InjectSyntheticPointerInput() and switches input desktops if required.
    * @details Must only be called if InjectSyntheticPointerInput() is available.
@@ -508,7 +668,34 @@ namespace platf {
     }
     return true;
   }
+#endif
 
+#ifdef BEAM_RUST_HOST
+  void abs_mouse(input_t &input, const touch_port_t &touch_port, float x, float y) {
+    report_send(beam_win32_mouse_absolute(x, y, touch_port.offset_x, touch_port.offset_y,
+                                         touch_port.width, touch_port.height, input_desktop(input)));
+  }
+
+  void move_mouse(input_t &input, int delta_x, int delta_y) {
+    report_send(beam_win32_mouse_relative(delta_x, delta_y, input_desktop(input)));
+  }
+
+  void button_mouse(input_t &input, int button, bool release) {
+    report_send(beam_win32_mouse_button(button, release, input_desktop(input)));
+  }
+
+  void scroll(input_t &input, int distance) {
+    report_send(beam_win32_mouse_scroll(distance, false, input_desktop(input)));
+  }
+
+  void hscroll(input_t &input, int distance) {
+    report_send(beam_win32_mouse_scroll(distance, true, input_desktop(input)));
+  }
+
+  void keyboard_update(input_t &input, uint16_t modcode, bool release, uint8_t flags) {
+    report_send(beam_win32_key(modcode, release, flags, config::input.always_send_scancodes, input_desktop(input)));
+  }
+#else
   void abs_mouse(input_t &input, const touch_port_t &touch_port, float x, float y) {
     INPUT i {};
 
@@ -542,20 +729,6 @@ namespace platf {
     mi.dy = deltaY;
 
     send_input(i);
-  }
-
-  util::point_t get_mouse_loc(input_t &input) {
-    throw std::runtime_error("not implemented yet, has to pass tests");
-    // TODO: Tests are failing, something wrong here?
-    POINT p;
-    if (!GetCursorPos(&p)) {
-      return util::point_t {0.0, 0.0};
-    }
-
-    return util::point_t {
-      (double) p.x,
-      (double) p.y
-    };
   }
 
   void button_mouse(input_t &input, int button, bool release) {
@@ -659,7 +832,114 @@ namespace platf {
 
     send_input(i);
   }
+#endif
 
+  util::point_t get_mouse_loc(input_t &input) {
+    throw std::runtime_error("not implemented yet, has to pass tests");
+    // TODO: Tests are failing, something wrong here?
+    POINT p;
+    if (!GetCursorPos(&p)) {
+      return util::point_t {0.0, 0.0};
+    }
+
+    return util::point_t {
+      (double) p.x,
+      (double) p.y
+    };
+  }
+
+#ifdef BEAM_RUST_HOST
+  static_assert(LI_TOUCH_EVENT_HOVER == 0 && LI_TOUCH_EVENT_DOWN == 1 && LI_TOUCH_EVENT_UP == 2);
+  static_assert(LI_TOUCH_EVENT_MOVE == 3 && LI_TOUCH_EVENT_CANCEL == 4 && LI_TOUCH_EVENT_BUTTON_ONLY == 5);
+  static_assert(LI_TOUCH_EVENT_HOVER_LEAVE == 6 && LI_TOUCH_EVENT_CANCEL_ALL == 7);
+  static_assert(LI_ROT_UNKNOWN == 0xffff && LI_TILT_UNKNOWN == 0xff);
+  static_assert(LI_TOOL_TYPE_UNKNOWN == 0 && LI_TOOL_TYPE_PEN == 1 && LI_TOOL_TYPE_ERASER == 2);
+
+  constexpr auto pointer_refresh_interval = 50ms;
+
+  struct pointer_session_t {
+    explicit pointer_session_t(std::shared_ptr<beam_win32_desktop> desktop):
+        desktop {std::move(desktop)} {
+    }
+
+    ~pointer_session_t() {
+      for (auto task : refresh) {
+        if (task) {
+          task_pool.cancel(task);
+        }
+      }
+    }
+
+    std::shared_ptr<beam_win32_desktop> desktop;
+    std::unique_ptr<beam_win32_pointer_context, decltype(&beam_win32_pointer_free)> context {
+      beam_win32_pointer_create(), beam_win32_pointer_free
+    };
+    std::array<thread_pool_util::ThreadPool::task_id_t, 2> refresh {};
+  };
+
+  struct client_input_raw_t: public client_input_t {
+    explicit client_input_raw_t(std::shared_ptr<beam_win32_desktop> desktop):
+        desktop {std::move(desktop)} {
+    }
+
+    std::shared_ptr<beam_win32_desktop> desktop;
+    std::shared_ptr<pointer_session_t> pointer;
+  };
+
+  std::unique_ptr<client_input_t> allocate_client_input_context(input_t &input) {
+    return std::make_unique<client_input_raw_t>(static_cast<input_raw_t *>(input.get())->desktop);
+  }
+
+  static void schedule_pointer_refresh(const std::shared_ptr<pointer_session_t> &session,
+                                       bool pen, beam_win32_pointer_report report) {
+    if (report.error) {
+      BOOST_LOG(warning) << "Virtual "sv << (pen ? "pen"sv : "touch"sv) << " input failed: "sv << report.error;
+    }
+    auto &task = session->refresh[pen];
+    task = nullptr;
+    if (report.repeat) {
+      // A pending refresh belongs to this session and cannot outlive its devices.
+      task = task_pool.pushDelayed([owner = std::weak_ptr(session), pen]() {
+        if (auto pointer = owner.lock()) {
+          const auto result = beam_win32_pointer_refresh(pointer->context.get(), pen, pointer->desktop.get());
+          schedule_pointer_refresh(pointer, pen, result);
+        }
+      }, pointer_refresh_interval).task_id;
+    }
+  }
+
+  static void update_pointer(client_input_t *input, const beam_win32_pointer_sample &sample, bool pen) {
+    auto &client = *static_cast<client_input_raw_t *>(input);
+    auto &session = client.pointer;
+    if (!session) {
+      if (sample.event == LI_TOUCH_EVENT_CANCEL_ALL) {
+        return;
+      }
+      session = std::make_shared<pointer_session_t>(client.desktop);
+    }
+    if (auto task = session->refresh[pen]) {
+      task_pool.cancel(task);
+    }
+    const auto result = beam_win32_pointer_update(session->context.get(), &sample, pen, session->desktop.get());
+    schedule_pointer_refresh(session, pen, result);
+  }
+
+  void touch_update(client_input_t *input, const touch_port_t &port, const touch_input_t &touch) {
+    update_pointer(input, {
+      port.offset_x, port.offset_y, port.width, port.height, touch.x, touch.y,
+      touch.pressureOrDistance, touch.contactAreaMajor, touch.contactAreaMinor,
+      touch.pointerId, touch.rotation, touch.eventType, 0, 0, LI_TILT_UNKNOWN
+    }, false);
+  }
+
+  void pen_update(client_input_t *input, const touch_port_t &port, const pen_input_t &pen) {
+    update_pointer(input, {
+      port.offset_x, port.offset_y, port.width, port.height, pen.x, pen.y,
+      pen.pressureOrDistance, pen.contactAreaMajor, pen.contactAreaMinor,
+      0, pen.rotation, pen.eventType, pen.toolType, pen.penButtons, pen.tilt
+    }, true);
+  }
+#else
   struct client_input_raw_t: public client_input_t {
     client_input_raw_t(input_t &input) {
       global = (input_raw_t *) input.get();
@@ -1144,6 +1424,15 @@ namespace platf {
     }
   }
 
+#endif
+
+#ifdef BEAM_RUST_HOST
+  void unicode(input_t &input, char *utf8, int size) {
+    if (size > 0) {
+      report_send(beam_win32_text(reinterpret_cast<const std::uint8_t *>(utf8), size, input_desktop(input)));
+    }
+  }
+#else
   void unicode(input_t &input, char *utf8, int size) {
     // We can do no worse than one UTF-16 character per byte of UTF-8
     WCHAR wide[size];
@@ -1171,6 +1460,7 @@ namespace platf {
       send_input(input);
     }
   }
+#endif
 
   int alloc_gamepad(input_t &input, const gamepad_id_t &id, const gamepad_arrival_t &metadata, feedback_queue_t feedback_queue) {
     auto raw = (input_raw_t *) input.get();
@@ -1236,6 +1526,62 @@ namespace platf {
     raw->vigem->free_target(nr);
   }
 
+#ifdef BEAM_RUST_HOST
+  void ds4_refresh(vigem_t *vigem, int nr);
+
+  static void finish_gamepad_report(vigem_t *vigem, int nr, beam_vigem_report report) {
+    if (report.error || report.refresh_ms) {
+      vigem->cancel_refresh(nr);
+    }
+    if (report.error) {
+      BOOST_LOG(warning) << "Couldn't send gamepad input to ViGEm ["sv << util::hex(report.error).to_string_view() << ']';
+    } else if (report.refresh_ms) {
+      vigem->gamepads[nr].repeat_task =
+        task_pool.pushDelayed(ds4_refresh, std::chrono::milliseconds {report.refresh_ms}, vigem, nr).task_id;
+    }
+  }
+
+  void ds4_refresh(vigem_t *vigem, int nr) {
+    finish_gamepad_report(vigem, nr, beam_vigem_refresh(vigem->bus.get(), nr));
+  }
+
+  void gamepad_update(input_t &input, int nr, const gamepad_state_t &state) {
+    auto vigem = static_cast<input_raw_t *>(input.get())->vigem;
+    if (!vigem) {
+      return;
+    }
+    const auto kind = beam_vigem_kind(vigem->bus.get(), nr);
+    if (kind != beam_vigem_no_pad) {
+      const bool back_click = config::input.gamepad == "ds4"sv && config::input.ds4_back_as_touchpad_click;
+      finish_gamepad_report(vigem, nr, beam_vigem_update(vigem->bus.get(), nr, &state, back_click));
+    }
+  }
+
+  void gamepad_touch(input_t &input, const gamepad_touch_t &touch) {
+    const auto nr = touch.id.globalIndex;
+    auto vigem = static_cast<input_raw_t *>(input.get())->vigem;
+    if (vigem && beam_vigem_kind(vigem->bus.get(), nr) == DualShock4Wired) {
+      finish_gamepad_report(vigem, nr, beam_vigem_touch(vigem->bus.get(), nr, touch.eventType, touch.pointerId, touch.x, touch.y));
+    }
+  }
+
+  void gamepad_motion(input_t &input, const gamepad_motion_t &motion) {
+    const auto nr = motion.id.globalIndex;
+    auto vigem = static_cast<input_raw_t *>(input.get())->vigem;
+    if (vigem && beam_vigem_kind(vigem->bus.get(), nr) == DualShock4Wired) {
+      finish_gamepad_report(vigem, nr, beam_vigem_motion(vigem->bus.get(), nr, motion.motionType, motion.x, motion.y, motion.z));
+    }
+  }
+
+  void gamepad_battery(input_t &input, const gamepad_battery_t &battery) {
+    const auto nr = battery.id.globalIndex;
+    auto vigem = static_cast<input_raw_t *>(input.get())->vigem;
+    if (vigem && beam_vigem_kind(vigem->bus.get(), nr) == DualShock4Wired) {
+      finish_gamepad_report(vigem, nr, beam_vigem_battery(vigem->bus.get(), nr, battery.state, battery.percentage));
+    }
+  }
+
+#else
   /**
    * @brief Converts the standard button flags into X360 format.
    * @param gamepad_state The gamepad button/axis state sent from the client.
@@ -1616,6 +1962,7 @@ namespace platf {
       }
     }
 
+
     ds4_update_ts_and_send(vigem, touch.id.globalIndex);
   }
 
@@ -1716,8 +2063,11 @@ namespace platf {
       }
     }
 
+
     ds4_update_ts_and_send(vigem, battery.id.globalIndex);
   }
+
+#endif
 
   void freeInput(void *p) {
     auto input = (input_raw_t *) p;
@@ -1769,7 +2119,11 @@ namespace platf {
     }
 
     // We support pen and touch input on Win10 1809+
+#ifdef BEAM_RUST_HOST
+    if (beam_win32_pointer_available()) {
+#else
     if (GetProcAddress(GetModuleHandleA("user32.dll"), "CreateSyntheticPointerDevice") != nullptr) {
+#endif
       if (config::input.native_pen_touch) {
         caps |= platform_caps::pen_touch;
       }

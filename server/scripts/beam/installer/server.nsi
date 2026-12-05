@@ -13,6 +13,7 @@
 ; offers to remove it first, with its own uninstaller.
 
 Unicode true
+CRCCheck force
 SetFont "Segoe UI" 9
 ManifestDPIAware true
 SetCompressor /SOLID lzma
@@ -20,7 +21,7 @@ SetCompressorDictSize 32
 RequestExecutionLevel admin
 
 !ifndef VERSION
-  !define VERSION "2.4.0"
+  !define VERSION "2.5.0"
 !endif
 !ifndef STAGE
   !error "STAGE must point at the staging folder"
@@ -365,6 +366,27 @@ Function StopService
   ${EndIf}
 FunctionEnd
 
+; Called only after SCM successfully creates or updates the server service.
+Function EnableServiceSAS
+  !define BEAM_SAS_POLICY "SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+  ClearErrors
+  ReadRegDWORD $0 HKLM "${BEAM_SAS_POLICY}" "SoftwareSASGeneration"
+  ${If} ${Errors}
+    StrCpy $0 0
+  ${EndIf}
+  IntOp $1 $0 | 1
+  ${If} $1 != $0
+    ClearErrors
+    WriteRegDWORD HKLM "${BEAM_SAS_POLICY}" "SoftwareSASGeneration" $1
+    ${If} ${Errors}
+      MessageBox MB_ICONSTOP "Не удалось разрешить службе Beam отправку Ctrl+Alt+Del в политике Windows." /SD IDOK
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
+  ${EndIf}
+  !undef BEAM_SAS_POLICY
+FunctionEnd
+
 Function InstallService
   ${If} ${SectionIsSelected} ${SecAutostart}
     StrCpy $1 "auto"
@@ -386,6 +408,7 @@ Function InstallService
     Return
   ${EndIf}
 
+  Call EnableServiceSAS
   nsExec::ExecToLog 'sc.exe description ${SERVICE} "Сервер удалённого доступа Beam"'
   Pop $0
   nsExec::ExecToLog 'sc.exe failure ${SERVICE} reset= 86400 actions= restart/5000/restart/10000/restart/30000'

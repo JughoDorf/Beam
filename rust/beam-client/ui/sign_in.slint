@@ -1,0 +1,116 @@
+import { Theme } from "theme.slint";
+import { BeamIcon } from "icons.slint";
+import { BeamCard, BeamInput, BeamPrimaryButton, BeamSecondaryButton, BeamToggle } from "components.slint";
+
+export component SignIn inherits FocusScope {
+    in-out property <string> address;
+    in-out property <string> user;
+    in-out property <string> secret;
+    in-out property <bool> pin-mode;
+    in-out property <bool> show-password;
+    in property <string> pin;
+    in property <string> error;
+    in property <bool> working;
+    in property <string> host-name;
+    private property <bool> shown: false;
+    private property <bool> valid: root.address != "" && (root.pin-mode || (root.user != "" && root.secret != ""));
+    callback submit();
+    callback back();
+    function accept-form() {
+        if !root.working && root.valid {
+            root.focus();
+            root.submit();
+        }
+    }
+    init => {
+        root.shown = true;
+        if root.address == "" { address-field.focus-editor(); } else { user-field.focus-editor(); }
+    }
+    key-pressed(event) => {
+        if event.text == Key.Escape { root.back(); return accept; }
+        return reject;
+    }
+    BeamCard {
+        width: min(parent.width - 32px, 456px);
+        height: form.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: max(8px, (parent.height - self.height) / 2) + (root.shown ? 0px : 6px);
+        opacity: root.shown ? 1 : 0;
+        animate opacity, y { duration: 180ms; easing: ease-out; }
+        form := VerticalLayout {
+            padding: 22px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 42px; height: 42px; border-radius: Theme.control-radius; background: Theme.selected;
+                    BeamIcon { name: "lock"; width: 22px; height: 22px; colorize: Theme.selected-text; }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 3px;
+                    Text { text: "Вход на компьютер"; color: Theme.text; font-size: 22px; font-weight: 700; }
+                    Text {
+                        text: root.host-name == "" ? "Укажите адрес и способ входа" : root.host-name;
+                        color: Theme.muted; overflow: elide; font-size: 13px;
+                    }
+                }
+            }
+            address-field := BeamInput {
+                text <=> root.address;
+                placeholder: "IP-адрес, имя сервера или Beam ID";
+                leading-icon: "monitor";
+                enabled: !root.working;
+                accepted => { if root.pin-mode { root.accept-form(); } else { user-field.focus-editor(); } }
+            }
+            user-field := BeamInput {
+                visible: !root.pin-mode;
+                height: root.pin-mode ? 0px : 38px;
+                text <=> root.user;
+                placeholder: "Имя пользователя";
+                leading-icon: "user";
+                enabled: !root.working;
+                accepted => { password-field.focus-editor(); }
+            }
+            password-field := BeamInput {
+                visible: !root.pin-mode;
+                height: root.pin-mode ? 0px : 38px;
+                text <=> root.secret;
+                placeholder: "Пароль";
+                leading-icon: "lock";
+                trailing-icon: "eye";
+                trailing-label: root.show-password ? "Скрыть пароль" : "Показать пароль";
+                input-type: root.show-password ? text : password;
+                enabled: !root.working;
+                trailing-clicked => { root.show-password = !root.show-password; self.focus-editor(); }
+                accepted => { root.accept-form(); }
+            }
+            BeamToggle {
+                text: "Войти по PIN";
+                checked <=> root.pin-mode;
+                enabled: !root.working;
+                toggled => { if self.checked { address-field.focus-editor(); } else { user-field.focus-editor(); } }
+            }
+            if root.pin-mode: Text {
+                text: root.pin == "" ? "Beam покажет код. Подтвердите его в панели сервера."
+                    : "Подтвердите PIN " + root.pin + " в панели сервера.";
+                font-size: root.pin == "" ? 13px : 16px;
+                font-weight: root.pin == "" ? 400 : 650;
+                color: root.pin == "" ? Theme.muted : Theme.selected-text;
+                wrap: word-wrap;
+            }
+            if root.error != "": Text { text: root.error; color: Theme.error; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                BeamSecondaryButton { text: root.working ? "Отмена" : "Назад"; clicked => { root.back(); } }
+                BeamPrimaryButton {
+                    text: root.working ? (root.pin-mode ? "Ожидаем подтверждения…" : "Входим…")
+                        : root.pin-mode ? "Получить PIN" : "Войти";
+                    enabled: !root.working && root.valid;
+                    clicked => { root.accept-form(); }
+                }
+            }
+        }
+    }
+}

@@ -196,12 +196,18 @@ int wmain(int argc, wchar_t** argv) {
     for(int i=0;i<1500;++i){pump();auto u=owner->poll();if(u.ackSerial==serial){assert(u.ackSuccess);ack=true;break;}}
     assert(ack);std::cout<<"LIVE screen command still works after resize stress"<<std::endl;
     const std::wstring mode=argv[6];
-    GetClientRect(pane,&r);
-    const int caption=28*dpi/96, grip=16*dpi/96, buttonY=r.bottom-caption/2;
     if(mode==L"detach") {
-        const int x=r.right-grip-caption-caption/2;
-        SendMessageW(pane,WM_MOUSEMOVE,0,MAKELPARAM(x,buttonY));
-        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,buttonY));
+        GetClientRect(pane,&r);
+        RECT session{}; GetClientRect(native(main), &session);
+        POINT drop{session.right+60*dpi/96,session.bottom/2}; ClientToScreen(native(main), &drop);
+        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(r.right/2,r.bottom/2));
+        POINT point=drop; ScreenToClient(pane,&point);
+        SendMessageW(pane,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(point.x,point.y));
+        point=drop; ScreenToClient(pane,&point);
+        SendMessageW(pane,WM_LBUTTONUP,0,MAKELPARAM(point.x,point.y));
+        const auto dropped=owner->poll();
+        assert(dropped.drop && dropped.drop->x==drop.x && dropped.drop->y==drop.y);
+        owner->detach(dropped.drop);
         bool done=false;
         for(int i=0;i<1000;++i){pump();if(owner->poll().detached){done=true;break;}} assert(done);
         assert(!(GetWindowLongPtrW(child,GWL_STYLE)&WS_CHILD));
@@ -221,9 +227,7 @@ int wmain(int argc, wchar_t** argv) {
         std::cout<<"LIVE detached renderer remains responsive"<<std::endl;
         PostMessageW(child,WM_CLOSE,0,0);
     } else if(mode==L"close") {
-        const int x=r.right-grip-caption/2;
-        SendMessageW(pane,WM_MOUSEMOVE,0,MAKELPARAM(x,buttonY));
-        SendMessageW(pane,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,buttonY));
+        owner->close();
         for(int i=0;i<400;++i){pump();if(owner->poll().ended)break;}owner.reset();
     } else {assert(mode==L"owner-exit");owner.reset();}
     assert(WaitForSingleObject(pi.hProcess,10000)==WAIT_OBJECT_0);CloseHandle(pi.hProcess);

@@ -2,19 +2,47 @@
 #include "path.h"
 
 #include <QFile>
+#include <QImage>
+#include <QPainter>
 #include <QStandardPaths>
 
 using namespace Overlay;
 
+namespace {
+SDL_Surface* performancePanel(TTF_Font* font, const char* text, SDL_Color color)
+{
+    if (!text[0]) return nullptr;
+    SDL_Surface* labels = TTF_RenderUTF8_Blended_Wrapped(font, text, color, 520);
+    if (!labels) return nullptr;
+    constexpr int margin = 12, padX = 14, padY = 10;
+    const int width = labels->w + 2*padX, height = labels->h + 2*padY;
+    SDL_Surface* panel = SDL_CreateRGBSurfaceWithFormat(0, margin+width, margin+height, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (panel) {
+        QImage image(static_cast<uchar*>(panel->pixels), panel->w, panel->h, panel->pitch, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QColor(92, 113, 142, 185));
+        painter.setBrush(QColor(16, 21, 30, 234));
+        painter.drawRoundedRect(QRectF(margin+.5, margin+.5, width-1, height-1), 10, 10);
+        painter.end();
+        SDL_Rect destination{margin+padX, margin+padY, labels->w, labels->h};
+        SDL_SetSurfaceBlendMode(labels, SDL_BLENDMODE_BLEND);
+        SDL_BlitSurface(labels, nullptr, panel, &destination);
+    }
+    SDL_FreeSurface(labels);
+    return panel;
+}
+}
+
 OverlayManager::OverlayManager() :
     m_Renderer(nullptr),
-    m_FontData(Path::readDataFile("ModeSeven.ttf")),
     m_UiFontData(readUiFontData())
 {
     memset(m_Overlays, 0, sizeof(m_Overlays));
 
-    m_Overlays[OverlayType::OverlayDebug].color = {0xD0, 0xD0, 0x00, 0xFF};
-    m_Overlays[OverlayType::OverlayDebug].fontSize = 20;
+    m_Overlays[OverlayType::OverlayDebug].color = {0xEE, 0xF4, 0xFF, 0xFF};
+    m_Overlays[OverlayType::OverlayDebug].fontSize = 17;
 
     m_Overlays[OverlayType::OverlayStatusUpdate].color = {0xCC, 0x00, 0x00, 0xFF};
     m_Overlays[OverlayType::OverlayStatusUpdate].fontSize = 26;
@@ -161,6 +189,8 @@ QByteArray OverlayManager::readUiFontData()
         }
     }
 
+    QFile bundled(QStringLiteral(":/res/fonts/Onest-Variable.ttf"));
+    if (bundled.open(QIODevice::ReadOnly)) return bundled.readAll();
     return Path::readDataFile("ModeSeven.ttf");
 }
 
@@ -170,9 +200,7 @@ void OverlayManager::notifyOverlayUpdated(OverlayType type)
         return;
     }
 
-    // Construct the required font to render the overlay
-    // (Beam: messages are Russian, so everything but the English stats uses the UI font)
-    const QByteArray& fontData = type == OverlayDebug ? m_FontData : m_UiFontData;
+    const QByteArray& fontData = m_UiFontData;
     if (m_Overlays[type].font == nullptr) {
         if (fontData.isEmpty()) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -194,18 +222,14 @@ void OverlayManager::notifyOverlayUpdated(OverlayType type)
         }
     }
 
-    // Exchange the old surface with the new one
-    SDL_Surface* oldSurface = (SDL_Surface*)SDL_AtomicSetPtr(
-        (void**)&m_Overlays[type].surface,
-        m_Overlays[type].enabled ?
-            // The _Wrapped variant is required for line breaks to work
-            RenderTextOutlinedWrapped(m_Overlays[type].font,
-                                      m_Overlays[type].text,
-                                      m_Overlays[type].color,
-                                      {0, 0, 0, 255},
-                                      4,
-                                      1024)
-            : nullptr);
+    SDL_Surface* surface = nullptr;
+    if (m_Overlays[type].enabled) {
+        surface = type == OverlayDebug
+            ? performancePanel(m_Overlays[type].font, m_Overlays[type].text, m_Overlays[type].color)
+            : RenderTextOutlinedWrapped(m_Overlays[type].font, m_Overlays[type].text, m_Overlays[type].color,
+                                        {0, 0, 0, 255}, 4, 1024);
+    }
+    SDL_Surface* oldSurface = (SDL_Surface*)SDL_AtomicSetPtr((void**)&m_Overlays[type].surface, surface);
 
     // Notify the renderer
     m_Renderer->notifyOverlayUpdated(type);

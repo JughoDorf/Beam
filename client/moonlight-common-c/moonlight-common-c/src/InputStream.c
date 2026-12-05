@@ -1,4 +1,5 @@
 #include "Limelight-internal.h"
+#include <stddef.h>
 
 static SOCKET inputSock = INVALID_SOCKET;
 static unsigned char currentAesIv[16];
@@ -6,6 +7,7 @@ static bool initialized;
 static bool encryptedControlStream;
 static bool needsBatchedScroll;
 static int batchedScrollDelta;
+
 static PPLT_CRYPTO_CONTEXT cryptoContext;
 
 static LINKED_BLOCKING_QUEUE packetQueue;
@@ -118,6 +120,7 @@ int initializeInputStream(void) {
     // Start with the virtual mouse centered
     absCurrentPosX = absCurrentPosY = 0.5f;
 
+    memset(currentQueuedControllerPacket, 0, sizeof(currentQueuedControllerPacket));
     memset(currentGamepadSensorState, 0, sizeof(currentGamepadSensorState));
     memset(&currentRelativeMouseState, 0, sizeof(currentRelativeMouseState));
     memset(&currentAbsoluteMouseState, 0, sizeof(currentAbsoluteMouseState));
@@ -128,11 +131,10 @@ int initializeInputStream(void) {
 
 // Destroys and cleans up the input stream
 void destroyInputStream(void) {
-    PLINKED_BLOCKING_QUEUE_ENTRY entry, nextEntry;
-
     PltDestroyCryptoContext(cryptoContext);
 
-    entry = LbqDestroyLinkedBlockingQueue(&packetQueue);
+    PLINKED_BLOCKING_QUEUE_ENTRY entry = LbqDestroyLinkedBlockingQueue(&packetQueue);
+    PLINKED_BLOCKING_QUEUE_ENTRY nextEntry;
 
     while (entry != NULL) {
         nextEntry = entry->flink;
@@ -232,31 +234,43 @@ static PPACKET_HOLDER allocatePacketHolder(int extraLength) {
     }
 }
 
-// Beam: view-only mode. While set, no input packet leaves the client, including
-// the mouse wiggle the connection code sends to wake the host's display. The
-// "enable haptics" packet is protocol setup, not input, and still goes out.
+// View-only blocks desktop input, including the startup mouse movement.
+// An independent controller grant can still allow controller packets.
 static volatile bool beamInputBlocked;
+static volatile bool beamGamepadAllowed;
 
 void LiBeamSetInputBlocked(bool blocked) {
     beamInputBlocked = blocked;
 }
 
-static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
+void LiBeamSetGamepadInputAllowed(bool allowed) {
+    beamGamepadAllowed = allowed;
+}
+
+static bool sendInputPacketBytes(unsigned char* packet, int packetSize, uint8_t channel, uint32_t flags, bool moreData)
+{
     SOCK_RET err;
 
-    if (beamInputBlocked && holder->packet.header.magic != LE32(ENABLE_HAPTICS_MAGIC)) {
-        // Dropped on purpose; not a send failure
-        return true;
+    if (beamInputBlocked) {
+        uint32_t wireMagic;
+        memcpy(&wireMagic, packet + offsetof(NV_INPUT_HEADER, magic), sizeof(wireMagic));
+        const uint32_t magic = LE32(wireMagic);
+        const bool gamepadPacket = magic == MULTI_CONTROLLER_MAGIC_GEN5 || magic == SS_CONTROLLER_ARRIVAL_MAGIC ||
+            magic == SS_CONTROLLER_TOUCH_MAGIC || magic == SS_CONTROLLER_MOTION_MAGIC ||
+            magic == SS_CONTROLLER_BATTERY_MAGIC;
+        if (magic != ENABLE_HAPTICS_MAGIC && !(beamGamepadAllowed && gamepadPacket)) {
+            return true;
+        }
     }
 
     // On GFE 3.22, the entire control stream is encrypted (and support for separate RI encrypted)
     // has been removed. We send the plaintext packet through and the control stream code will do
     // the encryption.
     if (encryptedControlStream) {
-        err = (SOCK_RET)sendInputPacketOnControlStream((unsigned char*)&holder->packet,
-                                                        PACKET_SIZE(holder),
-                                                        holder->channelId,
-                                                        holder->enetPacketFlags,
+        err = (SOCK_RET)sendInputPacketOnControlStream(packet,
+                                                        packetSize,
+                                                        channel,
+                                                        flags,
                                                         moreData);
         if (err < 0) {
             Limelog("Input: sendInputPacketOnControlStream() failed: %d\n", (int) err);
@@ -271,7 +285,7 @@ static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
 
         // Encrypt the message into the output buffer while leaving room for the length
         encryptedSize = sizeof(encryptedBuffer) - sizeof(encryptedLengthPrefix);
-        err = encryptData((unsigned char*)&holder->packet, PACKET_SIZE(holder),
+        err = encryptData(packet, packetSize,
             (unsigned char*)&encryptedBuffer[sizeof(encryptedLengthPrefix)], (int*)&encryptedSize);
         if (err != 0) {
             Limelog("Input: Encryption failed: %d\n", (int)err);
@@ -306,8 +320,8 @@ static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
 
             err = (SOCK_RET)sendInputPacketOnControlStream((unsigned char*) encryptedBuffer,
                                                             (int)(encryptedSize + sizeof(encryptedLengthPrefix)),
-                                                            holder->channelId,
-                                                            holder->enetPacketFlags,
+                                                            channel,
+                                                            flags,
                                                             moreData);
             if (err < 0) {
                 Limelog("Input: sendInputPacketOnControlStream() failed: %d\n", (int) err);
@@ -318,6 +332,11 @@ static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
     }
 
     return true;
+}
+
+static bool sendInputPacket(PPACKET_HOLDER holder, bool moreData) {
+    return sendInputPacketBytes((unsigned char*)&holder->packet, (int)PACKET_SIZE(holder),
+        holder->channelId, holder->enetPacketFlags, moreData);
 }
 
 static void floatToNetfloat(float in, netfloat out) {
@@ -653,7 +672,7 @@ static int sendEnableHaptics(void) {
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
@@ -767,7 +786,7 @@ int LiSendMouseMoveEvent(short deltaX, short deltaY) {
 
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
         if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+            LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
             Limelog("Input queue reached maximum size limit\n");
             freePacketHolder(holder);
 
@@ -827,7 +846,7 @@ int LiSendMousePositionEvent(short x, short y, short referenceWidth, short refer
 
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
         if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+            LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
             Limelog("Input queue reached maximum size limit\n");
             freePacketHolder(holder);
 
@@ -888,7 +907,7 @@ int LiSendMouseButtonEvent(char action, int button) {
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
@@ -966,7 +985,7 @@ int LiSendKeyboardEvent2(short keyCode, char keyAction, char modifiers, char fla
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
@@ -1001,12 +1020,13 @@ int LiSendUtf8TextEvent(const char *text, unsigned int length) {
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
 
     return err;
+
 }
 
 static int sendControllerEventInternal(short controllerNumber, short activeGamepadMask,
@@ -1162,7 +1182,7 @@ static int sendControllerEventInternal(short controllerNumber, short activeGamep
         // Enqueue the new packet holder
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
         if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+            LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
             Limelog("Input queue reached maximum size limit\n");
             freePacketHolder(holder);
         }
@@ -1246,7 +1266,7 @@ int LiSendHighResScrollEvent(short scrollAmount) {
 
             err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
             if (err != LBQ_SUCCESS) {
-                LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+                LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
                 Limelog("Input queue reached maximum size limit\n");
                 freePacketHolder(holder);
                 return err;
@@ -1279,7 +1299,7 @@ int LiSendHighResScrollEvent(short scrollAmount) {
 
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
         if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+            LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
             Limelog("Input queue reached maximum size limit\n");
             freePacketHolder(holder);
         }
@@ -1325,7 +1345,7 @@ int LiSendHighResHScrollEvent(short scrollAmount) {
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
@@ -1376,7 +1396,7 @@ int LiSendTouchEvent(uint8_t eventType, uint32_t pointerId, float x, float y, fl
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
@@ -1429,7 +1449,7 @@ int LiSendPenEvent(uint8_t eventType, uint8_t toolType, uint8_t penButtons,
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
@@ -1474,7 +1494,7 @@ int LiSendControllerArrivalEvent(uint8_t controllerNumber, uint16_t activeGamepa
 
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
         if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+            LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
             Limelog("Input queue reached maximum size limit\n");
             freePacketHolder(holder);
             return err;
@@ -1526,7 +1546,7 @@ int LiSendControllerTouchEvent2(uint8_t controllerNumber, uint8_t eventType, uin
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }
@@ -1592,7 +1612,7 @@ int LiSendControllerMotionEvent(uint8_t controllerNumber, uint8_t motionType, fl
 
         err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
         if (err != LBQ_SUCCESS) {
-            LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+            LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
             Limelog("Input queue reached maximum size limit\n");
             freePacketHolder(holder);
 
@@ -1643,7 +1663,7 @@ int LiSendControllerBatteryEvent(uint8_t controllerNumber, uint8_t batteryState,
 
     err = LbqOfferQueueItem(&packetQueue, holder, &holder->entry);
     if (err != LBQ_SUCCESS) {
-        LC_ASSERT(err == LBQ_BOUND_EXCEEDED);
+        LC_ASSERT(err == LBQ_BOUND_EXCEEDED || err == LBQ_INTERRUPTED);
         Limelog("Input queue reached maximum size limit\n");
         freePacketHolder(holder);
     }

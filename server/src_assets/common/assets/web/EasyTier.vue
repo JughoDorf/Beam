@@ -3,7 +3,7 @@
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
       <h2 class="h4 mb-0">Beam Connect</h2><span class="badge text-bg-secondary">На основе EasyTier</span>
     </div>
-    <p class="text-body-secondary">Нажмите «Создать сеть» — Beam выдаст этому компьютеру ID, проверит общие узлы и включит соединение. По ID к компьютеру можно подключиться из интернета без проброса портов.</p>
+    <p class="text-body-secondary">Beam назначает ID при первом запуске сервера. Нажмите «Создать сеть», чтобы проверить общие узлы и включить подключение из интернета.</p>
     <p v-if="!loaded" role="status">Получаем состояние сети…</p>
     <div v-if="error || loadError || setup.error" class="alert alert-danger" role="alert">{{ error || loadError || setup.error }}</div>
     <p v-if="loaded && !state.installed" class="alert alert-info mb-3">Для подключения выберите компонент «Beam Connect» в установщике Beam Server.</p>

@@ -16,11 +16,18 @@
 #include "platform/common.h"
 #include "thread_safe.h"
 #include "utility.h"
+#ifdef BEAM_RUST_HOST
+  #include "beam/audio_encoder_rust.h"
+  #include "beam/media_queue_rust.h"
+#endif
 
 namespace audio {
   using namespace std::literals;
-  using opus_t = util::safe_ptr<OpusMSEncoder, opus_multistream_encoder_destroy>;
+#ifdef BEAM_RUST_HOST
+  using sample_queue_t = void *;
+#else
   using sample_queue_t = std::shared_ptr<safe::queue_t<std::vector<float>>>;
+#endif
 
   static int start_audio_control(audio_ctx_t &ctx);
   static void stop_audio_control(audio_ctx_t &);
@@ -83,8 +90,12 @@ namespace audio {
     },
   };
 
-  void encodeThread(sample_queue_t samples, config_t config, void *channel_data) {
+#ifdef BEAM_RUST_HOST
+  void encodeThread(sample_queue_t samples, config_t config, void *channel_data, std::atomic_bool &encoder_failed, beam::media_queue &packets) {
+#else
+  void encodeThread(sample_queue_t samples, config_t config, void *channel_data, std::atomic_bool &encoder_failed) {
     auto packets = mail::man->queue<packet_t>(mail::audio_packets);
+#endif
     auto stream = stream_configs[map_stream(config.channels, config.flags[config_t::HIGH_QUALITY])];
     if (config.flags[config_t::CUSTOM_SURROUND_PARAMS]) {
       apply_surround_params(stream, config.customStreamParams);
@@ -93,41 +104,71 @@ namespace audio {
     // Encoding takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::high);
 
-    opus_t opus {opus_multistream_encoder_create(
+    const auto frame_size = config.packetDuration * stream.sampleRate / 1000;
+    int opus_status = OPUS_OK;
+#ifdef BEAM_RUST_HOST
+    const beam_opus_api api {opus_multistream_encoder_create, opus_multistream_encoder_ctl,
+      opus_multistream_encode_float, opus_multistream_encoder_destroy};
+    const beam_opus_format format {stream.sampleRate, stream.channelCount, stream.streams,
+      stream.coupledStreams, stream.bitrate, frame_size};
+    std::unique_ptr<void, decltype(&beam_opus_encoder_free)> opus {
+      beam_opus_encoder_create(&api, &format, stream.mapping, &opus_status), beam_opus_encoder_free};
+#else
+    util::safe_ptr<OpusMSEncoder, opus_multistream_encoder_destroy> opus {opus_multistream_encoder_create(
       stream.sampleRate,
       stream.channelCount,
       stream.streams,
       stream.coupledStreams,
       stream.mapping,
       OPUS_APPLICATION_RESTRICTED_LOWDELAY,
-      nullptr
+      &opus_status
     )};
-
-    opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate));
-    opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0));
+    if (opus) {
+      opus_status = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate));
+      if (opus_status == OPUS_OK) opus_status = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0));
+    }
+#endif
+    if (!opus || opus_status != OPUS_OK) {
+      BOOST_LOG(error) << "Couldn't initialize Opus encoder: "sv << opus_strerror(opus_status);
+      encoder_failed.store(true, std::memory_order_release);
+      return;
+    }
 
     BOOST_LOG(info) << "Opus initialized: "sv << stream.sampleRate / 1000 << " kHz, "sv
                     << stream.channelCount << " channels, "sv
                     << stream.bitrate / 1000 << " kbps (total), LOWDELAY"sv;
 
-    auto frame_size = config.packetDuration * stream.sampleRate / 1000;
+#ifdef BEAM_RUST_HOST
+    std::vector<float> sample(frame_size * stream.channelCount);
+    constexpr std::size_t max_packet_size = 1400;
+    while (beam_pcm_queue_pop(samples, sample.data(), sample.size())) {
+      auto packet = std::make_unique<std::uint8_t[]>(max_packet_size);
+      int bytes = beam_opus_encode(opus.get(), sample.data(), sample.size(), packet.get(), max_packet_size);
+#else
     while (auto sample = samples->pop()) {
       buffer_t packet {1400};
-
       int bytes = opus_multistream_encode_float(opus.get(), sample->data(), frame_size, std::begin(packet), packet.size());
+#endif
       if (bytes < 0) {
         BOOST_LOG(error) << "Couldn't encode audio: "sv << opus_strerror(bytes);
-        packets->stop();
-
+        encoder_failed.store(true, std::memory_order_release);
         return;
       }
 
+#ifdef BEAM_RUST_HOST
+      packets.push(channel_data, packet.release(), static_cast<std::size_t>(bytes));
+#else
       packet.fake_resize(bytes);
       packets->raise(channel_data, std::move(packet));
+#endif
     }
   }
 
+#ifdef BEAM_RUST_HOST
+  void capture(safe::mail_t mail, config_t config, void *channel_data, beam::media_queue &packets) {
+#else
   void capture(safe::mail_t mail, config_t config, void *channel_data) {
+#endif
     auto shutdown_event = mail->event<bool>(mail::shutdown);
     if (!config::audio.stream || config.input_only) {
       shutdown_event->view();
@@ -195,11 +236,27 @@ namespace audio {
       }
     }
 
+    if (config.packetDuration < 1 || config.packetDuration > 60) {
+      BOOST_LOG(error) << "Invalid audio packet duration"sv;
+      return;
+    }
     auto frame_size = config.packetDuration * stream.sampleRate / 1000;
     auto mic = control->microphone(stream.mapping, stream.channelCount, stream.sampleRate, frame_size);
     if (!mic) {
       return;
     }
+
+    int samples_per_frame = frame_size * stream.channelCount;
+#ifdef BEAM_RUST_HOST
+    std::unique_ptr<void, decltype(&beam_pcm_queue_free)> samples {
+      beam_pcm_queue_create(samples_per_frame), beam_pcm_queue_free};
+    if (!samples) {
+      return;
+    }
+    std::vector<float> sample_buffer(samples_per_frame);
+#else
+    auto samples = std::make_shared<sample_queue_t::element_type>(30);
+#endif
 
     // Audio is initialized, so we don't want to print the failure message
     init_failure_fg.disable();
@@ -207,21 +264,33 @@ namespace audio {
     // Capture takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::critical);
 
-    auto samples = std::make_shared<sample_queue_t::element_type>(30);
-    std::thread thread {encodeThread, samples, config, channel_data};
+    std::atomic_bool encoder_failed {false};
+#ifdef BEAM_RUST_HOST
+    std::thread thread {encodeThread, samples.get(), config, channel_data, std::ref(encoder_failed), std::ref(packets)};
+#else
+    std::thread thread {encodeThread, samples, config, channel_data, std::ref(encoder_failed)};
+#endif
 
     auto fg = util::fail_guard([&]() {
+#ifdef BEAM_RUST_HOST
+      auto discarded = beam_pcm_queue_stop(samples.get());
+#else
       samples->stop();
+#endif
       thread.join();
+#ifdef BEAM_RUST_HOST
+      if (discarded != 0) {
+        BOOST_LOG(warning) << "Audio capture queue discarded "sv << discarded << " PCM blocks before encoding"sv;
+      }
+#endif
 
       shutdown_event->view();
     });
 
-    int samples_per_frame = frame_size * stream.channelCount;
-
-    while (!shutdown_event->peek()) {
-      std::vector<float> sample_buffer;
-      sample_buffer.resize(samples_per_frame);
+    while (!shutdown_event->peek() && !encoder_failed.load(std::memory_order_acquire)) {
+#ifndef BEAM_RUST_HOST
+      std::vector<float> sample_buffer(samples_per_frame);
+#endif
 
       auto status = mic->sample(sample_buffer);
       switch (status) {
@@ -246,7 +315,13 @@ namespace audio {
           return;
       }
 
+#ifdef BEAM_RUST_HOST
+      if (!beam_pcm_queue_push(samples.get(), sample_buffer.data(), sample_buffer.size())) {
+        break;
+      }
+#else
       samples->raise(std::move(sample_buffer));
+#endif
     }
   }
 

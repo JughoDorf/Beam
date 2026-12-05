@@ -1,5 +1,11 @@
 #include "Limelight-internal.h"
 #include "Rtsp.h"
+#ifdef BEAM_RUST_RTSP_EXCHANGE
+#include "rtsp_exchange.h"
+#endif
+#ifdef BEAM_RUST_SDP
+#include "sdp.h"
+#endif
 
 #define RTSP_CONNECT_TIMEOUT_SEC 10
 #define RTSP_RECEIVE_TIMEOUT_SEC 15
@@ -16,16 +22,15 @@ static bool useEnet;
 static char* controlStreamId;
 static bool encryptedRtspEnabled;
 
-static PPLT_CRYPTO_CONTEXT encryptionCtx;
-static PPLT_CRYPTO_CONTEXT decryptionCtx;
 static uint32_t encryptionSequenceNumber;
 
+#ifndef BEAM_RUST_RTSP_EXCHANGE
+static PPLT_CRYPTO_CONTEXT encryptionCtx;
+static PPLT_CRYPTO_CONTEXT decryptionCtx;
 static SOCKET sock = INVALID_SOCKET;
+#endif
 static ENetHost* client;
 static ENetPeer* peer;
-
-#define CHAR_TO_INT(x) ((x) - '0')
-#define CHAR_IS_DIGIT(x) ((x) >= '0' && (x) <= '9')
 
 // Create RTSP Option
 static POPTION_ITEM createOptionItem(char* option, char* content)
@@ -90,6 +95,7 @@ static bool initializeRtspRequest(PRTSP_MESSAGE msg, char* command, char* target
     return true;
 }
 
+#ifndef BEAM_RUST_RTSP_EXCHANGE
 #define ENCRYPTED_RTSP_BIT 0x80000000
 
 typedef struct _ENC_RTSP_HEADER {
@@ -243,6 +249,8 @@ static bool unsealRtspMessage(char* rawMessage, int rawMessageLen, PRTSP_MESSAGE
     return success;
 }
 
+#endif
+
 // Send RTSP message and get response over ENet
 static bool transactRtspMessageEnet(PRTSP_MESSAGE request, PRTSP_MESSAGE response, bool expectingPayload, int* error) {
     ENetEvent event;
@@ -383,6 +391,43 @@ Exit:
     return ret;
 }
 
+#ifdef BEAM_RUST_RTSP_EXCHANGE
+static bool rtspCancelled(void) {
+    return ConnectionInterrupted;
+}
+
+static bool parseTcpResponse(void* response, char* bytes, int length) {
+    if (parseRtspMessage(response, bytes, length) == RTSP_ERROR_SUCCESS) {
+        return true;
+    }
+    Limelog("Failed to parse RTSP response\n");
+    return false;
+}
+
+static bool transactRtspMessageTcp(PRTSP_MESSAGE request, PRTSP_MESSAGE response, int* error) {
+    *error = -1;
+    if (encryptedRtspEnabled && encryptionSequenceNumber == UINT32_MAX) {
+        return false;
+    }
+    int length;
+    char* bytes = serializeRtspMessage(request, &length);
+    if (bytes == NULL) {
+        return false;
+    }
+    struct sockaddr_storage address = RemoteAddr;
+    SET_PORT((LC_SOCKADDR*)&address, RtspPortNumber);
+    const uint8_t* key = encryptedRtspEnabled ? (const uint8_t*)StreamConfig.remoteInputAesKey : NULL;
+    const uint32_t sequence = encryptedRtspEnabled ? ++encryptionSequenceNumber : 0;
+    bool result = beam_rtsp_transact_tcp(&address, AddrLen, (const uint8_t*)bytes, length,
+        key, sequence, RTSP_CONNECT_TIMEOUT_SEC, RTSP_RECEIVE_TIMEOUT_SEC, rtspCancelled,
+        parseTcpResponse, response, error);
+    free(bytes);
+    if (!result && *error != -1) {
+        Limelog("RTSP exchange failed: %d\n", *error);
+    }
+    return result;
+}
+#else
 // Send RTSP message and get response over TCP
 static bool transactRtspMessageTcp(PRTSP_MESSAGE request, PRTSP_MESSAGE response, int* error) {
     SOCK_RET err;
@@ -516,6 +561,8 @@ Exit:
     sock = INVALID_SOCKET;
     return ret;
 }
+
+#endif
 
 static bool transactRtspMessage(PRTSP_MESSAGE request, PRTSP_MESSAGE response, bool expectingPayload, int* error) {
     if (ConnectionInterrupted) {
@@ -675,6 +722,9 @@ static bool sendVideoAnnounce(PRTSP_MESSAGE response, int* error) {
     return ret;
 }
 
+#ifndef BEAM_RUST_SDP
+#define CHAR_TO_INT(x) ((x) - '0')
+#define CHAR_IS_DIGIT(x) ((x) >= '0' && (x) <= '9')
 static int parseOpusConfigFromParamString(char* paramStr, int channelCount, POPUS_MULTISTREAM_CONFIGURATION opusConfig) {
     int i;
 
@@ -713,6 +763,7 @@ static int parseOpusConfigFromParamString(char* paramStr, int channelCount, POPU
 
     return 0;
 }
+#endif
 
 // Parse the server port from the Transport header
 // Example: unicast;server_port=48000-48001;source=192.168.35.177
@@ -744,6 +795,7 @@ static bool parseServerPortFromTransport(PRTSP_MESSAGE response, uint16_t* port)
     return true;
 }
 
+#ifndef BEAM_RUST_SDP
 // Parses the Opus configuration from an RTSP DESCRIBE response
 static int parseOpusConfigurations(PRTSP_MESSAGE response) {
     HighQualitySurroundSupported = false;
@@ -847,6 +899,8 @@ static int parseOpusConfigurations(PRTSP_MESSAGE response) {
     return 0;
 }
 
+#endif
+
 static bool parseUrlAddrFromRtspUrlString(const char* rtspUrlString, char* destination, size_t destinationLength) {
     char* rtspUrlScratchBuffer;
     char* portSeparator;
@@ -901,6 +955,7 @@ static bool parseUrlAddrFromRtspUrlString(const char* rtspUrlString, char* desti
 }
 
 // SDP attributes are in the form:
+#ifndef BEAM_RUST_SDP
 // a=x-nv-bwe.bwuSafeZoneLowLimit:70\r\n
 bool parseSdpAttributeToUInt(const char* payload, const char* name, uint32_t* val) {
     // Find the entry for the specified attribute name
@@ -940,7 +995,90 @@ bool parseSdpAttributeToInt(const char* payload, const char* name, int* val) {
     return true;
 }
 
+#endif
+
 // Perform RTSP Handshake with the streaming server machine as part of the connection process
+#ifdef BEAM_RUST_SDP
+static bool installBeamDescription(void* context, const uint8_t* payload, int length) {
+    const PSERVER_INFORMATION serverInfo = context;
+    BeamSdpDescription description;
+    if (!beam_sdp_describe(payload, length, StreamConfig.supportedVideoFormats,
+            serverInfo->serverCodecModeSupport,
+            CHANNEL_COUNT_FROM_AUDIO_CONFIGURATION(StreamConfig.audioConfiguration), &description)) {
+        return false;
+    }
+    NegotiatedVideoFormat = description.video_format;
+    ReferenceFrameInvalidationSupported = description.reference_invalidation;
+    SunshineFeatureFlags = description.features;
+    EncryptionFeaturesSupported = description.encryption_supported;
+    EncryptionFeaturesRequested = description.encryption_requested;
+    EncryptionFeaturesEnabled = 0;
+    NormalQualityOpusConfig = description.normal;
+    HighQualityOpusConfig = description.high;
+    HighQualitySurroundSupported = description.high_quality_surround;
+    if ((NegotiatedVideoFormat & VIDEO_FORMAT_MASK_H264) &&
+            (StreamConfig.width > 4096 || StreamConfig.height > 4096)) {
+        Limelog("WARNING: Host PC doesn't support HEVC. Streaming at resolutions above 4K using H.264 will likely fail!\n");
+    }
+    return true;
+}
+#endif
+
+#if defined(BEAM_RUST_RTSP_EXCHANGE) && defined(BEAM_RUST_SDP)
+static_assert(sizeof(BeamRtspSetup) == 24 && offsetof(BeamRtspSetup, connect_data) == 20
+    && sizeof(AudioPingPayload.payload) == sizeof(((BeamRtspSetup*)0)->ping)
+    && sizeof(VideoPingPayload.payload) == sizeof(((BeamRtspSetup*)0)->ping),
+    "Update Rust RTSP setup metadata layout");
+
+static int installBeamSetup(uint8_t stream, const BeamRtspSetup* setup) {
+    if (stream == 0) {
+        LC_ASSERT(AudioPortNumber == 0);
+        AudioPortNumber = setup->port;
+        memset(&AudioPingPayload, 0, sizeof(AudioPingPayload));
+        memcpy(AudioPingPayload.payload, setup->ping, sizeof(AudioPingPayload.payload));
+        Limelog("Audio port: %u\n", AudioPortNumber);
+        return notifyAudioPortNegotiationComplete();
+    }
+    else if (stream == 1) {
+        LC_ASSERT(VideoPortNumber == 0);
+        VideoPortNumber = setup->port;
+        memset(&VideoPingPayload, 0, sizeof(VideoPingPayload));
+        memcpy(VideoPingPayload.payload, setup->ping, sizeof(VideoPingPayload.payload));
+        Limelog("Video port: %u\n", VideoPortNumber);
+    }
+    else {
+        LC_ASSERT(stream == 2 && ControlPortNumber == 0);
+        ControlPortNumber = setup->port;
+        ControlConnectData = setup->connect_data;
+        Limelog("Control port: %u\n", ControlPortNumber);
+    }
+    return 0;
+}
+
+static uint8_t* beamAnnouncement(int* length) {
+    return (uint8_t*)getSdpPayloadForStreamConfig(rtspClientVersion, length);
+}
+
+static void freeBeamAnnouncement(uint8_t* payload) {
+    free(payload);
+}
+
+static int startBeamRtspSession(PSERVER_INFORMATION serverInfo) {
+    struct sockaddr_storage address = RemoteAddr;
+    SET_PORT((LC_SOCKADDR*)&address, RtspPortNumber);
+    const BeamRtspSessionHooks hooks = {
+        .context = serverInfo,
+        .describe = installBeamDescription,
+        .setup = installBeamSetup,
+        .sdp = beamAnnouncement,
+        .free_sdp = freeBeamAnnouncement,
+        .cancelled = rtspCancelled,
+    };
+    return beam_rtsp_start_session(&address, AddrLen, urlAddr, rtspTargetUrl,
+        (const uint8_t*)StreamConfig.remoteInputAesKey, &hooks);
+}
+#endif
+
 int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     int ret;
 
@@ -953,8 +1091,10 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
     controlStreamId = APP_VERSION_AT_LEAST(7, 1, 431) ? "streamid=control/13/0" : "streamid=control/1/0";
     AudioEncryptionEnabled = false;
     encryptedRtspEnabled = serverInfo->rtspSessionUrl && strstr(serverInfo->rtspSessionUrl, "rtspenc://");
+#ifndef BEAM_RUST_RTSP_EXCHANGE
     encryptionCtx = PltCreateCryptoContext();
     decryptionCtx = PltCreateCryptoContext();
+#endif
 
     // HACK: In order to get GFE to respect our request for a lower audio bitrate, we must
     // fake our target address so it doesn't match any of the PC's local interfaces. It seems
@@ -1006,6 +1146,12 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             rtspClientVersion = 14;
             break;
     }
+
+#if defined(BEAM_RUST_RTSP_EXCHANGE) && defined(BEAM_RUST_SDP)
+    if (!useEnet && encryptedRtspEnabled && APP_VERSION_AT_LEAST(7, 1, 431)) {
+        return startBeamRtspSession(serverInfo);
+    }
+#endif
 
     // Setup ENet if required by this GFE version
     if (useEnet) {
@@ -1087,6 +1233,14 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
             goto Exit;
         }
 
+#ifdef BEAM_RUST_SDP
+        if (!installBeamDescription(serverInfo, (const uint8_t*)response.payload, response.payloadLength)) {
+            Limelog("Invalid RTSP DESCRIBE stream parameters\n");
+            freeMessage(&response);
+            ret = -1;
+            goto Exit;
+        }
+#else
         if ((StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_AV1) && strstr(response.payload, "AV1/90000")) {
             if ((serverInfo->serverCodecModeSupport & SCM_AV1_HIGH10_444) && (StreamConfig.supportedVideoFormats & VIDEO_FORMAT_AV1_HIGH10_444)) {
                 NegotiatedVideoFormat = VIDEO_FORMAT_AV1_HIGH10_444;
@@ -1160,6 +1314,7 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         if (ret != 0) {
             goto Exit;
         }
+#endif
 
         freeMessage(&response);
     }
@@ -1209,7 +1364,10 @@ int performRtspHandshake(PSERVER_INFORMATION serverInfo) {
         // Let the audio stream know the port number is now finalized.
         // NB: This is needed because audio stream init happens before RTSP,
         // which is not the case for the video stream.
-        notifyAudioPortNegotiationComplete();
+        ret = notifyAudioPortNegotiationComplete();
+        if (ret != 0) {
+            goto Exit;
+        }
 
         sessionId = getOptionContent(response.options, "Session");
 
@@ -1434,9 +1592,11 @@ Exit:
         sessionIdString = NULL;
     }
 
+#ifndef BEAM_RUST_RTSP_EXCHANGE
     PltDestroyCryptoContext(encryptionCtx);
     PltDestroyCryptoContext(decryptionCtx);
     decryptionCtx = encryptionCtx = NULL;
+#endif
 
     return ret;
 }

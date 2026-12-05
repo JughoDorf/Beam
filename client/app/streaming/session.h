@@ -399,6 +399,8 @@ private:
     SDL_Cursor* m_BeamDrawingCursor = nullptr;
     BeamMenu m_BeamMenu = BeamMenu::Root;
     BeamDiagnosticReport m_BeamDiagnostics;
+    void beamPollStatistics(uint32_t now);
+    uint32_t m_BeamStatsUpdatedAt = 0;
     std::unique_ptr<BeamPipWindow> m_BeamPip;
     // Remembered test-decoder results (null when disabled); verified once against the stream decoder
     std::unique_ptr<BeamDecoderCache> m_BeamDecoderCache;

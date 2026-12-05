@@ -13,6 +13,7 @@
 ; -DPREVIEW builds a look-only copy for screenshots: no admin rights, nothing is installed.
 
 Unicode true
+CRCCheck force
 SetFont "Segoe UI" 9
 ManifestDPIAware true
 ; Not solid: the two setups are already LZMA archives and are stored as they are;
@@ -51,17 +52,20 @@ SetCompressorDictSize 32
 !ifndef OUTFILE
   !define OUTFILE "BeamSetup-${VERSION}.exe"
 !endif
+!ifndef CLIENT_SIZE_KB
+  !define CLIENT_SIZE_KB 88000
+!endif
 
 !define SERVER_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BeamServer"
 !define CLIENT_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BeamClient"
 !define WEB_UI "https://localhost:49001"
 
 Name "Beam ${VERSION}"
-Caption "Установка Beam ${VERSION}"
+Caption "Project Beam · Установка"
 OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Beam"
 BrandingText "Project Beam"
-ShowInstDetails show
+ShowInstDetails hide
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -73,12 +77,12 @@ ShowInstDetails show
 !define MUI_ICON "${ICON}"
 !define MUI_ABORTWARNING
 !define MUI_ABORTWARNING_TEXT "Прервать установку Beam?"
-; makensis works in this script's folder, so the artwork paths are relative to it.
+!define MUI_BGCOLOR "FFFFFF"
+!define MUI_INSTFILESPAGE_COLORS "152643 F1F5FC"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "art\wizard.bmp"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
 !define MUI_HEADERIMAGE_BITMAP "art\header.bmp"
-!define MUI_COMPONENTSPAGE_SMALLDESC
 
 Var FinishText
 Var ServerDone
@@ -86,23 +90,21 @@ Var ClientDone
 Var Problems
 Var FreshServer
 
-!define MUI_WELCOMEPAGE_TITLE "Установка Beam ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Beam — удалённый доступ для работы и игр.$\r$\n$\r$\nУстановите сервер, клиент или оба компонента. Интернет-модуль Beam Connect можно выбрать отдельно.$\r$\n$\r$\nЕсли Beam уже установлен, мастер обновит его с сохранением учётных записей и настроек."
+!define MUI_WELCOMEPAGE_TITLE "Установите Beam ${VERSION}"
+!define MUI_WELCOMEPAGE_TEXT "Удалённый доступ к компьютерам Windows для работы и игр.$\r$\n$\r$\nВыберите, будет ли этот компьютер принимать подключения, подключаться к другим устройствам или выполнять обе задачи.$\r$\n$\r$\nПри обновлении сохраняются учётные записи и настройки."
 !insertmacro MUI_PAGE_WELCOME
-!define MUI_COMPONENTSPAGE_TEXT_TOP "Выберите, что установить. Сервер нужен на компьютере, к которому подключаются; клиент — на том, с которого подключаются. Можно поставить оба."
-!define MUI_COMPONENTSPAGE_TEXT_COMPLIST "Компоненты:"
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE ComponentsLeave
-!insertmacro MUI_PAGE_COMPONENTS
-!define MUI_DIRECTORYPAGE_TEXT_TOP "Сервер и клиент устанавливаются в одну папку (в подпапки Server и Client). Если Beam уже установлен, выбрана его папка."
+Page custom ComponentsPage ComponentsLeave
+!define MUI_PAGE_HEADER_TEXT "Папка Beam"
+!define MUI_PAGE_HEADER_SUBTEXT "Выберите, где будут находиться программы"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "Beam создаст папки Server и Client для выбранных компонентов. При обновлении автоматически предлагается папка установленной версии."
 !insertmacro MUI_PAGE_DIRECTORY
 ; The admin password page of the server installer (admin_password.nsh), shown for a fresh server install
 Page custom AdminPasswordPage AdminPasswordLeave
-!define MUI_FINISHPAGE_NOAUTOCLOSE
-!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Установка завершена"
-!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "Нажмите «Далее», чтобы посмотреть, как подключиться."
+!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Компоненты готовы"
+!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "Выберите, что открыть после установки"
 !insertmacro MUI_PAGE_INSTFILES
 
-!define MUI_FINISHPAGE_TITLE "Beam готов"
+!define MUI_FINISHPAGE_TITLE "Beam установлен"
 !define MUI_FINISHPAGE_TEXT "$FinishText"
 !define MUI_FINISHPAGE_TEXT_LARGE
 !define MUI_FINISHPAGE_RUN
@@ -157,7 +159,7 @@ SectionGroupEnd
 SectionGroup /e "Клиент Beam ${CLIENT_VERSION}" GrpClient
   Section "Клиент" SecClient
     SectionIn 1 3
-    AddSize 88000
+    AddSize ${CLIENT_SIZE_KB}
     !ifndef PREVIEW
       Call InstallClient
     !endif
@@ -180,22 +182,14 @@ Section "-Summary"
     DetailPrint "Просмотр оформления: ничего не установлено."
   !endif
   Call BuildFinishText
+  ${If} $Problems != ""
+    SetErrorLevel 1
+  ${EndIf}
 SectionEnd
 
 !define BEAM_PASSWORD_PAGE_ONLY
 !include "admin_password.nsh"
-
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${GrpServer} "Позволяет подключаться к этому компьютеру. Работает как служба Windows и появляется в трее."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecServer} "Служба Beam Server, панель управления и брандмауэр. Нужен на компьютере, к которому подключаются."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecAutostart} "Сервер запускается при включении компьютера, ещё до входа в Windows."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecGamepad} "Драйвер ViGEmBus: геймпады клиента работают на этом компьютере как Xbox 360 / DualShock 4."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecVirtual} "Драйвер SudoVDA: экран нужного разрешения и частоты на время сеанса, например для игр или без монитора."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecEasyTier} "Необязательный модуль интернет-соединения (около 34 МБ): ID этого компьютера для подключения через интернет. Сеть включается в панели сервера → «Интернет»."
-  !insertmacro MUI_DESCRIPTION_TEXT ${GrpClient} "Программа Beam для подключения к другим компьютерам."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecClient} "Программа Beam для подключения к другим компьютерам: ярлыки в меню «Пуск» и на рабочем столе."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecClientId} "Модуль Beam Connect для клиента (около 34 МБ): вход на компьютер по Beam ID через интернет, без настройки роутера. Сеть включается только при подключении по ID."
-!insertmacro MUI_FUNCTION_DESCRIPTION_END
+!include "bundle_components.nsh"
 
 ; ------------------------------------------------------------------ setup
 
@@ -222,26 +216,6 @@ Function .onInit
   ${If} ${FileExists} "$INSTDIR\Server\easytier\beam-easytier-host.exe"
   ${OrIf} ${FileExists} "$INSTDIR\Connect\beam-easytier-host.exe"
     !insertmacro SelectSection ${SecEasyTier}
-  ${EndIf}
-FunctionEnd
-
-Function .onSelChange
-  ${IfNot} ${SectionIsSelected} ${SecServer}
-    !insertmacro UnselectSection ${SecAutostart}
-    !insertmacro UnselectSection ${SecGamepad}
-    !insertmacro UnselectSection ${SecVirtual}
-    !insertmacro UnselectSection ${SecEasyTier}
-  ${EndIf}
-  ${IfNot} ${SectionIsSelected} ${SecClient}
-    !insertmacro UnselectSection ${SecClientId}
-  ${EndIf}
-FunctionEnd
-
-Function ComponentsLeave
-  ${IfNot} ${SectionIsSelected} ${SecServer}
-  ${AndIfNot} ${SectionIsSelected} ${SecClient}
-    MessageBox MB_ICONINFORMATION "Выберите сервер, клиент или оба."
-    Abort
   ${EndIf}
 FunctionEnd
 
@@ -306,7 +280,11 @@ Function InstallServer
     StrCpy $2 '$2 /ADMINPASSWORDFILE="$3"'
   ${EndIf}
   ; /D must come last and unquoted.
+  ClearErrors
   ExecWait '"$PLUGINSDIR\BeamServerSetup.exe" $2 /D=$INSTDIR' $0
+  ${If} ${Errors}
+    StrCpy $0 2
+  ${EndIf}
   Delete $3
   Delete "$PLUGINSDIR\BeamServerSetup.exe"
   ${If} $0 == 0
@@ -333,7 +311,11 @@ Function InstallClient
     StrCpy $2 "$2 /NOEASYTIER"
   ${EndIf}
   ; /D must come last and unquoted.
+  ClearErrors
   ExecWait '"$PLUGINSDIR\BeamClientSetup.exe" $2 /D=$INSTDIR' $0
+  ${If} ${Errors}
+    StrCpy $0 2
+  ${EndIf}
   Delete "$PLUGINSDIR\BeamClientSetup.exe"
   ${If} $0 == 0
     StrCpy $ClientDone 1
@@ -368,6 +350,9 @@ Function BuildFinishText
 FunctionEnd
 
 Function FinishPageShow
+  ${If} $Problems != ""
+    ${NSD_SetText} $mui.FinishPage.Title "Проверьте результат"
+  ${EndIf}
   ${If} $ClientDone != 1
     SendMessage $mui.FinishPage.Run ${BM_SETCHECK} 0 0
     ShowWindow $mui.FinishPage.Run ${SW_HIDE}

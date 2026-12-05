@@ -1,12 +1,15 @@
 /**
  * @file src/main.cpp
- * @brief Definitions for the main entry point for Sunshine.
+ * @brief Native resources and startup operations for the Beam server.
  */
 // standard includes
 #include <codecvt>
 #include <csignal>
 #include <fstream>
+#include <future>
 #include <iostream>
+#include <new>
+#include <optional>
 
 // local includes
 #include "confighttp.h"
@@ -22,8 +25,17 @@
 #include "upnp.h"
 #include "uuid.h"
 #include "video.h"
+#include "src/beam/auto_config.h"
 #include "src/beam/users.h"
 #include "src/beam/easytier.h"
+#include "src/beam/version.h"
+#ifdef BEAM_RUST_HOST
+  #include "src/beam/host_runtime.h"
+  #ifdef _WIN32
+    #include "src/beam/stream_tuning_rust.h"
+    #include "src/beam/win32_session.h"
+  #endif
+#endif
 
 #ifdef _WIN32
   #include "platform/windows/misc.h"
@@ -77,7 +89,7 @@ std::map<std::string_view, std::function<int(const char *name, int argc, char **
 #endif
 };
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(BEAM_RUST_HOST)
 LRESULT CALLBACK SessionMonitorWindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
   switch (uMsg) {
     case WM_CLOSE:
@@ -146,10 +158,135 @@ void mainThreadLoop(const std::shared_ptr<safe::event_t<bool>> &shutdown_event) 
   }
 }
 
-int main(int argc, char *argv[]) {
-  lifetime::argv = argv;
+#if defined(_WIN32) && !defined(BEAM_RUST_HOST)
+/** Owns the hidden Windows session monitor and its message thread. */
+class session_monitor_t {
+public:
+  session_monitor_t() {
+    std::promise<HWND> window;
+    std::promise<void> finished;
+    window_ = window.get_future();
+    finished_ = finished.get_future();
+    thread_ = std::thread([window = std::move(window), finished = std::move(finished)]() mutable {
+      finished.set_value_at_thread_exit();
+      WNDCLASSA wnd_class {};
+      wnd_class.lpszClassName = "SunshineSessionMonitorClass";
+      wnd_class.lpfnWndProc = SessionMonitorWindowProc;
+      if (!RegisterClassA(&wnd_class)) {
+        window.set_value(nullptr);
+        BOOST_LOG(error) << "Failed to register session monitor window class"sv << std::endl;
+        return;
+      }
 
-  task_pool_util::TaskPool::task_id_t force_shutdown = nullptr;
+      auto wnd = CreateWindowExA(
+        0,
+        wnd_class.lpszClassName,
+        "Sunshine Session Monitor Window",
+        0,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr
+      );
+
+      window.set_value(wnd);
+
+      if (!wnd) {
+        BOOST_LOG(error) << "Failed to create session monitor window"sv << std::endl;
+        return;
+      }
+
+      ShowWindow(wnd, SW_HIDE);
+
+      // Run the message loop for our window
+      MSG msg {};
+      while (GetMessage(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+      }
+    });
+  }
+
+  ~session_monitor_t() {
+    if (window_.wait_for(1s) == std::future_status::ready) {
+      if (auto window = window_.get()) {
+        PostMessage(window, WM_CLOSE, 0, 0);
+      }
+      if (finished_.wait_for(1s) == std::future_status::ready) {
+        thread_.join();
+        return;
+      }
+      BOOST_LOG(warning) << "Session monitor thread did not finish in time";
+    } else {
+      BOOST_LOG(warning) << "Session monitor window did not initialize in time";
+    }
+    // The thread owns its promises and can still finish after this timeout.
+    thread_.detach();
+  }
+
+private:
+  std::future<HWND> window_;
+  std::future<void> finished_;
+  std::thread thread_;
+};
+#elif defined(_WIN32)
+static void handle_windows_session_event(beam::windows_session::event event, std::int32_t status) noexcept {
+  using notification = beam::windows_session::event;
+  switch (event) {
+    case notification::end_session:
+      BOOST_LOG(info) << "Received WM_ENDSESSION"sv;
+      lifetime::exit_sunshine(0, false);
+      return;
+    case notification::close_console:
+      BOOST_LOG(info) << "Console closed handler called"sv;
+      lifetime::exit_sunshine(0, false);
+      return;
+    case notification::register_class_failed:
+      BOOST_LOG(error) << "Failed to register session monitor window class, error "sv << status;
+      return;
+    case notification::create_window_failed:
+      BOOST_LOG(error) << "Failed to create session monitor window, error "sv << status;
+      return;
+    case notification::start_thread_failed:
+      BOOST_LOG(error) << "Failed to start session monitor thread, error "sv << status;
+      return;
+    case notification::thread_timeout:
+      BOOST_LOG(warning) << "Session monitor thread did not finish in time"sv;
+      return;
+    case notification::register_console_failed:
+      BOOST_LOG(warning) << "Failed to register console close handler, error "sv << status;
+      return;
+  }
+}
+#endif
+
+/** Native resources survive until network workers and registrations are released. */
+struct native_host_t {
+  std::unique_ptr<logging::deinit_t> log;
+  std::unique_ptr<platf::deinit_t> display;
+#ifdef _WIN32
+  #ifdef BEAM_RUST_HOST
+  std::unique_ptr<void, decltype(&beam::windows_session::beam_win32_session_free)> session_monitor {
+    nullptr, beam::windows_session::beam_win32_session_free
+  };
+  #else
+  std::optional<session_monitor_t> session_monitor;
+  #endif
+#endif
+  std::shared_ptr<safe::event_t<bool>> shutdown;
+  std::optional<beam::easytier::Lifetime> connect;
+  std::unique_ptr<platf::deinit_t> platform;
+  std::unique_ptr<platf::deinit_t> process;
+  std::unique_ptr<platf::deinit_t> input;
+  bool tray_started = false;
+};
+
+static bool configure_host(native_host_t &host, int argc, char **argv, int &exit_code) {
+  lifetime::argv = argv;
 
 #ifdef _WIN32
   // Avoid searching the PATH in case a user has configured their system insecurely
@@ -171,18 +308,21 @@ int main(int argc, char *argv[]) {
 
   // parse config file
   if (config::parse(argc, argv)) {
-    return 0;
+    return false;
   }
 
-  auto log_deinit_guard = logging::init(config::sunshine.min_log_level, config::sunshine.log_file);
-  if (!log_deinit_guard) {
+  host.log = logging::init(config::sunshine.min_log_level, config::sunshine.log_file);
+  if (!host.log) {
     BOOST_LOG(error) << "Logging failed to initialize"sv;
   }
 
   // logging can begin at this point
   // if anything is logged prior to this point, it will appear in stdout, but not in the log viewer in the UI
   // the version should be printed to the log before anything else
-  BOOST_LOG(info) << PROJECT_NAME << " version: " << PROJECT_VERSION << " commit: " << PROJECT_VERSION_COMMIT;
+  BOOST_LOG(info) << PROJECT_NAME << " version: " << beam::product_version() << " commit: " << PROJECT_VERSION_COMMIT;
+#ifdef BEAM_RUST_HOST
+  BOOST_LOG(info) << "Beam Rust host runtime active"sv;
+#endif
 
   // Log publisher metadata
   log_publisher_data();
@@ -203,17 +343,21 @@ int main(int argc, char *argv[]) {
         BOOST_LOG(info) << '\t' << key;
       }
 
-      return 7;
+      exit_code = 7;
+      return false;
     }
 
-    return fn->second(argv[0], config::sunshine.cmd.argc, config::sunshine.cmd.argv);
+    exit_code = fn->second(argv[0], config::sunshine.cmd.argc, config::sunshine.cmd.argv);
+    return false;
   }
+  return true;
+}
 
+static void prepare_host(native_host_t &host) {
   // Adding guard here first as it also performs recovery after crash,
   // otherwise people could theoretically end up without display output.
-  // It also should be destroyed before forced shutdown to expedite the cleanup.
-  auto display_device_deinit_guard = display_device::init(platf::appdata() / "display_device.state", config::video);
-  if (!display_device_deinit_guard) {
+  host.display = display_device::init(platf::appdata() / "display_device.state", config::video);
+  if (!host.display) {
     BOOST_LOG(error) << "Display device session failed to initialize"sv;
   }
 
@@ -230,154 +374,88 @@ int main(int argc, char *argv[]) {
     nvprefs_instance.unload();
   }
 
+  #ifdef BEAM_RUST_HOST
+  platf::prepare_stream_tuning();
+  #else
   // Wait as long as possible to terminate Sunshine.exe during logoff/shutdown
   SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY);
-
-  // We must create a hidden window to receive shutdown notifications since we load gdi32.dll
-  std::promise<HWND> session_monitor_hwnd_promise;
-  auto session_monitor_hwnd_future = session_monitor_hwnd_promise.get_future();
-  std::promise<void> session_monitor_join_thread_promise;
-  auto session_monitor_join_thread_future = session_monitor_join_thread_promise.get_future();
-
-  std::thread session_monitor_thread([&]() {
-    session_monitor_join_thread_promise.set_value_at_thread_exit();
-
-    WNDCLASSA wnd_class {};
-    wnd_class.lpszClassName = "SunshineSessionMonitorClass";
-    wnd_class.lpfnWndProc = SessionMonitorWindowProc;
-    if (!RegisterClassA(&wnd_class)) {
-      session_monitor_hwnd_promise.set_value(nullptr);
-      BOOST_LOG(error) << "Failed to register session monitor window class"sv << std::endl;
-      return;
-    }
-
-    auto wnd = CreateWindowExA(
-      0,
-      wnd_class.lpszClassName,
-      "Sunshine Session Monitor Window",
-      0,
-      CW_USEDEFAULT,
-      CW_USEDEFAULT,
-      CW_USEDEFAULT,
-      CW_USEDEFAULT,
-      nullptr,
-      nullptr,
-      nullptr,
-      nullptr
-    );
-
-    session_monitor_hwnd_promise.set_value(wnd);
-
-    if (!wnd) {
-      BOOST_LOG(error) << "Failed to create session monitor window"sv << std::endl;
-      return;
-    }
-
-    ShowWindow(wnd, SW_HIDE);
-
-    // Run the message loop for our window
-    MSG msg {};
-    while (GetMessage(&msg, nullptr, 0, 0) > 0) {
-      TranslateMessage(&msg);
-      DispatchMessage(&msg);
-    }
-  });
-
-  auto session_monitor_join_thread_guard = util::fail_guard([&]() {
-    if (session_monitor_hwnd_future.wait_for(1s) == std::future_status::ready) {
-      if (HWND session_monitor_hwnd = session_monitor_hwnd_future.get()) {
-        PostMessage(session_monitor_hwnd, WM_CLOSE, 0, 0);
-      }
-
-      if (session_monitor_join_thread_future.wait_for(1s) == std::future_status::ready) {
-        session_monitor_thread.join();
-        return;
-      } else {
-        BOOST_LOG(warning) << "session_monitor_join_thread_future reached timeout";
-      }
-    } else {
-      BOOST_LOG(warning) << "session_monitor_hwnd_future reached timeout";
-    }
-
-    session_monitor_thread.detach();
-  });
-
+  host.session_monitor.emplace();
+  #endif
 #endif
 
+  // The shutdown event stays available to native network workers until they join.
   task_pool.start(1);
-
-  // Create signal handler after logging has been initialized
-  auto shutdown_event = mail::man->event<bool>(mail::shutdown);
-  on_signal(SIGINT, [&force_shutdown, &display_device_deinit_guard, shutdown_event]() {
-    BOOST_LOG(info) << "Interrupt handler called"sv;
-
-    auto task = []() {
-      BOOST_LOG(fatal) << "10 seconds passed, yet Sunshine's still running: Forcing shutdown"sv;
+  host.shutdown = mail::man->event<bool>(mail::shutdown);
+  auto request_stop = [shutdown = host.shutdown](bool interrupt) {
+    BOOST_LOG(info) << (interrupt ? "Interrupt handler called"sv : "Terminate handler called"sv);
+    if (interrupt) {
+      proc::proc.terminate();
+    }
+    task_pool.pushDelayed([]() {
+      BOOST_LOG(fatal) << "10 seconds passed, yet Beam is still running: forcing shutdown"sv;
       logging::log_flush();
       lifetime::debug_trap();
-    };
-
-    proc::proc.terminate();
-
-    force_shutdown = task_pool.pushDelayed(task, 10s).task_id;
-
-    shutdown_event->raise(true);
-    display_device_deinit_guard = nullptr;
-  });
-
-  on_signal(SIGTERM, [&force_shutdown, &display_device_deinit_guard, shutdown_event]() {
-    BOOST_LOG(info) << "Terminate handler called"sv;
-
-    auto task = []() {
-      BOOST_LOG(fatal) << "10 seconds passed, yet Sunshine's still running: Forcing shutdown"sv;
-      logging::log_flush();
-      lifetime::debug_trap();
-    };
-    force_shutdown = task_pool.pushDelayed(task, 10s).task_id;
-
-    shutdown_event->raise(true);
-    display_device_deinit_guard = nullptr;
-  });
+    }, 10s);
+    shutdown->raise(true);
+  };
+  on_signal(SIGINT, [request_stop]() { request_stop(true); });
+  on_signal(SIGTERM, [request_stop]() { request_stop(false); });
 
 #ifdef _WIN32
-  // Terminate gracefully on Windows when console window is closed
+  #ifdef BEAM_RUST_HOST
+  host.session_monitor.reset(beam::windows_session::beam_win32_session_start(handle_windows_session_event));
+  #else
   SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
+  #endif
 #endif
 
   proc::refresh(config::stream.file_apps);
 
   // Beam: user accounts before the devices logged in as them are loaded (their rights come from the users)
   beam::users::load();
-  beam::easytier::Lifetime easytier_lifetime;
+  host.connect.emplace();
 
   // If any of the following fail, we log an error and continue event though sunshine will not function correctly.
   // This allows access to the UI to fix configuration problems or view the logs.
 
-  auto platf_deinit_guard = platf::init();
-  if (!platf_deinit_guard) {
+  host.platform = platf::init();
+  if (!host.platform) {
     BOOST_LOG(error) << "Platform failed to initialize"sv;
   }
 
-  auto proc_deinit_guard = proc::init();
-  if (!proc_deinit_guard) {
+  host.process = proc::init();
+  if (!host.process) {
     BOOST_LOG(error) << "Proc failed to initialize"sv;
   }
 
+#ifdef BEAM_RUST_HOST
+  BOOST_LOG(info) << "Beam Rust FEC active"sv;
+  #ifdef _WIN32
+  BOOST_LOG(info) << "Beam Rust UDP send active"sv;
+  #endif
+#else
   reed_solomon_init();
-  auto input_deinit_guard = input::init();
+#endif
+  host.input = input::init();
 
   if (input::probe_gamepads()) {
     BOOST_LOG(warning) << "No gamepad input is available"sv;
   }
 
+#ifdef BEAM_RUST_HOST
+  if (config::created_config_file) beam::auto_config::mark_first_install();
+  beam::auto_config::start();
+#endif
+
   if (video::probe_encoders()) {
 #ifdef _WIN32
     bool allow_probing = video::allow_encoder_probing();
     // Create a temporary virtual display for encoder capability probing
-    if (proc::vDisplayDriverStatus == VDISPLAY::DRIVER_STATUS::OK) {
+    if (VDISPLAY::driverStatus() == VDISPLAY::DRIVER_STATUS::OK && display_device::checkpoint_virtual_display()) {
       std::string probe_uuid_str = PROBE_DISPLAY_UUID;
       auto probe_uuid = uuid_util::uuid_t::parse(probe_uuid_str);
-      auto* probe_guid = (GUID*)(void*)&probe_uuid;
+      GUID probe_guid {};
+      memcpy(&probe_guid, &probe_uuid, sizeof(probe_guid));
 
       BOOST_LOG(info) << "Creating a temporary virtual display to probe for encoders..."sv;
 
@@ -385,19 +463,17 @@ int main(int argc, char *argv[]) {
         VDISPLAY::setRenderAdapterByName(platf::from_utf8(config::video.adapter_name));
       }
 
-      VDISPLAY::createVirtualDisplay(
+      const auto monitor = VDISPLAY::createVirtualDisplay(
         probe_uuid_str.c_str(),
         "Probe",
         800,
         600,
         60,
-        *probe_guid
+        probe_guid
       );
 
-      std::this_thread::sleep_for(500ms);
-
-      // Probe again anyways
-      if (video::probe_encoders()) {
+      if (monitor) std::this_thread::sleep_for(500ms);
+      if (!monitor || video::probe_encoders()) {
         if (allow_probing) {
           BOOST_LOG(error) << "Video failed to find working encoder: allow probing but failed"sv;
         } else {
@@ -405,15 +481,20 @@ int main(int argc, char *argv[]) {
         }
       }
 
-      VDISPLAY::removeVirtualDisplay(*probe_guid);
+#ifdef BEAM_RUST_HOST
+      if (!display_device::revert_configuration_now()) display_device::revert_configuration();
+#endif
+
     } else if (!allow_probing) {
-      BOOST_LOG(error) << "Video failed to find working encoder: probe failed and virtual display driver isn't initialized"sv;
+      BOOST_LOG(error) << "Video failed to find a working encoder and the temporary virtual display was unavailable"sv;
     }
 #else
     BOOST_LOG(error) << "Video failed to find working encoder: probing failed."sv;
 #endif
   }
+}
 
+static bool prepare_protocol() {
   if (http::init()) {
     BOOST_LOG(fatal) << "HTTP interface failed to initialize"sv;
 
@@ -422,30 +503,19 @@ int main(int argc, char *argv[]) {
     std::this_thread::sleep_for(10s);
 #endif
 
-    return -1;
+    return false;
   }
+  return true;
+}
 
-  std::unique_ptr<platf::deinit_t> mDNS;
-  auto sync_mDNS = std::async(std::launch::async, [&mDNS]() {
-    if (config::sunshine.enable_discovery) {
-      mDNS = platf::publish::start();
-    }
-  });
+#ifndef BEAM_RUST_HOST
+static std::unique_ptr<platf::deinit_t> publish_host() {
+  return config::sunshine.enable_discovery ? platf::publish::start() : nullptr;
+}
 
-  std::unique_ptr<platf::deinit_t> upnp_unmap;
-  auto sync_upnp = std::async(std::launch::async, [&upnp_unmap]() {
-    upnp_unmap = upnp::start();
-  });
+#endif
 
-  // FIXME: Temporary workaround: Simple-Web_server needs to be updated or replaced
-  if (shutdown_event->peek()) {
-    return lifetime::desired_exit_code;
-  }
-
-  std::thread httpThread {nvhttp::start};
-  std::thread configThread {confighttp::start};
-  std::thread rtspThread {rtsp_stream::start};
-
+static void wait_for_shutdown(native_host_t &host) {
 #ifdef _WIN32
   // If we're using the default port and GameStream is enabled, warn the user
   if (config::sunshine.port == 47989 && is_gamestream_enabled()) {
@@ -455,6 +525,7 @@ int main(int argc, char *argv[]) {
 #endif
 
   if (tray_is_enabled && config::sunshine.system_tray) {
+    host.tray_started = true;
     BOOST_LOG(info) << "Starting system tray"sv;
 #ifdef _WIN32
     // TODO: Windows has a weird bug where when running as a service and on the first Windows boot,
@@ -468,30 +539,96 @@ int main(int argc, char *argv[]) {
 #endif
   }
 
-  mainThreadLoop(shutdown_event);
+  mainThreadLoop(host.shutdown);
 
   // Wait for shutdown, this is not necessary when we're using the main event loop
-  shutdown_event->view();
+  host.shutdown->view();
+}
 
-  httpThread.join();
-  configThread.join();
-  rtspThread.join();
-
+static void finish_host(native_host_t &host) {
+#ifdef _WIN32
+  #ifdef BEAM_RUST_HOST
+  beam::windows_session::beam_win32_session_stop_console(host.session_monitor.get());
+  #else
+  SetConsoleCtrlHandler(ConsoleCtrlHandler, FALSE);
+  #endif
+#endif
+  // Stop accepting process signals before the shared state and logger are destroyed.
+  std::signal(SIGINT, SIG_IGN);
+  std::signal(SIGTERM, SIG_IGN);
+  host.display.reset();
   task_pool.stop();
   task_pool.join();
 
 #ifdef _WIN32
-  // Restore global NVIDIA control panel settings
+  #ifdef BEAM_RUST_HOST
+  platf::finish_stream_tuning();
+  #endif
   if (nvprefs_instance.owning_undo_file() && nvprefs_instance.load()) {
     nvprefs_instance.restore_global_profile();
     nvprefs_instance.unload();
   }
-
-  // Stop the threaded tray if it was started
-  if (tray_is_enabled && config::sunshine.system_tray) {
+  if (host.tray_started) {
     system_tray::end_tray_threaded();
   }
 #endif
+}
 
+#ifdef BEAM_RUST_HOST
+static const beam_host_operations native_host_operations {
+  []() noexcept { return static_cast<void *>(new (std::nothrow) native_host_t); },
+  [](void *context) noexcept { delete static_cast<native_host_t *>(context); },
+  [](void *context, int argc, char **argv, int *code) noexcept {
+    return configure_host(*static_cast<native_host_t *>(context), argc, argv, *code);
+  },
+  [](void *context) noexcept { prepare_host(*static_cast<native_host_t *>(context)); },
+  []() noexcept { return prepare_protocol(); },
+  [](void *context) noexcept { return static_cast<native_host_t *>(context)->shutdown->peek(); },
+  [](void *context) noexcept { static_cast<native_host_t *>(context)->shutdown->raise(true); },
+  [](void *context) noexcept { wait_for_shutdown(*static_cast<native_host_t *>(context)); },
+  [](void *context) noexcept { finish_host(*static_cast<native_host_t *>(context)); },
+  []() noexcept { return lifetime::desired_exit_code.load(); },
+  []() noexcept -> unsigned {
+    return (config::sunshine.enable_discovery ? 1u : 0u)
+         | (config::sunshine.flags[config::flag::UPNP] ? 2u : 0u);
+  },
+  []() noexcept { return static_cast<void *>(platf::publish::start().release()); },
+  []() noexcept { return static_cast<void *>(upnp::start().release()); },
+  [](void *registration) noexcept { delete static_cast<platf::deinit_t *>(registration); },
+  []() noexcept { return nvhttp::start(); },
+  []() noexcept { return confighttp::start(); },
+  []() noexcept { return rtsp_stream::start(); },
+  []() noexcept { rtsp_stream::request_stop(); }
+};
+
+extern "C" const beam_host_operations *beam_native_host_operations() noexcept {
+  return &native_host_operations;
+}
+#else
+int main(int argc, char *argv[]) {
+  native_host_t host;
+  int code = 0;
+  if (!configure_host(host, argc, argv, code)) {
+    return code;
+  }
+  prepare_host(host);
+  if (!prepare_protocol()) {
+    finish_host(host);
+    return -1;
+  }
+
+  auto discovery = std::async(std::launch::async, publish_host);
+  auto mapping = std::async(std::launch::async, upnp::start);
+  if (!host.shutdown->peek()) {
+    std::thread control {nvhttp::start};
+    std::thread web {confighttp::start};
+    std::thread stream {rtsp_stream::start};
+    wait_for_shutdown(host);
+    control.join();
+    web.join();
+    stream.join();
+  }
+  finish_host(host);
   return lifetime::desired_exit_code;
 }
+#endif

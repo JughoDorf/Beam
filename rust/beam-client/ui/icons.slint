@@ -1,0 +1,37 @@
+import { Theme } from "theme.slint";
+
+export component BeamIcon inherits Image {
+    in property <string> name;
+    source: name == "search" ? @image-url("icons/search.svg") :
+        name == "stretch" ? @image-url("icons/stretch.svg") :
+        name == "monitor" ? @image-url("icons/monitor.svg") :
+        name == "add" ? @image-url("icons/add.svg") :
+        name == "lock" ? @image-url("icons/lock.svg") :
+        name == "sound" ? @image-url("icons/sound.svg") :
+        name == "mute" ? @image-url("icons/mute.svg") :
+        name == "gear" ? @image-url("icons/gear.svg") :
+        name == "back" ? @image-url("icons/back.svg") :
+        name == "refresh" ? @image-url("icons/refresh.svg") :
+        name == "more" ? @image-url("icons/more.svg") :
+        name == "chevron" ? @image-url("icons/chevron.svg") :
+        name == "game" ? @image-url("icons/game.svg") :
+        name == "eye" ? @image-url("icons/eye.svg") :
+        name == "expand" ? @image-url("icons/expand.svg") :
+        name == "pip" ? @image-url("icons/pip.svg") :
+        name == "session" ? @image-url("icons/session.svg") :
+        name == "overlay" ? @image-url("icons/overlay.svg") :
+        name == "draw" ? @image-url("icons/draw.svg") :
+        name == "network" ? @image-url("icons/network.svg") :
+        name == "app" ? @image-url("icons/app.svg") :
+        name == "sleep" ? @image-url("icons/sleep.svg") :
+        name == "exit" ? @image-url("icons/exit.svg") :
+        name == "check" ? @image-url("icons/check.svg") :
+        name == "user" ? @image-url("icons/user.svg") :
+        name == "trash" ? @image-url("icons/trash.svg") :
+        name == "power" ? @image-url("icons/power.svg") :
+        @image-url("icons/monitor.svg");
+    colorize: Theme.muted;
+    image-fit: contain;
+    preferred-width: 18px;
+    preferred-height: 18px;
+}

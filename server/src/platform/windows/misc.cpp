@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iterator>
+#include <mutex>
 #include <set>
 #include <sstream>
 
@@ -32,7 +33,9 @@
 #include <WinSock2.h>
 #include <Windows.h>
 #include <WinUser.h>
-#include <wlanapi.h>
+#ifndef BEAM_RUST_HOST
+  #include <wlanapi.h>
+#endif
 #include <WS2tcpip.h>
 #include <WtsApi32.h>
 #include <sddl.h>
@@ -51,6 +54,14 @@
 #include "src/globals.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#ifdef BEAM_RUST_HOST
+#include "src/beam/qos_rust.h"
+#include "src/beam/stream_tuning_rust.h"
+#include "src/beam/video_send_rust.h"
+#include "src/beam/win32_process_rust.h"
+#include "src/rtsp.h"
+#include "src/stream.h"
+#endif
 #include "src/utility.h"
 
 // UDP_SEND_MSG_SIZE was added in the Windows 10 20H1 SDK
@@ -65,7 +76,7 @@
 
 #include <qos2.h>
 
-#ifndef WLAN_API_MAKE_VERSION
+#if !defined(BEAM_RUST_HOST) && !defined(WLAN_API_MAKE_VERSION)
   #define WLAN_API_MAKE_VERSION(_major, _minor) (((DWORD) (_minor)) << 16 | (_major))
 #endif
 
@@ -118,6 +129,9 @@ namespace platf {
   decltype(QOSAddSocketToFlow) *fn_QOSAddSocketToFlow = nullptr;
   decltype(QOSRemoveSocketFromFlow) *fn_QOSRemoveSocketFromFlow = nullptr;
 
+#ifdef BEAM_RUST_HOST
+  static std::unique_ptr<beam_stream_tuning, decltype(&beam_stream_tuning_free)> stream_tuning {nullptr, beam_stream_tuning_free};
+#else
   HANDLE wlan_handle = nullptr;
 
   decltype(WlanOpenHandle) *fn_WlanOpenHandle = nullptr;
@@ -125,6 +139,7 @@ namespace platf {
   decltype(WlanFreeMemory) *fn_WlanFreeMemory = nullptr;
   decltype(WlanEnumInterfaces) *fn_WlanEnumInterfaces = nullptr;
   decltype(WlanSetInterface) *fn_WlanSetInterface = nullptr;
+#endif
 
   std::filesystem::path appdata() {
     WCHAR sunshine_path[MAX_PATH];
@@ -370,6 +385,7 @@ namespace platf {
     return userToken;
   }
 
+#ifndef BEAM_RUST_HOST
   bool merge_user_environment_block(bp::environment &env, HANDLE shell_token) {
     // Get the target user's environment block
     PVOID env_block;
@@ -405,6 +421,7 @@ namespace platf {
     DestroyEnvironmentBlock(env_block);
     return true;
   }
+#endif
 
   /**
    * @brief Check if the current process is running with system-level privileges.
@@ -439,6 +456,7 @@ namespace platf {
     return ret;
   }
 
+#ifndef BEAM_RUST_HOST
   // Note: This does NOT append a null terminator
   void append_string_to_environment_block(wchar_t *env_block, int &offset, const std::wstring &wstr) {
     std::memcpy(&env_block[offset], wstr.data(), wstr.length() * sizeof(wchar_t));
@@ -473,6 +491,7 @@ namespace platf {
 
     return std::wstring(env_block, offset);
   }
+#endif
 
   LPPROC_THREAD_ATTRIBUTE_LIST allocate_proc_thread_attr_list(DWORD attribute_count) {
     SIZE_T size;
@@ -498,19 +517,17 @@ namespace platf {
 
   /**
    * @brief Create a `bp::child` object from the results of launching a process.
-   * @param process_launched A boolean indicating if the launch was successful.
+   * @param launch_error The Windows error code, or zero after a successful launch.
    * @param cmd The command that was used to launch the process.
    * @param ec A reference to an `std::error_code` object that will store any error that occurred during the launch.
    * @param process_info A reference to a `PROCESS_INFORMATION` structure that contains information about the new process.
    * @return A `bp::child` object representing the new process, or an empty `bp::child` object if the launch failed.
    */
-  bp::child create_boost_child_from_results(bool process_launched, const std::string &cmd, std::error_code &ec, PROCESS_INFORMATION &process_info) {
+  bp::child create_boost_child_from_results(DWORD launch_error, const std::string &cmd, std::error_code &ec, PROCESS_INFORMATION &process_info) {
     // Use RAII to ensure the process is closed when we're done with it, even if there was an error.
-    auto close_process_handles = util::fail_guard([process_launched, process_info]() {
-      if (process_launched) {
-        CloseHandle(process_info.hThread);
-        CloseHandle(process_info.hProcess);
-      }
+    auto close_process_handles = util::fail_guard([&process_info]() {
+      if (process_info.hThread) CloseHandle(process_info.hThread);
+      if (process_info.hProcess) CloseHandle(process_info.hProcess);
     });
 
     if (ec) {
@@ -518,14 +535,17 @@ namespace platf {
       return bp::child();
     }
 
-    if (process_launched) {
-      // If the launch was successful, create a new bp::child object representing the new process
-      auto child = bp::child((bp::pid_t) process_info.dwProcessId);
+    if (!launch_error) {
+      // Take ownership of the original handles. Reopening by PID loses fast
+      // commands and may require more permissions than the launch itself.
+      bp::detail::api::child_handle handle {{process_info.hProcess, process_info.hThread, process_info.dwProcessId, process_info.dwThreadId}};
+      process_info = {};
+      auto child = bp::child(std::move(handle));
+      child.detach();
       BOOST_LOG(info) << cmd << " running with PID "sv << child.id();
       return child;
     } else {
-      auto winerror = GetLastError();
-      BOOST_LOG(error) << "Failed to launch process: "sv << winerror;
+      BOOST_LOG(error) << "Failed to launch process: "sv << launch_error;
       ec = std::make_error_code(std::errc::invalid_argument);
       // We must NOT attach the failed process here, since this case can potentially be induced by ACL
       // manipulation (denying yourself execute permission) to cause an escalation of privilege.
@@ -554,19 +574,13 @@ namespace platf {
       return ec;
     }
 
-    // Execute the callback function while impersonating the user
+    const auto revert = util::fail_guard([]() {
+      if (!RevertToSelf()) {
+        BOOST_LOG(fatal) << "Failed to revert to self after impersonation: "sv << GetLastError();
+        std::terminate();
+      }
+    });
     callback();
-
-    // End impersonation of the logged on user. If this fails (which is extremely unlikely),
-    // we will be running with an unknown user token. The only safe thing to do in that case
-    // is terminate ourselves.
-    if (!RevertToSelf()) {
-      auto winerror = GetLastError();
-      // Log the failure of reverting to self and its error code
-      BOOST_LOG(fatal) << "Failed to revert to self after impersonation: "sv << winerror;
-      DebugBreak();
-    }
-
     return ec;
   }
 
@@ -739,9 +753,11 @@ namespace platf {
    * @param working_dir The working directory for the new process.
    * @param token The user token currently being impersonated or `nullptr` if running as ourselves.
    * @param creation_flags The creation flags for CreateProcess(), which may be modified by this function.
+   * @param search_path The application search path used when resolving associated files.
    * @return A command string suitable for use by CreateProcess().
    */
-  std::wstring resolve_command_string(const std::string &raw_cmd, const std::wstring &working_dir, HANDLE token, DWORD &creation_flags) {
+  std::wstring resolve_command_string(const std::string &raw_cmd, const std::wstring &working_dir, HANDLE token, DWORD &creation_flags,
+    std::wstring_view search_path = {}) {
     std::wstring raw_cmd_w = from_utf8(raw_cmd);
 
     // First, convert the given command into parts so we can get the executable/file/URL without parameters
@@ -894,6 +910,13 @@ namespace platf {
         case L'd':
         case L'v':
           {
+#ifdef BEAM_RUST_HOST
+            namespace launch = beam::win32_process;
+            std::array<WCHAR, 32768> path;
+            const auto used = launch::beam_win32_find_launch_file(launch::view(raw_target), launch::view(working_dir),
+              launch::view(search_path), path.data(), path.size());
+            match_replacement = used ? std::wstring(path.data(), used) : raw_target;
+#else
             std::array<WCHAR, MAX_PATH> path;
             std::array<PCWCHAR, 2> other_dirs {working_dir.c_str(), nullptr};
 
@@ -913,6 +936,7 @@ namespace platf {
               // We couldn't find the target, so we'll just hope for the best
               match_replacement = raw_target;
             }
+#endif
             break;
           }
 
@@ -956,12 +980,7 @@ namespace platf {
     std::wstring start_dir = from_utf8(working_dir.string());
     HANDLE job = group ? group->native_handle() : nullptr;
     STARTUPINFOEXW startup_info = create_startup_info(file, job ? &job : nullptr, ec);
-    PROCESS_INFORMATION process_info;
-
-    // Clone the environment to create a local copy. Boost.Process (bp) shares the environment with all spawned processes.
-    // Since we're going to modify the 'env' variable by merging user-specific environment variables into it,
-    // we make a clone to prevent side effects to the shared environment.
-    bp::environment cloned_env = env;
+    PROCESS_INFORMATION process_info {};
 
     if (ec) {
       // In the event that startup_info failed, return a blank child process.
@@ -978,6 +997,40 @@ namespace platf {
     // Create a new console for interactive processes and use no console for non-interactive processes
     creation_flags |= interactive ? CREATE_NEW_CONSOLE : CREATE_NO_WINDOW;
 
+#ifdef BEAM_RUST_HOST
+    namespace launch = beam::win32_process;
+    launch::PreparedEnvironment environment {};
+    const auto release_environment = util::fail_guard([&]() { launch::beam_win32_free_environment(environment.owner); });
+    const auto prepare = [&](HANDLE token) {
+      const auto status = launch::beam_win32_prepare_environment(token, &env,
+        [](const void *context, void *target, launch::AddVariable add) noexcept {
+          try {
+            for (const auto &entry : *static_cast<const bp::environment *>(context)) {
+              const auto name = entry.get_name();
+              const auto value = entry.to_string();
+              if (!add(target, beam::server_info::view(name), beam::server_info::view(value))) return false;
+            }
+            return true;
+          } catch (...) {
+            return false;
+          }
+        }, &environment);
+      if (status != ERROR_SUCCESS) {
+        BOOST_LOG(error) << "Failed to prepare application environment: "sv << status;
+        ec = status == ERROR_NOT_ENOUGH_MEMORY ? std::make_error_code(std::errc::not_enough_memory)
+                                              : std::make_error_code(std::errc::invalid_argument);
+      }
+      return status == ERROR_SUCCESS;
+    };
+#else
+    bp::environment cloned_env = env;
+    const auto app_path = std::find_if(env.cbegin(), env.cend(), [](const auto &entry) {
+      return boost::iequals(entry.get_name(), "PATH");
+    });
+    // CreateProcess resolves bare executables using the caller's PATH.
+    // Serialize the temporary override across concurrent application launches.
+    static std::mutex search_path_mutex;
+    const std::lock_guard search_path_lock(search_path_mutex);
     // Find the PATH variable in our environment block using a case-insensitive search
     auto sunshine_wenv = boost::this_process::wenvironment();
     std::wstring path_var_name {L"PATH"};
@@ -991,9 +1044,9 @@ namespace platf {
       old_path_val = sunshine_wenv[path_var_name].to_string();
     }
 
-    // Temporarily prepend the specified working directory to PATH to ensure CreateProcess()
-    // will (preferentially) find binaries that reside in the working directory.
-    sunshine_wenv[path_var_name].assign(start_dir + L";" + old_path_val);
+    // The application environment may extend PATH through apps.json.
+    const auto search_path = app_path == env.cend() ? old_path_val : from_utf8(app_path->to_string());
+    sunshine_wenv[path_var_name].assign(start_dir + L";" + search_path);
 
     // Restore the old PATH value for our process when we're done here
     auto restore_path = util::fail_guard([&]() {
@@ -1003,8 +1056,34 @@ namespace platf {
         sunshine_wenv[path_var_name].assign(old_path_val);
       }
     });
+    const auto prepare = [&](HANDLE token) {
+      if (merge_user_environment_block(cloned_env, token)) return true;
+      ec = std::make_error_code(std::errc::not_enough_memory);
+      return false;
+    };
+#endif
 
-    BOOL ret;
+    DWORD launch_error = ERROR_GEN_FAILURE;
+    const auto start = [&](HANDLE token) {
+      const auto inherit = static_cast<bool>(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES);
+#ifdef BEAM_RUST_HOST
+      const std::wstring_view search_path_view = environment.path.data
+        ? std::wstring_view(environment.path.data, environment.path.len) : std::wstring_view {};
+      auto command = resolve_command_string(cmd, start_dir, token, creation_flags, search_path_view);
+      const launch::Launch request {token, command.data(), command.size(), launch::view(start_dir),
+        environment.path, environment.block, &startup_info.StartupInfo, creation_flags, inherit};
+      launch_error = launch::beam_win32_start_process(request, &process_info);
+#else
+      std::wstring env_block = create_environment_block(cloned_env);
+      auto command = resolve_command_string(cmd, start_dir, token, creation_flags);
+      const auto directory = start_dir.empty() ? nullptr : start_dir.c_str();
+      const auto started = token
+        ? CreateProcessAsUserW(token, nullptr, command.data(), nullptr, nullptr, inherit, creation_flags, env_block.data(), directory, &startup_info.StartupInfo, &process_info)
+        : CreateProcessW(nullptr, command.data(), nullptr, nullptr, inherit, creation_flags, env_block.data(), directory, &startup_info.StartupInfo, &process_info);
+      launch_error = started ? ERROR_SUCCESS : GetLastError();
+#endif
+    };
+
     if (is_running_as_system()) {
       // Duplicate the current user's token
       HANDLE user_token = retrieve_users_token(elevated);
@@ -1020,17 +1099,10 @@ namespace platf {
       });
 
       // Populate env with user-specific environment variables
-      if (!merge_user_environment_block(cloned_env, user_token)) {
-        ec = std::make_error_code(std::errc::not_enough_memory);
-        return bp::child();
-      }
+      if (!prepare(user_token)) return bp::child();
 
       // Open the process as the current user account, elevation is handled in the token itself.
-      ec = impersonate_current_user(user_token, [&]() {
-        std::wstring env_block = create_environment_block(cloned_env);
-        std::wstring wcmd = resolve_command_string(cmd, start_dir, user_token, creation_flags);
-        ret = CreateProcessAsUserW(user_token, nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
-      });
+      ec = impersonate_current_user(user_token, [&]() { start(user_token); });
     }
     // Otherwise, launch the process using CreateProcessW()
     // This will inherit the elevation of whatever the user launched Sunshine with.
@@ -1046,18 +1118,13 @@ namespace platf {
       });
 
       // Populate env with user-specific environment variables
-      if (!merge_user_environment_block(cloned_env, process_token)) {
-        ec = std::make_error_code(std::errc::not_enough_memory);
-        return bp::child();
-      }
+      if (!prepare(process_token)) return bp::child();
 
-      std::wstring env_block = create_environment_block(cloned_env);
-      std::wstring wcmd = resolve_command_string(cmd, start_dir, nullptr, creation_flags);
-      ret = CreateProcessW(nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
+      start(nullptr);
     }
 
     // Use the results of the launch to create a bp::child object
-    return create_boost_child_from_results(ret, cmd, ec, process_info);
+    return create_boost_child_from_results(launch_error, cmd, ec, process_info);
   }
 
   /**
@@ -1105,7 +1172,49 @@ namespace platf {
     }
   }
 
+  static void refresh_nvidia_stream_profile() {
+    if (!nvprefs_instance.load()) return;
+    auto unload = util::fail_guard([] { nvprefs_instance.unload(); });
+    if (!nvprefs_instance.owning_undo_file()) {
+      nvprefs_instance.restore_from_and_delete_undo_file_if_exists();
+    }
+    nvprefs_instance.modify_application_profile();
+    nvprefs_instance.modify_global_profile();
+  }
+
+#ifdef BEAM_RUST_HOST
+  void prepare_stream_tuning() {
+    stream_tuning.reset(beam_stream_tuning_create(
+      []() noexcept { return stream::session::running_count() != 0; },
+      []() noexcept {
+        try {
+          auto started = std::chrono::steady_clock::now();
+          refresh_nvidia_stream_profile();
+          BOOST_LOG(debug) << "Beam: background NVIDIA profile refresh took "
+                           << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count() << " ms";
+        } catch (const std::exception &error) {
+          BOOST_LOG(warning) << "Could not refresh the NVIDIA stream profile: " << error.what();
+        }
+      },
+      [](std::uint32_t index) noexcept {
+        BOOST_LOG(info) << "WLAN interface "sv << index << " is now in low latency mode"sv;
+      }));
+    if (!stream_tuning) {
+      BOOST_LOG(warning) << "Could not start the Windows stream tuning worker"sv;
+    }
+  }
+
+  void finish_stream_tuning() {
+    stream_tuning.reset();
+  }
+
+  void stream_tuning_frame_sent() noexcept {
+    if (stream_tuning) beam_stream_tuning_notify(stream_tuning.get(), true);
+  }
+#endif
+
   void streaming_will_start() {
+#ifndef BEAM_RUST_HOST
     static std::once_flag load_wlanapi_once_flag;
     std::call_once(load_wlanapi_once_flag, []() {
       // wlanapi.dll is not installed by default on Windows Server, so we load it dynamically
@@ -1134,6 +1243,7 @@ namespace platf {
         return;
       }
     });
+#endif
 
     // Enable MMCSS scheduling for DWM
     DwmEnableMMCSS(true);
@@ -1150,15 +1260,11 @@ namespace platf {
     // Promote ourselves to high priority class
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
 
-    // Modify NVIDIA control panel settings again, in case they have been changed externally since sunshine launch
-    if (nvprefs_instance.load()) {
-      if (!nvprefs_instance.owning_undo_file()) {
-        nvprefs_instance.restore_from_and_delete_undo_file_if_exists();
-      }
-      nvprefs_instance.modify_application_profile();
-      nvprefs_instance.modify_global_profile();
-      nvprefs_instance.unload();
-    }
+#ifdef BEAM_RUST_HOST
+    if (stream_tuning) beam_stream_tuning_notify(stream_tuning.get(), false);
+#else
+    // Reapply the driver settings if they changed after server startup.
+    refresh_nvidia_stream_profile();
 
     // Enable low latency mode on all connected WLAN NICs if wlanapi.dll is available
     if (fn_WlanOpenHandle) {
@@ -1190,6 +1296,7 @@ namespace platf {
         }
       }
     }
+#endif
 
     // If there is no mouse connected, enable Mouse Keys to force the cursor to appear
     if (!GetSystemMetrics(SM_MOUSEPRESENT)) {
@@ -1236,11 +1343,15 @@ namespace platf {
     // Disable MMCSS scheduling for DWM
     DwmEnableMMCSS(false);
 
+#ifdef BEAM_RUST_HOST
+    if (stream_tuning) beam_stream_tuning_notify(stream_tuning.get(), false);
+#else
     // Closing our WLAN client handle will undo our optimizations
     if (wlan_handle != nullptr) {
       fn_WlanCloseHandle(wlan_handle, nullptr);
       wlan_handle = nullptr;
     }
+#endif
 
     // Restore Mouse Keys back to the previous settings if we turned it on
     if (enabled_mouse_keys) {
@@ -1403,6 +1514,82 @@ namespace platf {
     return saddr_v6;
   }
 
+#ifdef BEAM_RUST_HOST
+  struct beam_udp_batch_t {
+    const char *headers;
+    size_t header_size;
+    const buffer_descriptor_t *payloads;
+    size_t payload_count;
+    size_t payload_size;
+    size_t offset;
+    size_t count;
+  };
+
+  static_assert(std::is_standard_layout_v<buffer_descriptor_t>);
+  static_assert(offsetof(buffer_descriptor_t, size) == sizeof(const char *));
+  static_assert(sizeof(buffer_descriptor_t) == sizeof(const char *) + sizeof(size_t));
+
+  extern "C" int beam_udp_send(std::uintptr_t socket, SOCKADDR_INET *target, const SOCKADDR_INET *source, const beam_udp_batch_t *batch);
+  extern "C" void beam_video_send_frame(void *sender, void *cipher, std::uintptr_t socket,
+    SOCKADDR_INET *target, const SOCKADDR_INET *source, const char *payload, std::size_t size,
+    const beam::video_frame_spec *spec, beam::video_frame_report *report);
+
+  static SOCKADDR_INET udp_address(const boost::asio::ip::address &address, uint16_t port) {
+    if (address.is_v6()) {
+      return {.Ipv6 = to_sockaddr(address.to_v6(), port)};
+    }
+    return {.Ipv4 = to_sockaddr(address.to_v4(), port)};
+  }
+
+  beam::video_frame_report send_video_frame(void *sender, void *cipher, std::uintptr_t socket,
+    const boost::asio::ip::address &target_address, std::uint16_t target_port,
+    const boost::asio::ip::address &source_address, std::string_view payload, const beam::video_frame_spec &spec) {
+    auto target = udp_address(target_address, target_port);
+    const auto source = udp_address(source_address, 0);
+    beam::video_frame_report report {};
+    beam_video_send_frame(sender, cipher, socket, &target, &source, payload.data(), payload.size(), &spec, &report);
+    return report;
+  }
+
+  static int send_udp(std::uintptr_t socket, const boost::asio::ip::address &target_address, uint16_t target_port,
+                      const boost::asio::ip::address &source_address, const beam_udp_batch_t &batch) {
+    auto target = udp_address(target_address, target_port);
+    auto source = udp_address(source_address, 0);
+    return beam_udp_send(socket, &target, &source, &batch);
+  }
+
+  bool send_batch(batched_send_info_t &send_info) {
+    const beam_udp_batch_t batch {
+      send_info.header_size ? send_info.headers : nullptr,
+      send_info.header_size,
+      send_info.payload_buffers.data(),
+      send_info.payload_buffers.size(),
+      send_info.payload_size,
+      send_info.block_offset,
+      send_info.block_count,
+    };
+    return send_udp(send_info.native_socket, send_info.target_address, send_info.target_port, send_info.source_address, batch) == 0;
+  }
+
+  bool send(send_info_t &send_info) {
+    const buffer_descriptor_t payload {send_info.payload, send_info.payload_size};
+    const beam_udp_batch_t batch {
+      send_info.header,
+      send_info.header_size,
+      &payload,
+      1,
+      send_info.payload_size,
+      0,
+      1,
+    };
+    const auto error = send_udp(send_info.native_socket, send_info.target_address, send_info.target_port, send_info.source_address, batch);
+    if (error != 0) {
+      BOOST_LOG(warning) << "WSASendMsg() failed: "sv << error;
+      return false;
+    }
+    return true;
+  }
+#else
   // Use UDP segmentation offload if it is supported by the OS. If the NIC is capable, this will use
   // hardware acceleration to reduce CPU usage. Support for USO was introduced in Windows 10 20H1.
   bool send_batch(batched_send_info_t &send_info) {
@@ -1587,6 +1774,7 @@ namespace platf {
 
     return true;
   }
+#endif
 
   class qos_t: public deinit_t {
   public:
@@ -1605,6 +1793,23 @@ namespace platf {
     QOS_FLOWID flow_id;
   };
 
+#ifdef BEAM_RUST_HOST
+  class rust_qos_t: public deinit_t {
+  public:
+    explicit rust_qos_t(void *flow): flow(flow) {}
+
+    ~rust_qos_t() override {
+      auto error = beam_qos_remove(flow);
+      if (error) {
+        BOOST_LOG(warning) << "beam_qos_remove() failed: "sv << error;
+      }
+    }
+
+  private:
+    void *flow;
+  };
+#endif
+
   /**
    * @brief Enables QoS on the given socket for traffic to the specified destination.
    * @param native_socket The native socket handle.
@@ -1614,16 +1819,43 @@ namespace platf {
    * @param dscp_tagging Specifies whether to enable DSCP tagging on outgoing traffic.
    */
   std::unique_ptr<deinit_t> enable_socket_qos(uintptr_t native_socket, boost::asio::ip::address &address, uint16_t port, qos_data_type_e data_type, bool dscp_tagging) {
-    SOCKADDR_IN saddr_v4;
-    SOCKADDR_IN6 saddr_v6;
-    PSOCKADDR dest_addr;
-    bool using_connect_hack = false;
-
     // Windows doesn't support any concept of traffic priority without DSCP tagging
     if (!dscp_tagging) {
       return nullptr;
     }
 
+#ifdef BEAM_RUST_HOST
+    SOCKADDR_IN saddr_v4;
+    SOCKADDR_IN6 saddr_v6;
+    const SOCKADDR *dest_addr;
+    int dest_len;
+    if (address.is_v6()) {
+      saddr_v6 = to_sockaddr(address.to_v6(), port);
+      dest_addr = reinterpret_cast<const SOCKADDR *>(&saddr_v6);
+      dest_len = sizeof(saddr_v6);
+    } else {
+      saddr_v4 = to_sockaddr(address.to_v4(), port);
+      dest_addr = reinterpret_cast<const SOCKADDR *>(&saddr_v4);
+      dest_len = sizeof(saddr_v4);
+    }
+    beam_qos_status status{};
+    const auto media = data_type == qos_data_type_e::audio ? 0 :
+                       data_type == qos_data_type_e::video ? 1 : -1;
+    auto flow = beam_qos_add((SOCKET) native_socket, dest_addr, dest_len, media, &status);
+    if (!flow) {
+      if (status.error || status.connect_error || status.disconnect_error) {
+        BOOST_LOG(debug) << "Rust qWAVE unavailable or rejected flow: "sv
+                         << status.error << ", connect=" << status.connect_error
+                         << ", disconnect=" << status.disconnect_error;
+      }
+      return nullptr;
+    }
+    return std::make_unique<rust_qos_t>(flow);
+#else
+    SOCKADDR_IN saddr_v4;
+    SOCKADDR_IN6 saddr_v6;
+    PSOCKADDR dest_addr;
+    bool using_connect_hack = false;
     static std::once_flag load_qwave_once_flag;
     std::call_once(load_qwave_once_flag, []() {
       // qWAVE is not installed by default on Windows Server, so we load it dynamically
@@ -1720,6 +1952,7 @@ namespace platf {
     }
 
     return std::make_unique<qos_t>(flow_id);
+#endif
   }
 
   int64_t qpc_counter() {

@@ -259,7 +259,10 @@ namespace platf::dxgi {
 
     std::unique_ptr<avcodec_encode_device_t> make_avcodec_encode_device(pix_fmt_e pix_fmt) override;
 
-    D3D11_MAPPED_SUBRESOURCE img_info;
+    int prepare_staging();
+    int readback_img(img_t *img);
+
+    std::int32_t staging_pitch {};
     texture2d_t texture;
   };
 
@@ -287,16 +290,18 @@ namespace platf::dxgi {
    */
   class duplication_t {
   public:
-    dup_t dup;
-    bool has_frame {};
-    std::chrono::steady_clock::time_point last_protected_content_warning_time {};
-
     int init(display_base_t *display, const ::video::config_t &config);
     capture_e next_frame(DXGI_OUTDUPL_FRAME_INFO &frame_info, std::chrono::milliseconds timeout, resource_t::pointer *res_p);
-    capture_e reset(dup_t::pointer dup_p = dup_t::pointer());
+    HRESULT pointer_shape(UINT size, void *data, UINT *required, DXGI_OUTDUPL_POINTER_SHAPE_INFO *shape);
     capture_e release_frame();
 
     ~duplication_t();
+
+  private:
+    dup_t dup;
+    bool has_frame {};
+    void *rust_capture {};
+    std::chrono::steady_clock::time_point last_protected_content_warning_time {};
   };
 
   /**
@@ -343,6 +348,7 @@ namespace platf::dxgi {
    * Display duplicator that uses the Windows.Graphics.Capture API.
    */
   class wgc_capture_t {
+    void *rust_capture {};
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice uwp_device {nullptr};
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem item {nullptr};
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool frame_pool {nullptr};

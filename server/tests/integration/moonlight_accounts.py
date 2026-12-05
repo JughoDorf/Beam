@@ -5,6 +5,10 @@ runtime. No installed service, physical display mode or real clipboard is change
 The fixture owns ports 47000/46995/47001 and the compatibility test port 47100.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from copy import copy
+import ctypes
+from ctypes import wintypes
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import hashlib, json, os, socket, ssl, subprocess, time, urllib.parse, urllib.request
@@ -21,7 +25,7 @@ CONF = SERVER.parent/'config'
 COOKIE = ''
 RESULTS = []
 CTX = ssl._create_unverified_context()
-POOL = ThreadPoolExecutor(max_workers=8)
+POOL = ThreadPoolExecutor(max_workers=20)
 
 def check(condition, name):
     assert condition, name
@@ -50,13 +54,15 @@ def account(name, control=False, enabled=True, displays=None, password=''):
         password=password, control=control, enabled=enabled, silent=True, displays=displays or []))
 
 class Peer:
-    def __init__(self, name, port=47100, reported_name=None, uid=None):
+    def __init__(self, name, port=47100, reported_name=None, uid=None, expired=False):
         self.name, self.port, self.uid = name, port, uid or os.urandom(8).hex()
         self.reported_name = name if reported_name is None else reported_name
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Disposable Beam PIN test')])
         now = datetime.now(timezone.utc)
-        self.cert = x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(self.key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1)).not_valid_after(now+timedelta(days=1)).sign(self.key,hashes.SHA256())
+        valid_from = now - (timedelta(days=2) if expired else timedelta(minutes=1))
+        valid_until = now + timedelta(days=-1 if expired else 1)
+        self.cert = x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(self.key.public_key()).serial_number(x509.random_serial_number()).not_valid_before(valid_from).not_valid_after(valid_until).sign(self.key,hashes.SHA256())
         self.pem = self.cert.public_bytes(serialization.Encoding.PEM)
         self.salt, self.pin = os.urandom(16), '2468'
         self.aes = hashlib.sha256(self.salt+self.pin.encode()).digest()[:16]
@@ -107,6 +113,21 @@ class Peer:
     def device(self, path):
         return ET.fromstring(self.http(path)[1])
 
+
+def check_device_tls(peer):
+    minimum, maximum = peer.ctx.minimum_version, peer.ctx.maximum_version
+    try:
+        for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+            peer.ctx.minimum_version = version
+            peer.ctx.maximum_version = version
+            reply = peer.device('/serverinfo?' + urllib.parse.urlencode({'uniqueid': peer.uid}))
+            check(reply.get('status_code') == '200' and reply.findtext('PairStatus') == '1',
+                  f'{version.name} retains the paired device identity')
+    finally:
+        peer.ctx.minimum_version = minimum
+        peer.ctx.maximum_version = maximum
+
+
 def start():
     global COOKIE
     log=(ROOT/'moonlight-server.log').open('ab')
@@ -126,6 +147,24 @@ def start():
 
 def stop(process):
     process.terminate(); process.wait(12)
+
+@contextmanager
+def deny_state_replacement(path):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    generic_read, file_share_read, open_existing, normal_file = 0x80000000, 1, 3, 0x80
+    handle = kernel.CreateFileW(str(path), generic_read, file_share_read, None, open_existing, normal_file, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
 
 def main():
     process=None
@@ -155,6 +194,7 @@ def main():
         check(not json.loads(web('/api/beam/moonlight/pin',dict(pairing_id=first.id,pin='2468',user='missing'))[2])['status'],'Unknown account does not approve a pending device')
         second.approve('pin-control'); check(second.finish().findtext('paired')=='1','Second request can finish before the first with controller account rights')
         first.approve('pin-viewer'); check(first.finish().findtext('paired')=='1','Standard PIN handshake completes with a selected viewer account')
+        check_device_tls(first)
         devices=api('clients/list')['named_certs']; viewer=next(c for c in devices if c['name']==first.name); controller=next(c for c in devices if c['name']==second.name)
         check(viewer['moonlight'] and viewer['beam_user']=='pin-viewer' and viewer['perm']==0x07000000,'PIN device is tagged Moonlight and inherits viewer rights')
         check(controller['perm']&0x1f00==0x1f00 and controller['beam_user']=='pin-control','Controller inherits input rights without client command execution')
@@ -167,7 +207,8 @@ def main():
         check(not first.device('/applist').findall('App'),'Assigned screen restriction applies to Moonlight app list')
         check(first.device('/launch?appid='+screen_id+'&rikey=00000000000000000000000000000000&rikeyid=1').get('status_code')=='403','Disallowed physical screen cannot be launched')
         account('pin-viewer',control=True)
-        check(next(c for c in api('clients/list')['named_certs'] if c['uuid']==viewer['uuid'])['perm']&0x1f00==0x1f00,'Changes to account rights propagate to an already paired PIN device')
+        changed=next(c for c in api('clients/list')['named_certs'] if c['uuid']==viewer['uuid'])
+        check(changed['perm']&0x1f00==0x1e00,'Desktop control changes propagate without granting the independent gamepad permission')
         api('beam/moonlight/client',dict(uuid=viewer['uuid'],user='pin-control',name='PIN-reassigned'))
         check(next(c for c in api('clients/list')['named_certs'] if c['uuid']==viewer['uuid'])['beam_user']=='pin-control','Existing PIN device can be reassigned to a Beam account')
         wrong=Peer('PIN-wrong').begin(); wrong.approve('pin-control',pin='1357')
@@ -236,6 +277,126 @@ def main():
         stop(process); process=None; process=start()
         restored=next(c for c in api('clients/list')['named_certs'] if c['uuid']==saved_generic['uuid'])
         check(restored['name']=='Мой ноутбук' and restored['device']==generic_request['device'],'Detected device identity and manual alias persist across server restart')
+
+        state = CONF / 'sunshine_state.json'
+        original = state.read_bytes()
+        devices_before = api('clients/list')['named_certs']
+        retry = Peer('PIN-state-retry').begin()
+        retry.approve('pin-control')
+        with deny_state_replacement(state):
+            failed = retry.finish()
+            check(failed.get('status_code') == '503' and failed.findtext('paired') == '0',
+                  'Pairing reports a temporary error when the state cannot be saved')
+            check(retry.device('/applist').get('status_code') == '401',
+                  'Failed pairing does not activate the certificate')
+            check(generic.device('/beam/logout').get('status_code') == '503',
+                  'Logout reports a temporary error when the state cannot be replaced')
+            for path, data in (
+                ('clients/unpair', {'uuid': restored['uuid']}),
+                ('clients/unpair-all', {}),
+                ('clients/update', {'uuid': restored['uuid'], 'name': 'Not saved'}),
+                ('beam/moonlight/client', {'uuid': restored['uuid'], 'user': 'pin-viewer'}),
+            ):
+                code, _, body = web('/api/' + path, data)
+                check(code == 200 and not json.loads(body)['status'],
+                      f'{path} does not report success when the state cannot be replaced')
+            check(api('clients/list')['named_certs'] == devices_before,
+                  'Failed administration requests leave the device list unchanged')
+            check(generic.device('/applist').get('status_code') == '200' and state.read_bytes() == original,
+                  'Failed logout preserves the original state in memory and on disk')
+        check(generic.device('/beam/logout').get('status_code') == '200',
+              'Logout succeeds after the state file is available again')
+        check(generic.device('/applist').get('status_code') == '401',
+              'Successful logout removes the certificate from the live server')
+        retry.begin().approve('pin-control')
+        check(retry.finish().findtext('paired') == '1',
+              'The client can pair again after the temporary failure')
+        stop(process); process=None; process=start()
+        check(generic.device('/applist').get('status_code') == '401' and
+              retry.device('/applist').get('status_code') == '200',
+              'Successful logout and pairing survive a restart')
+
+        account('pin-rotation', password='Rotation-Test-207')
+        previous = Peer('PIN-before-password-change').begin()
+        previous.approve('pin-rotation')
+        check(previous.finish().findtext('paired') == '1', 'Device pairs before a password change')
+        pending = Peer('PIN-approved-before-change').begin()
+        pending.approve('pin-rotation')
+        with deny_state_replacement(state):
+            before_rotation = state.read_bytes()
+            api('beam/users', dict(name='pin-rotation', old_name='pin-rotation',
+                                   password='Rotation-Test-208', control=False, enabled=True))
+            check(previous.device('/applist').get('status_code') == '401',
+                  'Password change revokes old access while the pairing file is locked')
+            check(pending.finish().findtext('paired') == '0',
+                  'A PIN approved before the password change cannot complete pairing')
+            stop(process); process=None; process=start()
+            check(state.read_bytes() == before_rotation and
+                  previous.device('/applist').get('status_code') == '401',
+                  'Old access stays revoked across restart with the original pairing file')
+        after = Peer('PIN-after-password-change').begin()
+        after.approve('pin-rotation')
+        check(after.finish().findtext('paired') == '1', 'A newly approved PIN restores access')
+        account('pin-rotation', control=True)
+        check(after.device('/applist').get('status_code') == '200',
+              'Changing input rights preserves the current pairing')
+        with deny_state_replacement(store):
+            code, _, reply = web('/api/beam/users', dict(name='pin-rotation',
+                old_name='pin-rotation', password='Rotation-Test-209', control=True, enabled=True))
+            check(code == 200 and not json.loads(reply)['status'] and
+                  after.device('/applist').get('status_code') == '200',
+                  'A failed account write leaves the current pairing valid')
+        with deny_state_replacement(state):
+            account('pin-rotation', enabled=False)
+            account('pin-rotation', enabled=True)
+            check(after.device('/applist').get('status_code') == '401',
+                  'Re-enabling an account cannot restore a pairing revoked by disabling it')
+            api('beam/users/delete', {'name': 'pin-rotation'})
+            account('pin-rotation', password='Rotation-Test-210')
+            check(after.device('/applist').get('status_code') == '401',
+                  'Recreating an account cannot restore pairings for its previous incarnation')
+
+        expired = Peer('PIN-embedded-old-clock', expired=True).begin()
+        expired.approve('pin-viewer')
+        check(expired.finish().findtext('paired') == '1', 'A client with an expired certificate can still pair explicitly')
+        check_device_tls(expired)
+        unrelated = Peer('PIN-unpaired-with-same-subject')
+        check(unrelated.device('/applist').get('status_code') == '401',
+              'Certificate subject alone does not grant paired access')
+        stop(process); process=None
+        data = json.loads(state.read_bytes())
+        record = next(device for device in data['root']['named_devices'] if device['cert'] == expired.pem.decode('ascii'))
+        record['cert'] = record['cert'].replace('\n', '\r\n')
+        state.write_text(json.dumps(data), encoding='utf-8')
+        process=start()
+        check(expired.device('/applist').get('status_code') == '200',
+              'Paired certificates with Windows PEM line endings still work after restart')
+
+        def wait_for_count(count):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if len(api('beam/moonlight')['requests']) == count:
+                    return
+                time.sleep(.05)
+            raise AssertionError('Expected number of pending requests did not arrive')
+
+        peers = [copy(unrelated) for _ in range(17)]
+        for peer in peers:
+            peer.uid = os.urandom(8).hex()
+        pairing = dict(phrase='getservercert', salt=unrelated.salt.hex(), clientcert=unrelated.pem.hex())
+        pending = [POOL.submit(peer.exchange, **pairing) for peer in peers[:16]]
+        wait_for_count(16)
+        check(peers[16].exchange(**pairing).get('status_code') == '503',
+              'The seventeenth pending Moonlight request is refused')
+        replacement = POOL.submit(peers[0].exchange, **pairing)
+        check(pending[0].result(5).get('status_code') == '409',
+              'A retry replaces its own request even when all Moonlight slots are occupied')
+        wait_for_count(16)
+        api('beam/moonlight', dict(enabled=False))
+        check(all(request.result(5).get('status_code') == '403' for request in pending[1:] + [replacement]),
+              'Turning Moonlight off completes every queued PIN response')
+        check(not api('beam/moonlight')['requests'], 'Turning Moonlight off releases every pending slot')
+        api('beam/moonlight', dict(enabled=True))
         print('ALL MOONLIGHT CHECKS PASSED',flush=True)
     finally:
         if process and process.poll() is None: stop(process)

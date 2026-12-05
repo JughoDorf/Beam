@@ -17,6 +17,7 @@
 
 // local includes
 #include "audio.h"
+#include "beam/display_retry.h"
 #include "platform/common.h"
 #include "rtsp.h"
 
@@ -25,6 +26,9 @@
   #include <display_device/windows/settings_manager.h>
   #include <display_device/windows/win_api_layer.h>
   #include <display_device/windows/win_display_device.h>
+  #ifdef BEAM_RUST_HOST
+    #include "beam/display_checkpoint.h"
+  #endif
 #endif
 
 namespace display_device {
@@ -37,7 +41,7 @@ namespace display_device {
     struct {
       std::mutex mutex {};
       std::chrono::milliseconds config_revert_delay {0};
-      std::unique_ptr<RetryScheduler<SettingsManagerInterface>> sm_instance {nullptr};
+      std::unique_ptr<beam::display_retry::Runtime> sm_instance {nullptr};
     } DD_DATA;
 
     /**
@@ -614,16 +618,22 @@ namespace display_device {
      */
     std::unique_ptr<SettingsManagerInterface> make_settings_manager([[maybe_unused]] const std::filesystem::path &persistence_filepath, [[maybe_unused]] const config::video_t &video_config) {
 #ifdef _WIN32
+      const WinWorkarounds workarounds {
+        .m_hdr_blank_delay = video_config.dd.wa.hdr_toggle_delay != std::chrono::milliseconds::zero() ? std::make_optional(video_config.dd.wa.hdr_toggle_delay) : std::nullopt
+      };
+  #ifdef BEAM_RUST_HOST
+      auto api = std::make_shared<WinApiLayer>();
+      return std::make_unique<beam::display_state::CheckpointSettings>(
+        std::make_shared<WinDisplayDevice>(api), api, std::make_shared<sunshine_audio_context_t>(),
+        persistence_filepath, workarounds);
+  #else
       return std::make_unique<SettingsManager>(
         std::make_shared<WinDisplayDevice>(std::make_shared<WinApiLayer>()),
         std::make_shared<sunshine_audio_context_t>(),
-        std::make_unique<PersistentState>(
-          std::make_shared<FileSettingsPersistence>(persistence_filepath)
-        ),
-        WinWorkarounds {
-          .m_hdr_blank_delay = video_config.dd.wa.hdr_toggle_delay != std::chrono::milliseconds::zero() ? std::make_optional(video_config.dd.wa.hdr_toggle_delay) : std::nullopt
-        }
+        std::make_unique<PersistentState>(std::make_shared<FileSettingsPersistence>(persistence_filepath)),
+        workarounds
       );
+  #endif
 #else
       return nullptr;
 #endif
@@ -638,6 +648,21 @@ namespace display_device {
       try_indefinitely_with_delay  ///< Keep trying to revert indefinitely, but delay the first try by some amount of time.
     };
 
+    bool revert_once_unlocked() {
+      if (!DD_DATA.sm_instance) return true;
+      try {
+        return DD_DATA.sm_instance->execute([](auto &settings_iface) {
+          return settings_iface.revertSettings() == SettingsManagerInterface::RevertResult::Ok;
+        }, true);
+      } catch (const std::exception &error) {
+        BOOST_LOG(warning) << "Beam: display restoration failed: " << error.what();
+        return false;
+      } catch (...) {
+        BOOST_LOG(warning) << "Beam: display restoration failed";
+        return false;
+      }
+    }
+
     /**
      * @brief Reverts the configuration based on the provided option.
      * @note This is function does not lock mutex.
@@ -648,20 +673,12 @@ namespace display_device {
         return;
       }
 
-      // Note: by default the executor function is immediately executed in the calling thread. With delay, we want to avoid that.
-      SchedulerOptions scheduler_option {.m_sleep_durations = {DEFAULT_RETRY_INTERVAL}};
-      if (option == revert_option_e::try_indefinitely_with_delay && DD_DATA.config_revert_delay > std::chrono::milliseconds::zero()) {
-        scheduler_option.m_sleep_durations = {DD_DATA.config_revert_delay, DEFAULT_RETRY_INTERVAL};
-        scheduler_option.m_execution = SchedulerOptions::Execution::ScheduledOnly;
+      if (option == revert_option_e::try_once) {
+        revert_once_unlocked();
+        return;
       }
-
-      DD_DATA.sm_instance->schedule([try_once = (option == revert_option_e::try_once), tried_out_devices = std::set<std::string> {}](auto &settings_iface, auto &stop_token) mutable {
-        if (try_once) {
-          std::ignore = settings_iface.revertSettings();
-          stop_token.requestStop();
-          return;
-        }
-
+      const auto delay = option == revert_option_e::try_indefinitely_with_delay ? DD_DATA.config_revert_delay : 0ms;
+      const bool scheduled = DD_DATA.sm_instance->schedule([tried_out_devices = std::optional<std::set<std::string>> {}](auto &settings_iface) mutable {
         auto available_devices {[&settings_iface]() {
           const auto devices {settings_iface.enumAvailableDevices()};
           std::set<std::string> parsed_devices;
@@ -671,54 +688,48 @@ namespace display_device {
             std::end(devices),
             std::inserter(parsed_devices, std::end(parsed_devices)),
             [](const auto &device) {
-              return device.m_device_id + " - " + device.m_friendly_name;
+              return device.m_device_id + " - " + device.m_friendly_name +
+                     (device.m_info ? " (active)" : " (inactive)");
             }
           );
 
           return parsed_devices;
         }()};
-        if (available_devices == tried_out_devices) {
-          BOOST_LOG(debug) << "Skipping reverting configuration, because no newly added/removed devices were detected since last check. Currently available devices:\n"
+        if (tried_out_devices && available_devices == *tried_out_devices) {
+          BOOST_LOG(debug) << "Skipping display restoration until the set of connected or active displays changes. Currently available devices:\n"
                            << toJson(available_devices);
-          return;
+          return true;
         }
 
         using enum SettingsManagerInterface::RevertResult;
         if (const auto result {settings_iface.revertSettings()}; result == Ok) {
-          stop_token.requestStop();
-          return;
-        } else if (result == ApiTemporarilyUnavailable) {
+          return false;
+        } else if (result == ApiTemporarilyUnavailable || result == PersistenceSaveFailed) {
           // Do nothing and retry next time
-          return;
+          return true;
         }
 
-        // If we have failed to revert settings then we will try to do it next time only if a device was added/removed
-        BOOST_LOG(warning) << "Failed to revert display device configuration (will retry once devices are added or removed). Enabling all of the available devices:\n"
+        // Wait for a topology change before retrying a persistent failure.
+        BOOST_LOG(warning) << "Display restoration failed and will be retried after a display changes state. Current displays:\n"
                            << toJson(available_devices);
-        tried_out_devices.swap(available_devices);
-      },
-                                    scheduler_option);
+        tried_out_devices = std::move(available_devices);
+        return true;
+      }, delay, DEFAULT_RETRY_INTERVAL);
+      if (!scheduled) BOOST_LOG(warning) << "Beam: could not schedule display restoration";
     }
   }  // namespace
 
   std::unique_ptr<platf::deinit_t> init(const std::filesystem::path &persistence_filepath, const config::video_t &video_config) {
     std::lock_guard lock {DD_DATA.mutex};
-    // We can support re-init without any issues, however we should make sure to clean up first!
-    if (video_config.dd.configuration_option == config::video_t::dd_t::config_option_e::disabled &&
-        !video_config.virtual_display_primary && !video_config.virtual_display_only) {
-      if (!persistence_filepath.empty() && std::filesystem::exists(persistence_filepath)) {
-        std::filesystem::remove(persistence_filepath);
-      }
-    } else {
-      revert_configuration_unlocked(revert_option_e::try_once);
-    }
+    // Keep recovery data from a previous virtual session even when display management is disabled now.
+    revert_configuration_unlocked(revert_option_e::try_once);
     DD_DATA.config_revert_delay = video_config.dd.config_revert_delay;
     DD_DATA.sm_instance = nullptr;
 
     // If we fail to create settings manager, this means platform is not supported, and
     // we will need to provided error-free pass-trough in other methods
     if (auto settings_manager {make_settings_manager(persistence_filepath, video_config)}) {
-      DD_DATA.sm_instance = std::make_unique<RetryScheduler<SettingsManagerInterface>>(std::move(settings_manager));
+      DD_DATA.sm_instance = std::make_unique<beam::display_retry::Runtime>(std::move(settings_manager));
 
       const auto available_devices {DD_DATA.sm_instance->execute([](auto &settings_iface) {
         return settings_iface.enumAvailableDevices();
@@ -795,6 +806,7 @@ namespace display_device {
 
     // Error already logged for failed_to_parse_tag_t case, and we also don't
     // want to revert active configuration in case we have any
+    cancel_pending();
   }
 
   void configure_display(const SingleDisplayConfiguration &config) {
@@ -804,14 +816,47 @@ namespace display_device {
       return;
     }
 
-    DD_DATA.sm_instance->schedule([config](auto &settings_iface, auto &stop_token) {
-      // We only want to keep retrying in case of a transient errors.
-      // In other cases, when we either fail or succeed we just want to stop...
-      if (settings_iface.applySettings(config) != SettingsManagerInterface::ApplyResult::ApiTemporarilyUnavailable) {
-        stop_token.requestStop();
-      }
-    },
-                                  {.m_sleep_durations = {DEFAULT_RETRY_INTERVAL}});
+    const bool scheduled = DD_DATA.sm_instance->schedule([config](auto &settings_iface) {
+      return settings_iface.applySettings(config) == SettingsManagerInterface::ApplyResult::ApiTemporarilyUnavailable;
+    }, 0ms, DEFAULT_RETRY_INTERVAL);
+    if (!scheduled) BOOST_LOG(warning) << "Beam: could not schedule display configuration";
+  }
+
+  void cancel_pending() {
+    std::lock_guard lock {DD_DATA.mutex};
+    if (DD_DATA.sm_instance) DD_DATA.sm_instance->cancel();
+  }
+
+  void begin_app() {
+#if defined(_WIN32) && defined(BEAM_RUST_HOST)
+    std::lock_guard lock {DD_DATA.mutex};
+    if (DD_DATA.sm_instance) {
+      DD_DATA.sm_instance->execute([](auto &iface) {
+        static_cast<beam::display_state::CheckpointSettings &>(iface).begin_app();
+        return true;
+      }, true);
+    }
+#else
+    cancel_pending();
+#endif
+  }
+
+  bool checkpoint_virtual_display() {
+#if defined(_WIN32) && defined(BEAM_RUST_HOST)
+    std::lock_guard lock {DD_DATA.mutex};
+    if (!DD_DATA.sm_instance) return true;
+    try {
+      if (DD_DATA.sm_instance->execute([](auto &iface) {
+            return static_cast<beam::display_state::CheckpointSettings &>(iface).before_virtual_display();
+          }, true)) return true;
+    } catch (const std::exception &exception) {
+      BOOST_LOG(error) << "Beam: display recovery checkpoint failed: " << exception.what();
+    }
+    BOOST_LOG(warning) << "Beam: virtual display was not added because its recovery checkpoint could not be saved";
+    return false;
+#else
+    return true;
+#endif
   }
 
   void revert_configuration() {
@@ -821,14 +866,7 @@ namespace display_device {
 
   bool revert_configuration_now() {
     std::lock_guard lock {DD_DATA.mutex};
-    if (!DD_DATA.sm_instance) return true;
-    // Stop any delayed apply/revert before Windows removes the device from its topology.
-    bool restored = false;
-    DD_DATA.sm_instance->schedule([&restored](auto &settings_iface, auto &stop_token) {
-      restored = settings_iface.revertSettings() == SettingsManagerInterface::RevertResult::Ok;
-      stop_token.requestStop();
-    }, SchedulerOptions {});
-    return restored;
+    return revert_once_unlocked();
   }
 
   bool reset_persistence() {
@@ -838,12 +876,9 @@ namespace display_device {
       return true;
     }
 
-    return DD_DATA.sm_instance->execute([](auto &settings_iface, auto &stop_token) {
-      // Whatever the outcome is we want to stop interfering with the user,
-      // so any schedulers need to be stopped.
-      stop_token.requestStop();
+    return DD_DATA.sm_instance->execute([](auto &settings_iface) {
       return settings_iface.resetPersistence();
-    });
+    }, true);
   }
 
   EnumeratedDeviceList enumerate_devices() {

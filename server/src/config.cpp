@@ -29,6 +29,11 @@
 #include "video.h"
 #include "utility.h"
 
+#ifdef BEAM_RUST_HOST
+  #include <exception>
+  #include "beam/config_text_rust.h"
+#endif
+
 #ifdef _WIN32
   #include <shellapi.h>
   #include "platform/windows/utils.h"
@@ -620,6 +625,7 @@ namespace config {
     return space_tab(ch) || endline(ch);
   }
 
+#ifndef BEAM_RUST_HOST
   std::string to_string(const char *begin, const char *end) {
     std::string result;
 
@@ -634,6 +640,7 @@ namespace config {
 
     return result;
   }
+#endif
 
   template<class It>
   It skip_list(It skipper, It end) {
@@ -652,6 +659,7 @@ namespace config {
     return skipper;
   }
 
+#ifndef BEAM_RUST_HOST
   std::pair<
     ::std::string_view::const_iterator,
     ::std::optional<std::pair<std::string, std::string>>>
@@ -717,6 +725,36 @@ namespace config {
 
     return vars;
   }
+#else
+  static std::unordered_map<std::string, std::string> read_config_text(std::string_view text, bool first_only) {
+    struct parse_result {
+      std::unordered_map<std::string, std::string> options;
+      std::exception_ptr error;
+    };
+    parse_result result;
+    const bool parsed = beam_config_visit(reinterpret_cast<const std::uint8_t *>(text.data()), text.size(),
+      first_only, [](void *context, const std::uint8_t *key, std::size_t key_length,
+                    const std::uint8_t *value, std::size_t value_length) noexcept {
+        auto &result = *static_cast<parse_result *>(context);
+        try {
+          result.options.try_emplace(std::string(reinterpret_cast<const char *>(key), key_length),
+            reinterpret_cast<const char *>(value), value_length);
+          return true;
+        } catch (...) {
+          result.error = std::current_exception();
+          return false;
+        }
+      }, &result);
+    if (!parsed && result.error) {
+      std::rethrow_exception(result.error);
+    }
+    return std::move(result.options);
+  }
+
+  std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content) {
+    return read_config_text(file_content, false);
+  }
+#endif
 
   void string_f(std::unordered_map<std::string, std::string> &vars, const std::string &name, std::string &input) {
     auto it = vars.find(name);
@@ -1111,6 +1149,7 @@ namespace config {
 
     bool_f(vars, "headless_mode", video.headless_mode);
     bool_f(vars, "limit_framerate", video.limit_framerate);
+    bool_f(vars, "beam_auto_tune", video.beam_auto_tune);
     bool_f(vars, "double_refreshrate", video.double_refreshrate);
     int_f(vars, "qp", video.qp);
     int_between_f(vars, "hevc_mode", video.hevc_mode, {0, 3});
@@ -1272,6 +1311,7 @@ namespace config {
     int_between_f(vars, "fec_percentage", stream.fec_percentage, {1, 255});
     bool_f(vars, "network_encoder_guard", stream.network_encoder_guard);
     bool_f(vars, "network_quality_guard", stream.network_quality_guard);
+    bool_f(vars, "network_packet_pacing", stream.network_packet_pacing);
 
     map_int_int_f(vars, "keybindings"s, input.keybindings);
 
@@ -1412,6 +1452,8 @@ namespace config {
     ::video::active_av1_mode = video.av1_mode;
   }
 
+  bool created_config_file = false;
+
   int parse(int argc, char *argv[]) {
     std::unordered_map<std::string, std::string> cmd_vars;
 #ifdef _WIN32
@@ -1452,6 +1494,14 @@ namespace config {
         if (pos == line_end) {
           sunshine.config_file = line;
         } else {
+#ifdef BEAM_RUST_HOST
+          auto vars = read_config_text(std::string_view(line, line_end), true);
+          if (vars.empty()) {
+            logging::print_help(*argv);
+            return -1;
+          }
+          cmd_vars.insert_or_assign(vars.begin()->first, std::move(vars.begin()->second));
+#else
           TUPLE_EL(var, 1, parse_option(line, line_end));
           if (!var) {
             logging::print_help(*argv);
@@ -1466,6 +1516,7 @@ namespace config {
           }
 
           cmd_vars.emplace(std::move(*var));
+#endif
         }
       }
     }
@@ -1478,6 +1529,7 @@ namespace config {
       // Create empty config file if it does not exist
       if (!fs::exists(sunshine.config_file)) {
         auto cfg_file = std::ofstream {sunshine.config_file};
+        created_config_file = cfg_file.is_open();
       #ifdef _WIN32
         cfg_file << "server_cmd = [{\"name\":\"Bubbles\",\"cmd\":\"bubbles.scr\",\"elevated\":false}]\n";
       #endif

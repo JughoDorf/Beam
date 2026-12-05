@@ -59,8 +59,11 @@ protected:
 class Checker : public AutoUpdateChecker {
 public:
     std::deque<Response> responses; QList<QUrl> requests;
+    QString serverVersion, launched;
 protected:
     QNetworkAccessManager* createNetworkManager() override { return new Network(this, &responses, &requests); }
+    QString installedServerVersion() const override { return serverVersion; }
+    bool launchInstaller(const QString& path) override { launched = path; return true; }
 };
 static QJsonObject release(QString version, QByteArray payload) {
     const auto name = "BeamClientSetup-" + version + ".exe";
@@ -100,6 +103,16 @@ int main(int argc, char** argv) {
     require(beamFindClientUpdate(feed(release("02.1.0", payload)), "2.0.11", false).version.isEmpty(), "noncanonical version rejected");
     auto server = stable; server["name"] = "BeamServerSetup-2.0.12.exe";
     require(beamFindClientUpdate(feed(server), "2.0.11", true).version.isEmpty(), "server installer is not a client update");
+    auto combined = release("2.0.12", payload);
+    combined["name"] = "BeamSetup-2.0.12.exe";
+    combined["url"] = "https://github.com/JughoDorf/beam-site/releases/download/test-release/BeamSetup-2.0.12.exe";
+    auto windows = QJsonObject{{"tag", "test-release"}, {"client_version", "2.0.12"}, {"server_version", "2.0.12"}};
+    auto fullFeed = [&] { return QJsonDocument(QJsonObject{{"files", QJsonArray{stable, combined}}, {"stable", windows}}).toJson(); };
+    require(beamFindClientUpdate(fullFeed(), "2.0.11", false, "2.0.11").combined, "installed pair uses one verified bundle");
+    require(beamFindClientUpdate(fullFeed(), "2.0.12", false, "2.0.11").combined, "pair may catch up one older component");
+    require(beamFindClientUpdate(fullFeed(), "2.0.11", false, "2.0.13").version.isEmpty(), "server downgrade rejected");
+    windows["server_version"] = "2.0.10";
+    require(beamFindClientUpdate(fullFeed(), "2.0.11", false, "2.0.11").version.isEmpty(), "mixed bundle rejected");
     stable = release("9.8.7", payload); // Always newer than this locally built client.
     Checker updates;
     require(updates.automatic() && !updates.includePreview() && !updates.busy(), "defaults and construction issue no requests");
@@ -135,6 +148,26 @@ int main(int argc, char** argv) {
     count = background.requests.size(); require(count == 1, "automatic check starts without a manual action");
     background.start(); require(background.requests.size() == count, "background failures do not retry on every navigation");
     updates.setAutomatic(false); require(!updates.automatic(), "automatic checking can be disabled");
+    Checker pair;
+    require(!pair.automaticInstall(), "installer launch is opt-in");
+    pair.serverVersion = BEAM_VERSION_STR;
+    pair.setAutomaticInstall(true);
+    auto newBundle = release("9.8.7", payload);
+    newBundle["name"] = "BeamSetup-9.8.7.exe";
+    newBundle["url"] = "https://github.com/JughoDorf/beam-site/releases/download/test-release/BeamSetup-9.8.7.exe";
+    const auto combinedFeed = QJsonDocument(QJsonObject{
+        {"files", QJsonArray{newBundle}},
+        {"stable", QJsonObject{{"tag", "test-release"}, {"client_version", "9.8.7"}, {"server_version", "9.8.7"}}}
+    }).toJson();
+    pair.responses.push_back({combinedFeed});
+    pair.responses.push_back({payload});
+    pair.checkNow();
+    waitFor([&] { return !pair.busy(); });
+    require(pair.requests.size() == 2 && pair.launched.endsWith("/BeamSetup-9.8.7.exe") && !pair.ready(),
+            "full package is downloaded, verified, and handed to the Windows installer");
+    QFile verified(pair.launched);
+    require(verified.open(QIODevice::ReadOnly) && verified.readAll() == payload, "launch hook only sees complete verified payload");
+    verified.close();
     require(QDir::setCurrent(previousDirectory), "restore working directory before test cleanup");
     std::puts("PASS update channels, metadata, redirects, verified atomic downloads, cancellation, stream pause and retry bounds");
 }

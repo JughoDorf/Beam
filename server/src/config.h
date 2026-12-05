@@ -151,6 +151,7 @@ namespace config {
     bool ignore_encoder_probe_failure;
     bool virtual_display_primary;
     bool virtual_display_only;
+    bool beam_auto_tune = false;  ///< Allow hardware-aware limits for CPU-encoded streams.
   };
 
   struct audio_t {
@@ -182,6 +183,7 @@ namespace config {
 
     bool network_encoder_guard = true;  ///< Corroborated output overshoot fallback; advanced A/B switch.
     bool network_quality_guard = true;  ///< Preserve quality on loss without corroborated congestion.
+    bool network_packet_pacing = false;  ///< Spread low-budget video bursts within part of a frame interval.
   };
 
   struct nvhttp_t {
@@ -307,5 +309,6 @@ namespace config {
   extern sunshine_t sunshine;
 
   int parse(int argc, char *argv[]);
+  extern bool created_config_file;
   std::unordered_map<std::string, std::string> parse_config(const std::string_view &file_content);
 }  // namespace config

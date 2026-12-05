@@ -29,7 +29,7 @@ typedef struct _VIDEO_STATS {
     double receivedFps;                        // high-res
     double decodedFps;                         // high-res
     double renderedFps;                        // high-res
-    double videoMegabitsPerSec;                // current video bitrate in Mbps, not including FEC overhead
+    uint64_t receivedVideoBytes;               // Complete video units, excluding FEC and packet overhead.
     uint64_t measurementStartUs;               // microseconds
 } VIDEO_STATS, *PVIDEO_STATS;
 

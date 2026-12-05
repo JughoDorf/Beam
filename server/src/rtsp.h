@@ -38,10 +38,11 @@ namespace rtsp_stream {
 
     std::string device_name;
     std::string beam_user;  ///< Account assigned by password login or Moonlight PIN pairing.
+    std::string beam_pairing_revision;
     bool beam_moonlight = false;
     std::string beam_channel;
     bool beam_auxiliary = false;  ///< Validated additional window of an active authenticated session.
-    bool beam_work_mode = false; ///< Negotiated desktop profile; required for experimental drawing.
+    int beam_recovery_kbps = 0;
     std::shared_ptr<beam::screens::capture_target_t> beam_target;
     std::string unique_id;
     crypto::PERM perm;
@@ -62,21 +63,30 @@ namespace rtsp_stream {
     bool beam_view_only = false;  ///< Beam: preserve the client's view-only choice on permission updates.
 
     std::optional<crypto::cipher::gcm_t> rtsp_cipher;
+    bool rtsp_encrypted = false;
     std::string rtsp_url_scheme;
-    uint32_t rtsp_iv_counter;
+    uint32_t rtsp_iv_counter = 0;
 
     std::list<crypto::command_entry_t> client_do_cmds;
     std::list<crypto::command_entry_t> client_undo_cmds;
 
-  #ifdef _WIN32
-    GUID display_guid{};
-  #endif
   };
 
-  /** A pending handshake cannot be replaced by another window. */
-  bool launch_session_pending();
+  /** @brief Exclusive reservation while a GameStream launcher prepares its capture. */
+  class launch_reservation_t {
+  public:
+    launch_reservation_t();
+    ~launch_reservation_t();
+    launch_reservation_t(const launch_reservation_t &) = delete;
+    launch_reservation_t &operator=(const launch_reservation_t &) = delete;
 
-  void launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
+    explicit operator bool() const { return acquired; }
+
+    bool raise(std::shared_ptr<launch_session_t> session) const;
+
+  private:
+    bool acquired;
+  };
 
   /**
    * @brief Clear state for the specified launch session.
@@ -89,6 +99,14 @@ namespace rtsp_stream {
    * @return Count of active sessions.
    */
   int session_count();
+
+  /// Read the registered count without waiting for media shutdown.
+  int session_count_snapshot();
+
+#ifdef BEAM_RUST_HOST
+  /// Let the Rust listener sweep a session whose media threads are stopping.
+  void wake_session_cleanup();
+#endif
 
   std::shared_ptr<stream::session_t>
   find_session(const std::string_view& uuid);
@@ -106,6 +124,12 @@ namespace rtsp_stream {
 
   /**
    * @brief Runs the RTSP server loop.
+   * @return false if the listener cannot bind or the server loop fails.
    */
-  void start();
+  bool start();
+
+#ifdef BEAM_RUST_HOST
+  /** Wakes the RTSP worker when the Rust supervisor requests shutdown. */
+  void request_stop();
+#endif
 }  // namespace rtsp_stream

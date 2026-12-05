@@ -6,15 +6,12 @@
 #include <vector>
 
 namespace beam::drawing {
-  // Protocol 1 has no client lifetime field. Its fixed compatibility default
-  // is not an account setting; protocol 2 supplies all brush settings per stroke.
-  constexpr int legacy_lifetime_seconds = 5;
   struct point_t { int x, y; }; // 0..10000 within the captured monitor.
   struct command_t {
     std::string owner, stroke, display;
     int x = 0, y = 0, width = 0, height = 0;
     uint32_t color = 0xffca28;
-    int seconds = legacy_lifetime_seconds;
+    int seconds = 0; // Required on strokes. The client chooses the lifetime.
     int thickness = 4;
     int opacity = 100; // Percent, independent from the final lifetime fade.
     bool eraser = false;

@@ -1,0 +1,32 @@
+export global Theme {
+    in property <bool> swiss: false;
+    in property <float> full-mix: 1;
+    in property <bool> light: false;
+    out property <color> background: light ? (#f2f5fa.mix(#f3f1ea, full-mix)) : (#0b111e.mix(#191d19, full-mix));
+    out property <color> toolbar: light ? (#ffffff.mix(#faf8f2, full-mix)) : (#0f1729.mix(#222721, full-mix));
+    out property <color> divider: light ? (#dce5f2.mix(#d5d4c9, full-mix)) : (#1d2a42.mix(#3a4339, full-mix));
+    out property <color> card: light ? (#ffffff.mix(#faf9f4, full-mix)) : (#131c2e.mix(#262d26, full-mix));
+    out property <color> card-hover: light ? (#f4f8ff.mix(#efeee5, full-mix)) : (#172338.mix(#2e382e, full-mix));
+    out property <color> border: light ? (#d5dfec.mix(#d5d4c9, full-mix)) : (#22314a.mix(#424c40, full-mix));
+    out property <color> secondary: light ? (#edf3fa.mix(#ecebe3, full-mix)) : (#151f32.mix(#303930, full-mix));
+    out property <color> secondary-border: light ? (#d0ddeb.mix(#c9cdbf, full-mix)) : (#263652.mix(#4a5749, full-mix));
+    out property <color> secondary-hover: light ? (#e1edfc.mix(#e4e9dc, full-mix)) : (#1c2a42.mix(#39463a, full-mix));
+    out property <color> field: light ? (#f5f8fc.mix(#f5f4ed, full-mix)) : (#0e1626.mix(#1c231d, full-mix));
+    out property <color> field-border: light ? secondary-border : (#24344d.mix(#465346, full-mix));
+    out property <color> preview: light ? (#eaf0f9.mix(#e6eadf, full-mix)) : (#0d1422.mix(#1a211b, full-mix));
+    out property <color> accent: #3b82f6.mix(light ? #35634b : #87b49a, full-mix);
+    out property <color> primary: accent;
+    out property <color> primary-hover: #4f8ff7.mix(light ? #40775b : #a0c9ad, full-mix);
+    out property <color> primary-pressed: #2563eb.mix(light ? #274d38 : #729c81, full-mix);
+    out property <color> primary-text: (#ffffff).mix(#16271c, full-mix);
+    out property <color> selected: light ? (#e1ecff.mix(#dce8df, full-mix)) : (#1c345e.mix(#344b3b, full-mix));
+    out property <color> selected-text: light ? (#184eb4.mix(#264d36, full-mix)) : (#b8d5ff.mix(#b4dac1, full-mix));
+    out property <color> text: light ? (#16243c.mix(#1f2c23, full-mix)) : (#f1f5f9.mix(#edf1e9, full-mix));
+    out property <color> muted: light ? (#536681.mix(#536355, full-mix)) : (#8b9bb4.mix(#aab9aa, full-mix));
+    out property <color> online: light ? #177944 : #22c55e;
+    out property <color> locked: light ? #995507 : #f59e0b;
+    out property <color> error: light ? #a32538 : #fca5a5;
+    out property <color> switch-off: light ? #64748b : #334155;
+    out property <length> control-radius: swiss ? 5px : 9px;
+    out property <length> card-radius: swiss ? 7px : 12px;
+}

@@ -23,6 +23,7 @@
 #include "logging.h"
 #include "network.h"
 #include "platform/common.h"
+#include "src/beam/auto_config.h"
 #include "src/beam/users.h"
 #ifdef _WIN32
   #include "platform/windows/misc.h"
@@ -225,6 +226,9 @@ namespace args {
       std::cout << "Beam defaults: "sv << error << std::endl;
       return 1;
     }
+#ifdef BEAM_RUST_HOST
+    beam::auto_config::mark_first_install();
+#endif
     std::cout << "Beam defaults: admin (control, silent, web panel) and user (view only, silent)"sv << std::endl;
     return 0;
   }

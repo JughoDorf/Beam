@@ -10,8 +10,17 @@
 #include <chrono>
 #include <cstring>
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include "src/beam/process_audio_version.h"
+
+#ifdef BEAM_RUST_HOST
+extern "C" {
+  void *beam_process_audio_start(std::uint32_t, std::uint32_t, std::uint32_t, bool, std::uint64_t, std::uint32_t *, HRESULT *);
+  HRESULT beam_process_audio_sample(void *, float *, std::size_t);
+  void beam_process_audio_close(void *);
+}
+#endif
 
 namespace beam::process_loopback {
   using Microsoft::WRL::ComPtr;
@@ -24,6 +33,30 @@ namespace beam::process_loopback {
     return fn && fn(&version) == 0 && process_audio_version::eligible(version.dwMajorVersion, version.dwBuildNumber);
   }
 
+#ifdef BEAM_RUST_HOST
+  class capture {
+  public:
+    HRESULT start(DWORD pid, unsigned channels, unsigned rate = 48000, bool exclude = true, std::uint64_t expected_created = 0) {
+      stop();
+      if (!supported()) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+      HRESULT status = E_FAIL;
+      backend.reset(beam_process_audio_start(pid, channels, rate, exclude, expected_created, &last_activation_ms, &status));
+      return status;
+    }
+
+    void stop() { backend.reset(); }
+
+    HRESULT sample(std::vector<float> &out) {
+      return backend ? beam_process_audio_sample(backend.get(), out.data(), out.size()) : E_UNEXPECTED;
+    }
+
+    unsigned activation_ms() const { return last_activation_ms; }
+
+  private:
+    std::unique_ptr<void, decltype(&beam_process_audio_close)> backend {nullptr, beam_process_audio_close};
+    std::uint32_t last_activation_ms = 0;
+  };
+#else
   // Documented audioclientactivationparams.h ABI; older MinGW SDKs omit this header.
   struct activation_params {
     int type = 1; // AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK
@@ -212,4 +245,5 @@ namespace beam::process_loopback {
     size_t max_samples = 0;
     std::vector<float> pending;
   };
+#endif
 }
